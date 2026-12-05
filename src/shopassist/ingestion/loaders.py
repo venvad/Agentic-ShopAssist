@@ -1,0 +1,216 @@
+"""Read and validate the products and reviews JSONL files (spec §6.1).
+
+Bad rows are counted by reason in a shared `Counter` and skipped; they never stop a run.
+A reason is `<pydantic error type>:<field>`, for example `missing:title`.
+"""
+
+import hashlib
+import json
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterator, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from shopassist.domain.models import Product
+
+PRODUCT_TEXT_LIMIT = 8000
+REVIEW_TEXT_LIMIT = 2000
+_CENT = Decimal("0.01")
+
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class _Image(BaseModel):
+    large: str | None = None
+
+
+class ProductRow(BaseModel):
+    # Strict: a field with the wrong type rejects the row instead of being coerced.
+    model_config = ConfigDict(strict=True)
+
+    parent_asin: NonBlank
+    title: NonBlank
+    features: list[str] = []
+    description: list[str] = []
+    # A cent is the smallest price numeric(10,2) can hold; null means "not purchasable".
+    price: float | None = Field(default=None, ge=0.01)
+    average_rating: float | None = None
+    rating_number: int | None = None
+    images: list[_Image] = []
+    main_category: str | None = None
+
+
+class ReviewRow(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    parent_asin: NonBlank
+    user_id: NonBlank
+    rating: float
+    title: str = ""
+    text: str = ""
+    timestamp: int
+    helpful_vote: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    review_id: str
+    asin: str  # the product's parent_asin
+    rating: float
+    title: str
+    text: str
+    helpful_vote: int
+    timestamp: int
+    content_hash: str
+
+
+@dataclass(slots=True)
+class ReviewSet:
+    by_product: dict[str, list[Review]]  # capped, most helpful first
+    read: int
+    duplicates: int
+    capped: int
+
+
+@dataclass(slots=True)
+class ProductSet:
+    products: dict[str, Product]
+    read: int
+    seen: set[str] = field(default_factory=set)  # ASINs in the file, valid or not (when filtered)
+
+
+def product_hash(
+    title: str, features: Sequence[str], description: str | None, price: Decimal | None
+) -> str:
+    """`content_hash` for a product: changes whenever its searchable text or price does."""
+    return _sha256(
+        title, "; ".join(features), description or "", "" if price is None else str(price)
+    )
+
+
+def review_hash(rating: float, title: str, text: str) -> str:
+    return _sha256(str(rating), title, text)
+
+
+def review_id(parent_asin: str, user_id: str, timestamp: int) -> str:
+    return hashlib.sha1(
+        f"{parent_asin}|{user_id}|{timestamp}".encode(), usedforsecurity=False
+    ).hexdigest()
+
+
+def product_text(product: Product) -> str:
+    """The text that is embedded for a product."""
+    features = "; ".join(product.features)
+    return f"{product.title}\n\n{features}\n\n{product.description or ''}"[:PRODUCT_TEXT_LIMIT]
+
+
+def review_text(review: Review) -> str:
+    return f"{review.title}\n\n{review.text}"[:REVIEW_TEXT_LIMIT]
+
+
+def load_reviews(path: Path, cap: int, rejected: Counter[str]) -> ReviewSet:
+    """Load valid reviews grouped by product, keeping the `cap` most helpful per product.
+
+    Exact duplicate rows share a review ID, so they collapse into one review.
+    """
+    reviews: defaultdict[str, dict[str, Review]] = defaultdict(dict)
+    read = duplicates = 0
+    for line in _lines(path):
+        read += 1
+        try:
+            row = ReviewRow.model_validate_json(line)
+        except ValidationError as exc:
+            rejected[_reason(exc)] += 1
+            continue
+        review = _to_review(row)
+        bucket = reviews[review.asin]
+        duplicates += review.review_id in bucket
+        bucket[review.review_id] = review
+
+    by_product: dict[str, list[Review]] = {}
+    capped = 0
+    for asin, bucket in reviews.items():
+        ranked = sorted(bucket.values(), key=lambda r: (r.helpful_vote, r.timestamp), reverse=True)
+        by_product[asin] = ranked[:cap]
+        capped += max(0, len(ranked) - cap)
+    return ReviewSet(by_product, read, duplicates, capped)
+
+
+def load_products(
+    path: Path, rejected: Counter[str], only: Collection[str] | None = None
+) -> ProductSet:
+    """Load valid products; with `only`, rows for other ASINs are skipped without validation.
+
+    The products file may hold far more products than the run needs.
+    """
+    result = ProductSet({}, 0)
+    for line in _lines(path):
+        result.read += 1
+        try:
+            raw = json.loads(line)
+        except json.JSONDecodeError:
+            rejected["json_invalid"] += 1
+            continue
+        asin = raw.get("parent_asin") if isinstance(raw, dict) else None
+        if only is not None and isinstance(asin, str):
+            if asin not in only:
+                continue
+            result.seen.add(asin)
+        try:
+            row = ProductRow.model_validate(raw)
+        except ValidationError as exc:
+            rejected[_reason(exc)] += 1
+            continue
+        result.products[row.parent_asin] = _to_product(row)
+    return result
+
+
+def _lines(path: Path) -> Iterator[str]:
+    with path.open(encoding="utf-8") as file:
+        yield from (line for line in file if line.strip())
+
+
+def _reason(exc: ValidationError) -> str:
+    error = exc.errors()[0]
+    location = ".".join(str(part) for part in error["loc"])
+    return f"{error['type']}:{location}" if location else error["type"]
+
+
+def _to_product(row: ProductRow) -> Product:
+    price = None if row.price is None else Decimal(str(row.price)).quantize(_CENT)
+    description = "\n".join(row.description) or None
+    features = tuple(row.features)
+    return Product(
+        asin=row.parent_asin,
+        title=row.title,
+        features=features,
+        description=description,
+        category=row.main_category,
+        price=price,
+        image_url=next((image.large for image in row.images if image.large), None),
+        avg_rating=row.average_rating,
+        rating_count=row.rating_number,
+        content_hash=product_hash(row.title, features, description, price),
+    )
+
+
+def _to_review(row: ReviewRow) -> Review:
+    return Review(
+        review_id=review_id(row.parent_asin, row.user_id, row.timestamp),
+        asin=row.parent_asin,
+        rating=row.rating,
+        title=row.title,
+        text=row.text,
+        helpful_vote=row.helpful_vote,
+        timestamp=row.timestamp,
+        content_hash=review_hash(row.rating, row.title, row.text),
+    )
+
+
+def _sha256(*parts: str) -> str:
+    # A separator that never appears in the text keeps ("ab", "c") and ("a", "bc") apart.
+    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
