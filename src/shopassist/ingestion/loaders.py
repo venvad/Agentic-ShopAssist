@@ -1,6 +1,6 @@
 """Read and validate the products and reviews JSONL files (spec §6.1).
 
-Bad rows are counted by reason in a shared `Counter` and skipped; they never stop a run.
+Bad rows are counted by reason in the result's `rejected` and skipped; they never stop a run.
 A reason is `<pydantic error type>:<field>`, for example `missing:title`.
 """
 
@@ -88,17 +88,19 @@ class Review:
 
 @dataclass(slots=True)
 class ReviewSet:
-    by_product: dict[str, list[Review]]  # capped, most helpful first
-    read: int
-    duplicates: int
-    capped: int
+    by_product: dict[str, list[Review]] = field(default_factory=dict)  # capped, most helpful first
+    read: int = 0
+    duplicates: int = 0
+    capped: int = 0
+    rejected: Counter[str] = field(default_factory=Counter)
 
 
 @dataclass(slots=True)
 class ProductSet:
-    products: dict[str, Product]
-    read: int
+    products: dict[str, Product] = field(default_factory=dict)
+    read: int = 0
     seen: set[str] = field(default_factory=set)  # ASINs in the file, valid or not (when filtered)
+    rejected: Counter[str] = field(default_factory=Counter)
 
 
 def product_hash(
@@ -130,48 +132,44 @@ def review_text(review: Review) -> str:
     return f"{review.title}\n\n{review.text}"[:REVIEW_TEXT_LIMIT]
 
 
-def load_reviews(path: Path, cap: int, rejected: Counter[str]) -> ReviewSet:
+def load_reviews(path: Path, cap: int) -> ReviewSet:
     """Load valid reviews grouped by product, keeping the `cap` most helpful per product.
 
     Exact duplicate rows share a review ID, so they collapse into one review.
     """
+    result = ReviewSet()
     reviews: defaultdict[str, dict[str, Review]] = defaultdict(dict)
-    read = duplicates = 0
     for line in _lines(path):
-        read += 1
+        result.read += 1
         try:
             row = ReviewRow.model_validate_json(line)
         except ValidationError as exc:
-            rejected[_reason(exc)] += 1
+            result.rejected[_reason(exc)] += 1
             continue
         review = _to_review(row)
         bucket = reviews[review.asin]
-        duplicates += review.review_id in bucket
+        result.duplicates += review.review_id in bucket
         bucket[review.review_id] = review
 
-    by_product: dict[str, list[Review]] = {}
-    capped = 0
     for asin, bucket in reviews.items():
         ranked = sorted(bucket.values(), key=lambda r: (r.helpful_vote, r.timestamp), reverse=True)
-        by_product[asin] = ranked[:cap]
-        capped += max(0, len(ranked) - cap)
-    return ReviewSet(by_product, read, duplicates, capped)
+        result.by_product[asin] = ranked[:cap]
+        result.capped += max(0, len(ranked) - cap)
+    return result
 
 
-def load_products(
-    path: Path, rejected: Counter[str], only: Collection[str] | None = None
-) -> ProductSet:
+def load_products(path: Path, only: Collection[str] | None = None) -> ProductSet:
     """Load valid products; with `only`, rows for other ASINs are skipped without validation.
 
     The products file may hold far more products than the run needs.
     """
-    result = ProductSet({}, 0)
+    result = ProductSet()
     for line in _lines(path):
         result.read += 1
         try:
             raw = json.loads(line)
         except json.JSONDecodeError:
-            rejected["json_invalid"] += 1
+            result.rejected["json_invalid"] += 1
             continue
         asin = raw.get("parent_asin") if isinstance(raw, dict) else None
         if only is not None and isinstance(asin, str):
@@ -182,7 +180,7 @@ def load_products(
         try:
             row = ProductRow.model_validate(raw)
         except ValidationError as exc:
-            rejected[_reason(exc)] += 1
+            result.rejected[_reason(exc)] += 1
             continue
         result.products[row.parent_asin] = _to_product(row)
     return result

@@ -38,7 +38,7 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 
 **Local-only role passwords in `bootstrap.sql`.** `migrator`/`migrator` and `app`/`app` match the default DSNs. In prod, set real passwords with `ALTER ROLE` right after running the script. On RDS, `rds_superuser` isn't a true superuser, so it needs `GRANT migrator TO <admin user>` before `CREATE SCHEMA ... AUTHORIZATION migrator`. Both steps go in `docs/ops.md` (M8).
 
-**Migrations read `DB__MIGRATOR_DSN` through `Settings`.** `migrations/env.py` builds `Settings()`; callers such as the tests can set `sqlalchemy.url` instead.
+**Migrations read `DB__MIGRATOR_DSN` through `Settings` and connect with psycopg.** `migrations/env.py` builds `Settings()`; callers such as the tests pass a DSN in `Config.attributes["dsn"]` instead. SQLAlchemy gets a `creator` that calls `psycopg.connect(dsn)`, so any DSN the app accepts (`postgresql://`, `postgres://`, key=value) also works for migrations, with no URL rewriting.
 
 **Provider API keys are checked where they're used, not when `Settings` loads.** Spec §5 says the keys are "required unless `LLM__FAKE=true`". Enforcing that in `Settings` validation made migrations, `shopassist alias`, `seed-inventory` and `ingest --catalog-only` demand OpenAI, Anthropic and Cohere keys they never use. `Settings.require_api_keys(...)` raises `MissingApiKeyError` instead: `create_app` requires all three at startup (the chat path uses every provider), and `shopassist ingest` requires only `OPENAI_API_KEY`, before connecting to anything. `LLM__FAKE=true` still skips both checks, and the server still fails fast at startup.
 

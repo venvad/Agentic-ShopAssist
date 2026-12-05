@@ -59,7 +59,7 @@ def postgres_dsns() -> Iterator[Dsns]:
 
 def alembic_config(dsn: str) -> Config:
     config = Config(ROOT / "alembic.ini")
-    config.set_main_option("sqlalchemy.url", dsn)
+    config.attributes["dsn"] = dsn
     return config
 
 

@@ -12,6 +12,7 @@ import json
 import sys
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from openai import AsyncOpenAI
@@ -86,7 +87,7 @@ async def _run(args: argparse.Namespace, settings: Settings) -> object:
     """Run one command, opening only the clients it uses."""
     if args.command == "alias":
         async with qdrant.create_qdrant(settings.qdrant) as client:
-            return {"aliases": await switch_aliases(client, settings, args.version)}
+            return {"aliases": await switch_aliases(client, settings.qdrant, args.version)}
     if args.command == "seed-inventory":
         async with db.create_pool(settings.db) as pool:
             inserted = await seed_inventory(CatalogRepository(pool), InventoryRepository(pool))
@@ -94,7 +95,7 @@ async def _run(args: argparse.Namespace, settings: Settings) -> object:
     products_path = args.products or Path(settings.data.products_path)
     if args.catalog_only:
         async with db.create_pool(settings.db) as pool:
-            return await ingest_catalog(CatalogRepository(pool), products_path)
+            return asdict(await ingest_catalog(CatalogRepository(pool), products_path))
     reviews_path = args.reviews or Path(settings.data.reviews_path)
     async with (
         _encoders(settings) as (embedder, sparse),
@@ -102,7 +103,15 @@ async def _run(args: argparse.Namespace, settings: Settings) -> object:
         qdrant.create_qdrant(settings.qdrant) as client,
     ):
         deps = IngestDeps(CatalogRepository(pool), client, embedder, sparse)
-        return await ingest(deps, settings, args.version, products_path, reviews_path)
+        report = await ingest(
+            deps,
+            args.version,
+            products_path,
+            reviews_path,
+            aliases=settings.qdrant,
+            review_cap=settings.ingest.max_reviews_per_product,
+        )
+        return asdict(report)
 
 
 @asynccontextmanager

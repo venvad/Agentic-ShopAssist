@@ -94,10 +94,6 @@ def build_point(
     )
 
 
-async def count_points(client: AsyncQdrantClient, collection: str) -> int:
-    return (await client.count(collection, exact=True)).count
-
-
 async def alias_target(client: AsyncQdrantClient, alias: str) -> str | None:
     """The collection `alias` points to, or None if the alias doesn't exist."""
     aliases = (await client.get_aliases()).aliases
