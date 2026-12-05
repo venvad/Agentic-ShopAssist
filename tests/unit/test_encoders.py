@@ -1,10 +1,18 @@
 import json
 import math
+from collections.abc import Sequence
 
 import httpx
 from openai import AsyncOpenAI
 
-from shopassist.retrieval.embedder import EMBEDDING_DIM, FakeEmbedder, OpenAIEmbedder, tokenize
+from shopassist.retrieval.embedder import (
+    EMBEDDING_DIM,
+    CachedEmbedder,
+    FakeEmbedder,
+    OpenAIEmbedder,
+    hashed_vector,
+    tokenize,
+)
 from shopassist.retrieval.sparse import FakeSparseEncoder
 
 
@@ -82,3 +90,54 @@ async def test_openai_embedder_skips_the_request_for_empty_input() -> None:
     async with AsyncOpenAI(api_key="test", http_client=http_client, max_retries=0) as client:
         assert await OpenAIEmbedder(client).embed([]) == []
     assert requests == []
+
+
+class _CountingEmbedder:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        self.calls.append(list(texts))
+        return [[float(len(text))] for text in texts]
+
+
+async def test_cached_embedder_embeds_each_normalized_query_once() -> None:
+    inner = _CountingEmbedder()
+    cached = CachedEmbedder(inner)
+
+    first = await cached.embed(["Sony  Headphones", "usb cable"])
+    second = await cached.embed(["sony headphones", "usb cable", "New query"])
+
+    assert inner.calls == [["sony headphones", "usb cable"], ["new query"]]
+    assert first == [[15.0], [9.0]]
+    assert second == [[15.0], [9.0], [9.0]]
+
+
+async def test_cached_embedder_evicts_the_least_recently_used_query() -> None:
+    inner = _CountingEmbedder()
+    cached = CachedEmbedder(inner, max_entries=2)
+    await cached.embed(["a", "b"])
+    await cached.embed(["a"])  # "b" is now the least recently used
+
+    await cached.embed(["c"])
+    await cached.embed(["a", "b"])
+
+    assert inner.calls == [["a", "b"], ["c"], ["b"]]
+
+
+async def test_fake_embedder_returns_scripted_vectors_for_exact_texts() -> None:
+    scripted = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    embedder = FakeEmbedder(scripted={"quiet flights": scripted})
+
+    exact, other = await embedder.embed(["quiet flights", "Quiet flights"])
+
+    assert exact == scripted
+    assert other == hashed_vector("Quiet flights")
+
+
+async def test_fake_sparse_encoder_encodes_queries_like_documents() -> None:
+    encoder = FakeSparseEncoder()
+
+    [document] = await encoder.encode_documents(["AX-210 headphones"])
+
+    assert await encoder.encode_query("AX-210 headphones") == document

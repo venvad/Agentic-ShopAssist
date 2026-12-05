@@ -73,3 +73,41 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 **`make test` includes the testcontainers integration tests**, so `make check` needs Docker running (the CI `test` job has it). `make test-integration` runs just that subset. `tests/` is a package so integration tests can share helpers from their `conftest.py`.
 
 **Real data lives in a top-level `data/` folder**, the default `DATA__PRODUCTS_PATH` / `DATA__REVIEWS_PATH`. `.gitignore` ignores a `data/` folder at any depth, and `.dockerignore` now does too (`**/data`): its old top-level `data` entry let a `src/shopassist/data/` folder be copied into the image by `COPY src`. Every `.env` variant except `.env.example` is ignored by both.
+
+## M2
+
+**`CatalogService` runs search, fetch and rerank itself; there's no `RerankingRetriever`.** Cohere scores products on their title, features and description. That text lives in `catalog.products`, not in the Qdrant payload, so the details have to be fetched before reranking. The service does it in this order: hybrid search returns 20 ASINs, one `get_many` loads them, the reranker picks `top_k`. A retriever decorator would have needed its own catalog lookup to do the same.
+
+**The rerank fallback lives inside `CohereReranker`.** On a timeout (`RETRIEVAL__RERANK_TIMEOUT_MS`), a Cohere API error or a network error, it logs `rerank.degraded` and returns the fused order. `NoopReranker` can't fail, so a separate decorator class would wrap only one implementation.
+
+**One `SearchIndex` port with `search_products` and `search_reviews`**, instead of separate `ProductSearch` and `ReviewSearch` ports. `QdrantHybridRetriever` is the only implementation, and it takes its two collection names, so the eval can point it at `products_vN` instead of the aliases.
+
+**Search results are ranked lists without scores.** Nothing reads a score. After reranking, the RRF score no longer matches the order anyway.
+
+**`CachedEmbedder` embeds the normalized query**, the same lowercased, whitespace-collapsed string it uses as the cache key. A vector therefore never depends on which spelling of a query was seen first. Least recently used entries are evicted beyond 10,000.
+
+**BM25 queries use fastembed's `query_embed`**, which weights each query term once. Qdrant applies IDF (`modifier=IDF`). The offline `FakeSparseEncoder` encodes queries like documents. `FakeEmbedder` takes scripted vectors for exact texts. The search tests use one for a paraphrase that shares no words with its product.
+
+**`httpx` is a runtime dependency**, because `CohereReranker` catches `httpx.HTTPError` for network failures. It was already installed through `openai`, `qdrant-client` and `cohere`.
+
+**Evals run as `python -m evals.cli`** (`make evals-smoke`, `make evals-full`), not as a `shopassist-evals` console script. The API image contains only `src/`, so `evals/` can't be part of the installed package. mypy and ruff check `evals/` too.
+
+**The eval CLI builds the search stack itself in M2**, the way the ingestion CLI does: real providers, or fakes with `LLM__FAKE=true`. Nothing in the app builds `CatalogService` until the M3 tools need it. At that point the eval switches to the shared `build_dependencies`.
+
+**`run` has `--suite smoke|full` and `--collection-version N`, without `--suite-filter`.** Retrieval is the only suite so far. Thresholds and LangSmith uploads arrive in M7. `dense` is the eval's own one-vector Qdrant query. `hybrid` is `CatalogService` with `NoopReranker`. `hybrid_rerank` is `CatalogService` with Cohere. All three return the top 10.
+
+**Seed queries come from `generate-seed`, labeled single-target.** The command calls the OpenAI SDK directly; LiteLLM arrives in M3, and the seed model is an OpenAI model. Each query is written from one sampled product, which is the only relevant result. See `evals/datasets/retrieval.md`. `nDCG@10` uses linear gain (the grade itself).
+
+**Rerank latency is measured by the eval.** The `hybrid_rerank` mode wraps the reranker in `TimedReranker` and prints p50/p95/p99. No AWS region exists until M8, so the first calibration below ran from a laptop. Re-measure from the ECS region in M8.
+
+**Rerank timeout: 4,000 ms (`RETRIEVAL__RERANK_TIMEOUT_MS`, was 2,000).** Measured on 2026-12-05 from a laptop in the US, with `rerank-v4.0-pro`, 20 documents of up to 1,000 characters per call, and the timeout raised to 30 s so no call was cut short. The full run (150 calls) gave p50 3,158 ms, p95 3,475 ms and p99 3,608 ms. A smoke run with the new 4,000 ms timeout gave p50 3,096 ms and p99 3,537 ms, with no `rerank.degraded`. At the old 2,000 ms default nearly every call would have fallen back to RRF order. Reranking adds about 3 s to every product search, which matters against the 60 s turn budget and for perceived latency. Re-measure from the ECS region in M8.
+
+**First retrieval results** (`make evals-full`, 150 synthetic queries, `products_v1` with real embeddings):
+
+| mode | recall@5 | recall@10 | precision@5 | MRR | nDCG@10 |
+|---|---|---|---|---|---|
+| dense | 0.953 | 0.993 | 0.191 | 0.883 | 0.910 |
+| hybrid | 0.987 | 0.993 | 0.197 | 0.917 | 0.936 |
+| hybrid_rerank | 0.993 | 1.000 | 0.199 | 0.939 | 0.954 |
+
+Each step adds a little, mostly in ranking (MRR 0.88 → 0.92 → 0.94). The numbers are near the ceiling because the seed model wrote every query from its product's own text, and a third of the queries name the model. Ambiguous, shopper-style queries (traced in M7, or added during human review) will be a harder and more useful test. Precision@5 is capped at 0.2 by the single-target labels.

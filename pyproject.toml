@@ -15,6 +15,8 @@ dependencies = [
     "alembic>=1.20.1",
     "openai>=3.65.0",
     "fastembed>=0.9.1",
+    "cohere>=7.3",
+    "httpx>=0.28",
 ]
 
 [project.scripts]
@@ -28,7 +30,6 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "pytest-cov>=6.0",
-    "httpx>=0.28",
     "pre-commit>=4.0",
     "pip-audit>=2.10",
     "testcontainers[postgres,qdrant]>=4.15.0",
@@ -56,6 +57,9 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["shopassist", "evals"]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
@@ -68,7 +72,7 @@ max-returns = 6
 [tool.mypy]
 python_version = "3.14"
 strict = true
-packages = ["shopassist"]
+packages = ["shopassist", "evals"]
 mypy_path = "src"
 plugins = ["pydantic.mypy"]
 
@@ -78,6 +82,8 @@ markers = ["integration: needs Docker (testcontainers for Postgres and Qdrant)"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--cov=shopassist --cov-report=term-missing --cov-fail-under=80"
+# cohere 7.3 still calls a deprecated asyncio function on every client method.
+filterwarnings = ["ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:cohere"]
 
 [tool.coverage.run]
 branch = true
@@ -94,8 +100,8 @@ name = "domain depends only on the standard library and pydantic"
 type = "forbidden"
 source_modules = ["shopassist.domain"]
 forbidden_modules = [
-    "shopassist.config", "shopassist.api", "shopassist.infra", "shopassist.retrieval",
-    "shopassist.ingestion", "shopassist.observability", "shopassist.main",
+    "shopassist.config", "shopassist.api", "shopassist.services", "shopassist.infra",
+    "shopassist.retrieval", "shopassist.ingestion", "shopassist.observability", "shopassist.main",
 ]
 
 [[tool.importlinter.contracts]]
@@ -103,8 +109,8 @@ name = "config is a leaf"
 type = "forbidden"
 source_modules = ["shopassist.config"]
 forbidden_modules = [
-    "shopassist.domain", "shopassist.api", "shopassist.infra", "shopassist.retrieval",
-    "shopassist.ingestion", "shopassist.observability", "shopassist.main",
+    "shopassist.domain", "shopassist.api", "shopassist.services", "shopassist.infra",
+    "shopassist.retrieval", "shopassist.ingestion", "shopassist.observability", "shopassist.main",
 ]
 
 [[tool.importlinter.contracts]]
@@ -112,8 +118,8 @@ name = "observability depends only on config"
 type = "forbidden"
 source_modules = ["shopassist.observability"]
 forbidden_modules = [
-    "shopassist.domain", "shopassist.api", "shopassist.infra", "shopassist.retrieval",
-    "shopassist.ingestion", "shopassist.main",
+    "shopassist.domain", "shopassist.api", "shopassist.services", "shopassist.infra",
+    "shopassist.retrieval", "shopassist.ingestion", "shopassist.main",
 ]
 
 [[tool.importlinter.contracts]]
@@ -125,19 +131,30 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "infra never imports api, retrieval, ingestion or the composition root"
+name = "services depend only on domain and config"
 type = "forbidden"
-source_modules = ["shopassist.infra"]
+source_modules = ["shopassist.services"]
 forbidden_modules = [
-    "shopassist.api", "shopassist.retrieval", "shopassist.ingestion", "shopassist.main",
+    "shopassist.api", "shopassist.infra", "shopassist.retrieval", "shopassist.ingestion",
+    "shopassist.observability", "shopassist.main",
 ]
 
 [[tool.importlinter.contracts]]
-name = "retrieval never imports api, infra, ingestion or the composition root"
+name = "infra never imports api, services, retrieval, ingestion or the composition root"
+type = "forbidden"
+source_modules = ["shopassist.infra"]
+forbidden_modules = [
+    "shopassist.api", "shopassist.services", "shopassist.retrieval", "shopassist.ingestion",
+    "shopassist.main",
+]
+
+[[tool.importlinter.contracts]]
+name = "retrieval never imports api, services, infra, ingestion or the composition root"
 type = "forbidden"
 source_modules = ["shopassist.retrieval"]
 forbidden_modules = [
-    "shopassist.api", "shopassist.infra", "shopassist.ingestion", "shopassist.main",
+    "shopassist.api", "shopassist.services", "shopassist.infra", "shopassist.ingestion",
+    "shopassist.main",
 ]
 
 [[tool.importlinter.contracts]]
@@ -151,6 +168,6 @@ name = "nothing in the app imports ingestion (it is a batch entrypoint)"
 type = "forbidden"
 source_modules = [
     "shopassist.domain", "shopassist.config", "shopassist.observability", "shopassist.api",
-    "shopassist.infra", "shopassist.retrieval", "shopassist.main",
+    "shopassist.services", "shopassist.infra", "shopassist.retrieval", "shopassist.main",
 ]
 forbidden_modules = ["shopassist.ingestion"]
