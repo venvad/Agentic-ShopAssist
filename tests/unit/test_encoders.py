@@ -1,0 +1,71 @@
+import json
+import math
+
+import httpx
+from openai import AsyncOpenAI
+
+from shopassist.retrieval.embedder import EMBEDDING_DIM, FakeEmbedder, OpenAIEmbedder, tokenize
+from shopassist.retrieval.sparse import FakeSparseEncoder
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def test_tokenize_splits_model_numbers_on_punctuation() -> None:
+    assert tokenize("Sony WH-1000XM5, black!") == ["sony", "wh", "1000xm5", "black"]
+
+
+async def test_fake_embedder_is_deterministic_and_normalized() -> None:
+    first, second = await FakeEmbedder().embed(
+        ["Noise cancelling headphones", "noise CANCELLING headphones"]
+    )
+
+    assert len(first) == EMBEDDING_DIM
+    assert first == second
+    assert math.isclose(math.sqrt(sum(v * v for v in first)), 1.0)
+
+
+async def test_fake_embedder_scores_shared_words_higher() -> None:
+    query, related, unrelated = await FakeEmbedder().embed(
+        ["wireless headphones", "bluetooth wireless headphones", "usb c charger"]
+    )
+
+    assert _cosine(query, related) > _cosine(query, unrelated)
+
+
+async def test_fake_embedder_returns_a_zero_vector_for_text_without_tokens() -> None:
+    [vector] = await FakeEmbedder().embed(["--"])
+
+    assert not any(vector)
+
+
+async def test_fake_sparse_encoder_counts_terms() -> None:
+    [vector] = await FakeSparseEncoder().encode_documents(["AX-210 ax 210 charger"])
+
+    assert sorted(vector.values) == [1.0, 2.0, 2.0]
+    assert list(vector.indices) == sorted(vector.indices)
+
+
+async def test_openai_embedder_sends_the_model_and_keeps_input_order() -> None:
+    requests: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        # The API may return items out of order; `index` says where each belongs.
+        data = [
+            {"object": "embedding", "index": 1, "embedding": [0.0, 1.0]},
+            {"object": "embedding", "index": 0, "embedding": [1.0, 0.0]},
+        ]
+        usage = {"prompt_tokens": 2, "total_tokens": 2}
+        return httpx.Response(
+            200, json={"object": "list", "data": data, "model": "m", "usage": usage}
+        )
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    async with AsyncOpenAI(api_key="test", http_client=http_client, max_retries=0) as client:
+        vectors = await OpenAIEmbedder(client).embed(["first", "second"])
+
+    assert vectors == [[1.0, 0.0], [0.0, 1.0]]
+    assert requests[0]["model"] == "text-embedding-3-small"
+    assert requests[0]["input"] == ["first", "second"]
