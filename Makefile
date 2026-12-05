@@ -1,4 +1,4 @@
-.PHONY: dev down lint format typecheck test check
+.PHONY: dev down lint format typecheck test audit image check
 
 dev:  ## Start Postgres, Qdrant and the API locally (offline: LLM__FAKE defaults to true)
 	docker compose up --build
@@ -21,4 +21,11 @@ typecheck:  ## mypy --strict on src/
 test:  ## Offline tests with the coverage gate
 	uv run pytest
 
-check: lint typecheck test  ## Everything CI runs
+audit:  ## pip-audit every locked package (runtime and dev) against known vulnerabilities
+	uv export --frozen --all-groups --no-emit-project --format requirements-txt --quiet \
+		| uv run pip-audit --requirement /dev/stdin --disable-pip --strict --progress-spinner off
+
+image:  ## Build the API image (scanned by Trivy in CI)
+	docker build --pull -f docker/api.Dockerfile -t shopassist-api:local .
+
+check: lint typecheck test  ## Everything the required CI checks run (audit is advisory until M8)

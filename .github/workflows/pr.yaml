@@ -35,3 +35,29 @@ jobs:
       - run: uv python install 3.14
       - run: uv sync --frozen
       - run: make test
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.24"
+      - run: uv python install 3.14
+      - run: uv sync --frozen
+      # Advisory until M8: findings show as a failed step and an annotation, but the job
+      # (and the PR) stays green. At M8, delete both continue-on-error lines and make
+      # `security` a required check in the ruleset.
+      - run: make audit
+        continue-on-error: true
+      - run: make image
+      # Pinned to a commit SHA, not a tag: tags can be re-pointed to different code.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: shopassist-api:local
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+        continue-on-error: true
