@@ -7,6 +7,7 @@ from qdrant_client import AsyncQdrantClient
 
 from shopassist.config import Settings
 from shopassist.infra.db import Pool
+from shopassist.ingestion import cli
 from shopassist.ingestion.cli import main
 from tests.integration.conftest import TEST_REVIEW_CAP
 
@@ -25,6 +26,9 @@ def cli_env(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
     monkeypatch.setenv("DB__DSN", settings.db.dsn)
     monkeypatch.setenv("QDRANT__URL", settings.qdrant.url)
     monkeypatch.setenv("INGEST__MAX_REVIEWS_PER_PRODUCT", str(TEST_REVIEW_CAP))
+    # Configuring structlog here would cache loggers bound to pytest's capture file, which
+    # later tests would then write to after it's closed.
+    monkeypatch.setattr(cli, "configure_logging", lambda *_: None)
 
 
 async def _cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, Any, str]:
