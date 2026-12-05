@@ -32,7 +32,7 @@ from shopassist.ingestion.pipeline import (
 from shopassist.ingestion.seed_inventory import WAREHOUSES, seed_inventory
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.embedder import FakeEmbedder, OpenAIEmbedder
-from shopassist.retrieval.sparse import Bm25Encoder, FakeSparseEncoder
+from shopassist.retrieval.sparse import BM25Encoder, FakeSparseEncoder
 
 EMBEDDING_RETRIES = 3
 
@@ -86,7 +86,7 @@ def _version(value: str) -> int:
 async def _run(args: argparse.Namespace, settings: Settings) -> object:
     """Run one command, opening only the clients it uses."""
     if args.command == "alias":
-        async with qdrant.create_qdrant(settings.qdrant) as client:
+        async with qdrant.create_client(settings.qdrant) as client:
             return {"aliases": await switch_aliases(client, settings.qdrant, args.version)}
     if args.command == "seed-inventory":
         async with db.create_pool(settings.db) as pool:
@@ -100,7 +100,7 @@ async def _run(args: argparse.Namespace, settings: Settings) -> object:
     async with (
         _encoders(settings) as (embedder, sparse),
         db.create_pool(settings.db) as pool,
-        qdrant.create_qdrant(settings.qdrant) as client,
+        qdrant.create_client(settings.qdrant) as client,
     ):
         deps = IngestDeps(CatalogRepository(pool), client, embedder, sparse)
         report = await ingest(
@@ -122,4 +122,4 @@ async def _encoders(settings: Settings) -> AsyncIterator[tuple[Embedder, SparseE
     settings.require_api_keys("OPENAI_API_KEY")
     api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
     async with AsyncOpenAI(api_key=api_key, max_retries=EMBEDDING_RETRIES) as openai_client:
-        yield OpenAIEmbedder(openai_client), await Bm25Encoder.load()
+        yield OpenAIEmbedder(openai_client), await BM25Encoder.load()

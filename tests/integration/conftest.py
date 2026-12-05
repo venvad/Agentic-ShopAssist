@@ -14,7 +14,7 @@ from testcontainers.community.qdrant import QdrantContainer
 
 from shopassist.config import DbSettings, IngestSettings, LlmSettings, QdrantSettings, Settings
 from shopassist.infra.db import Pool, create_pool
-from shopassist.infra.qdrant import create_qdrant
+from shopassist.infra.qdrant import create_client
 
 ROOT = Path(__file__).resolve().parents[2]
 POSTGRES_IMAGE = "postgres:16-alpine"  # same images as compose.yaml
@@ -94,7 +94,7 @@ async def pool(settings: Settings, postgres_dsns: Dsns) -> AsyncIterator[Pool]:
 
 @pytest.fixture
 async def qdrant(settings: Settings) -> AsyncIterator[AsyncQdrantClient]:
-    async with create_qdrant(settings.qdrant) as client:
+    async with create_client(settings.qdrant) as client:
         yield client
         # Deleting a collection also deletes the aliases that point to it.
         for collection in (await client.get_collections()).collections:

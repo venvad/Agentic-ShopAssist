@@ -31,7 +31,7 @@ _CENT = Decimal("0.01")
 # numeric(10,2) holds at most 99,999,999.99; anything larger would abort the whole upsert.
 _MAX_PRICE = 100_000_000
 
-NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+_NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class _Image(BaseModel):
@@ -43,8 +43,8 @@ class ProductRow(BaseModel):
     # json.loads accepts Infinity and NaN, which would crash the price conversion.
     model_config = ConfigDict(strict=True, allow_inf_nan=False)
 
-    parent_asin: NonBlank
-    title: NonBlank
+    parent_asin: _NonBlank
+    title: _NonBlank
     features: list[str] = []
     description: list[str] = []
     # A cent is the smallest price numeric(10,2) can hold; null means "not purchasable".
@@ -58,8 +58,8 @@ class ProductRow(BaseModel):
 class ReviewRow(BaseModel):
     model_config = ConfigDict(strict=True, allow_inf_nan=False)
 
-    parent_asin: NonBlank
-    user_id: NonBlank
+    parent_asin: _NonBlank
+    user_id: _NonBlank
     rating: float = Field(ge=1, le=5)
     title: str = ""
     text: str = ""
@@ -99,7 +99,7 @@ class ReviewSet:
 class ProductSet:
     products: dict[str, Product] = field(default_factory=dict)
     read: int = 0
-    seen: set[str] = field(default_factory=set)  # ASINs in the file, valid or not (when filtered)
+    matched_asins: set[str] = field(default_factory=set)  # ASINs in include_asins found in file
     rejected: Counter[str] = field(default_factory=Counter)
 
 
@@ -132,8 +132,8 @@ def review_text(review: Review) -> str:
     return f"{review.title}\n\n{review.text}"[:REVIEW_TEXT_LIMIT]
 
 
-def load_reviews(path: Path, cap: int) -> ReviewSet:
-    """Load valid reviews grouped by product, keeping the `cap` most helpful per product.
+def load_reviews(path: Path, max_per_product: int) -> ReviewSet:
+    """Load valid reviews grouped by product, keeping `max_per_product` most helpful per product.
 
     Exact duplicate rows share a review ID, so they collapse into one review.
     """
@@ -153,13 +153,13 @@ def load_reviews(path: Path, cap: int) -> ReviewSet:
 
     for asin, bucket in reviews.items():
         ranked = sorted(bucket.values(), key=lambda r: (r.helpful_vote, r.timestamp), reverse=True)
-        result.by_product[asin] = ranked[:cap]
-        result.capped += max(0, len(ranked) - cap)
+        result.by_product[asin] = ranked[:max_per_product]
+        result.capped += max(0, len(ranked) - max_per_product)
     return result
 
 
-def load_products(path: Path, only: Collection[str] | None = None) -> ProductSet:
-    """Load valid products; with `only`, rows for other ASINs are skipped without validation.
+def load_products(path: Path, include_asins: Collection[str] | None = None) -> ProductSet:
+    """Load valid products; with `include_asins`, other ASINs are skipped without validation.
 
     The products file may hold far more products than the run needs.
     """
@@ -172,11 +172,11 @@ def load_products(path: Path, only: Collection[str] | None = None) -> ProductSet
             result.rejected["json_invalid"] += 1
             continue
         asin = raw.get("parent_asin") if isinstance(raw, dict) else None
-        if only is not None and isinstance(asin, str):
+        if include_asins is not None and isinstance(asin, str):
             asin = asin.strip()  # validation strips it too
-            if asin not in only:
+            if asin not in include_asins:
                 continue
-            result.seen.add(asin)
+            result.matched_asins.add(asin)
         try:
             row = ProductRow.model_validate(raw)
         except ValidationError as exc:

@@ -107,20 +107,20 @@ def test_unpriced_products_are_kept(tmp_path: Path) -> None:
 
 def test_filtered_load_skips_other_products_without_validating(tmp_path: Path) -> None:
     rows = [_product("B0TEST0001"), _product("B0TEST0002", price=-1.0), _product("B0TEST0003")]
-    result = load_products(_write(tmp_path / "p.jsonl", rows), only={"B0TEST0001"})
+    result = load_products(_write(tmp_path / "p.jsonl", rows), include_asins={"B0TEST0001"})
 
     assert set(result.products) == {"B0TEST0001"}
-    assert result.seen == {"B0TEST0001"}
+    assert result.matched_asins == {"B0TEST0001"}
     assert result.rejected == {}
 
 
 def test_filtered_load_matches_asins_with_surrounding_whitespace(tmp_path: Path) -> None:
     rows = [_product(" B0TEST0001 ")]
 
-    result = load_products(_write(tmp_path / "p.jsonl", rows), only={"B0TEST0001"})
+    result = load_products(_write(tmp_path / "p.jsonl", rows), include_asins={"B0TEST0001"})
 
     assert set(result.products) == {"B0TEST0001"}
-    assert result.seen == {"B0TEST0001"}
+    assert result.matched_asins == {"B0TEST0001"}
 
 
 def test_product_fields_are_mapped(tmp_path: Path) -> None:
@@ -215,6 +215,6 @@ def test_fixture_files_parse_as_documented() -> None:
         "missing:parent_asin": 1,
         "json_invalid": 1,
     }
-    assert set(reviews.by_product) - products.seen == {"B0FIX00099"}
+    assert set(reviews.by_product) - products.matched_asins == {"B0FIX00099"}
     assert (reviews.duplicates, reviews.capped) == (3, 4)
     assert reviews.rejected == {"missing:parent_asin": 1, "float_type:rating": 1}

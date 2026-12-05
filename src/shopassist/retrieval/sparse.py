@@ -12,14 +12,14 @@ from shopassist.retrieval.embedder import token_hash, tokenize
 BM25_MODEL = "Qdrant/bm25"
 
 
-class Bm25Encoder:
+class BM25Encoder:
     """fastembed's BM25 term weights; Qdrant applies IDF at query time (`modifier=IDF`)."""
 
     def __init__(self, model: SparseTextEmbedding) -> None:
         self._model = model
 
     @classmethod
-    async def load(cls) -> Bm25Encoder:
+    async def load(cls) -> BM25Encoder:
         """Load the model, downloading it on first use (cached in `FASTEMBED_CACHE_PATH`)."""
         return cls(await asyncio.to_thread(SparseTextEmbedding, BM25_MODEL))
 
