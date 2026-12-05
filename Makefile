@@ -1,10 +1,24 @@
-.PHONY: dev down lint format typecheck test audit image check
+.PHONY: dev down migrate seed ingest lint format typecheck test test-integration audit image check
+
+VERSION ?= 1
+FIXTURES := tests/fixtures
 
 dev:  ## Start Postgres, Qdrant and the API locally (offline: LLM__FAKE defaults to true)
 	docker compose up --build
 
 down:  ## Stop the local stack
 	docker compose down
+
+migrate:  ## Apply database migrations as the migrator role (DB__MIGRATOR_DSN)
+	uv run alembic upgrade head
+
+seed: export LLM__FAKE = true
+seed: migrate  ## Load the synthetic fixtures offline and seed inventory (stack from `make dev`)
+	uv run shopassist ingest --version 1 --products $(FIXTURES)/products.jsonl --reviews $(FIXTURES)/reviews.jsonl
+	uv run shopassist seed-inventory
+
+ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION (real embeddings unless LLM__FAKE=true)
+	uv run shopassist ingest --version $(VERSION)
 
 lint:  ## Ruff lint + format check + import contracts
 	uv run ruff check .
@@ -18,8 +32,11 @@ format:  ## Apply ruff formatting and safe fixes
 typecheck:  ## mypy --strict on src/
 	uv run mypy
 
-test:  ## Offline tests with the coverage gate
+test:  ## All offline tests with the coverage gate (integration tests need Docker)
 	uv run pytest
+
+test-integration:  ## Only the testcontainers tests (Postgres, Qdrant)
+	uv run pytest -m integration --no-cov
 
 audit:  ## pip-audit every locked package (runtime and dev) against known vulnerabilities
 	uv export --frozen --all-groups --no-emit-project --format requirements-txt --quiet \
