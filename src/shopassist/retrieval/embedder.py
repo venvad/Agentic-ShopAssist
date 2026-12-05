@@ -3,12 +3,16 @@
 import hashlib
 import math
 import re
-from collections.abc import Sequence
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
 
 from openai import AsyncOpenAI
 
+from shopassist.domain.ports import Embedder
+
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIM = 1536
+QUERY_CACHE_SIZE = 10_000
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -21,6 +25,11 @@ def tokenize(text: str) -> list[str]:
 def token_hash(token: str) -> int:
     """A stable unsigned 32-bit hash; Python's `hash()` is randomized per process."""
     return int.from_bytes(hashlib.sha256(token.encode()).digest()[:4], "big")
+
+
+def normalize_query(text: str) -> str:
+    """Lowercase and collapse whitespace, so `Sony  Headphones` and `sony headphones` match."""
+    return " ".join(text.lower().split())
 
 
 class OpenAIEmbedder:
@@ -36,17 +45,49 @@ class OpenAIEmbedder:
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 
 
+class CachedEmbedder:
+    """Keeps the vectors of recent search queries in memory (least recently used evicted first).
+
+    The cache key is the normalized query, and the normalized text is also what gets embedded,
+    so a vector never depends on which spelling of a query was seen first.
+    """
+
+    def __init__(self, inner: Embedder, max_entries: int = QUERY_CACHE_SIZE) -> None:
+        self._inner = inner
+        self._max_entries = max_entries
+        self._cache: OrderedDict[str, list[float]] = OrderedDict()
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        keys = [normalize_query(text) for text in texts]
+        missing = list(dict.fromkeys(key for key in keys if key not in self._cache))
+        if missing:
+            vectors = await self._inner.embed(missing)
+            self._cache.update(zip(missing, vectors, strict=True))
+        for key in keys:
+            self._cache.move_to_end(key)
+        result = [self._cache[key] for key in keys]
+        while len(self._cache) > self._max_entries:
+            self._cache.popitem(last=False)
+        return result
+
+
 class FakeEmbedder:
     """Offline embedder: each token adds 1 to a hashed dimension, then the vector is normalized.
 
     Texts that share words get similar vectors, so offline search returns sensible results.
+    `scripted` maps exact texts to fixed vectors, for tests whose query shares no words with
+    the document it should find.
     """
 
+    def __init__(self, scripted: Mapping[str, list[float]] | None = None) -> None:
+        self._scripted = dict(scripted or {})
+
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        return [_hashed_vector(text) for text in texts]
+        return [self._scripted.get(text) or hashed_vector(text) for text in texts]
 
 
-def _hashed_vector(text: str) -> list[float]:
+def hashed_vector(text: str) -> list[float]:
+    """The vector `FakeEmbedder` returns for an unscripted text."""
     vector = [0.0] * EMBEDDING_DIM
     for token in tokenize(text):
         vector[token_hash(token) % EMBEDDING_DIM] += 1.0

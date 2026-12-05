@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Sequence
 
-from fastembed import SparseTextEmbedding
+from fastembed import SparseEmbedding, SparseTextEmbedding
 
 from shopassist.domain.models import SparseVector
 from shopassist.retrieval.embedder import token_hash, tokenize
@@ -28,9 +28,12 @@ class BM25Encoder:
             return []
         # The ONNX/tokenizer work is CPU-bound and synchronous.
         embeddings = await asyncio.to_thread(lambda: list(self._model.embed(list(texts))))
-        return [
-            SparseVector(tuple(e.indices.tolist()), tuple(e.values.tolist())) for e in embeddings
-        ]
+        return [_to_sparse_vector(e) for e in embeddings]
+
+    async def encode_query(self, text: str) -> SparseVector:
+        # Query vectors weight each term once; Qdrant multiplies in the IDF.
+        embeddings = await asyncio.to_thread(lambda: list(self._model.query_embed(text)))
+        return _to_sparse_vector(embeddings[0])
 
 
 class FakeSparseEncoder:
@@ -38,6 +41,16 @@ class FakeSparseEncoder:
 
     async def encode_documents(self, texts: Sequence[str]) -> list[SparseVector]:
         return [_term_counts(text) for text in texts]
+
+    async def encode_query(self, text: str) -> SparseVector:
+        return _term_counts(text)
+
+
+def _to_sparse_vector(embedding: SparseEmbedding) -> SparseVector:
+    # Query weights come back as integers; the domain type (and Qdrant) expect floats.
+    return SparseVector(
+        tuple(embedding.indices.tolist()), tuple(embedding.values.astype(float).tolist())
+    )
 
 
 def _term_counts(text: str) -> SparseVector:

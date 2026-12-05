@@ -21,6 +21,15 @@ class Product:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewSnippet:
+    """A review returned by search, as stored in the reviews index."""
+
+    asin: str
+    rating: float
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class SparseVector:
     """Sparse term weights: `indices[i]` carries weight `values[i]`."""
 

@@ -15,11 +15,16 @@ from testcontainers.community.qdrant import QdrantContainer
 from shopassist.config import DbSettings, IngestSettings, LlmSettings, QdrantSettings, Settings
 from shopassist.infra.db import Pool, create_pool
 from shopassist.infra.qdrant import create_client
+from shopassist.infra.repositories.catalog import CatalogRepository
+from shopassist.ingestion.pipeline import IngestDeps, ingest
+from shopassist.retrieval.embedder import FakeEmbedder
+from shopassist.retrieval.sparse import FakeSparseEncoder
 
 ROOT = Path(__file__).resolve().parents[2]
 POSTGRES_IMAGE = "postgres:16-alpine"  # same images as compose.yaml
 QDRANT_IMAGE = "qdrant/qdrant:v1.20.0"
 TEST_REVIEW_CAP = 8  # below the 12 reviews fixture product B0FIX00001 has
+FIXTURES = ROOT / "tests" / "fixtures"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -99,3 +104,17 @@ async def qdrant(settings: Settings) -> AsyncIterator[AsyncQdrantClient]:
         # Deleting a collection also deletes the aliases that point to it.
         for collection in (await client.get_collections()).collections:
             await client.delete_collection(collection.name)
+
+
+@pytest.fixture
+async def indexed_fixtures(pool: Pool, qdrant: AsyncQdrantClient, settings: Settings) -> None:
+    """The fixture catalog in Postgres and in `products_v1`/`reviews_v1`, with offline vectors."""
+    deps = IngestDeps(CatalogRepository(pool), qdrant, FakeEmbedder(), FakeSparseEncoder())
+    await ingest(
+        deps,
+        1,
+        FIXTURES / "products.jsonl",
+        FIXTURES / "reviews.jsonl",
+        aliases=settings.qdrant,
+        review_cap=settings.ingest.max_reviews_per_product,
+    )

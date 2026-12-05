@@ -1,4 +1,4 @@
-.PHONY: dev down migrate seed ingest lint format typecheck test test-integration audit image check
+.PHONY: dev down migrate seed ingest evals-smoke evals-full lint format typecheck test test-integration audit image check
 
 VERSION ?= 1
 FIXTURES := tests/fixtures
@@ -20,6 +20,12 @@ seed: migrate  ## Load the synthetic fixtures offline and seed inventory (stack 
 ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION (real embeddings unless LLM__FAKE=true)
 	uv run shopassist ingest --version $(VERSION)
 
+evals-smoke:  ## Retrieval eval on the first 50 queries (real providers unless LLM__FAKE=true)
+	uv run python -m evals.cli run --suite smoke
+
+evals-full:  ## Retrieval eval on every query; prints the dense/hybrid/hybrid_rerank table
+	uv run python -m evals.cli run --suite full
+
 lint:  ## Ruff lint + format check + import contracts
 	uv run ruff check .
 	uv run ruff format --check .
@@ -29,7 +35,7 @@ format:  ## Apply ruff formatting and safe fixes
 	uv run ruff format .
 	uv run ruff check --fix .
 
-typecheck:  ## mypy --strict on src/
+typecheck:  ## mypy --strict on src/ and evals/
 	uv run mypy
 
 test:  ## All offline tests with the coverage gate (integration tests need Docker)

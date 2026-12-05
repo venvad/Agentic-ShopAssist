@@ -37,7 +37,7 @@ class LlmSettings(BaseModel):
 
 class RetrievalSettings(BaseModel):
     candidates: int = 20
-    rerank_timeout_ms: int = 2000
+    rerank_timeout_ms: int = 4000  # just above the measured Cohere p99 (docs/decisions.md, M2)
     rerank_reviews: bool = False
 
 
