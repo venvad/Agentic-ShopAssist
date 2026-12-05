@@ -77,13 +77,21 @@ def _parser() -> argparse.ArgumentParser:
     )
     run_cmd.add_argument(
         "--collection-version",
-        type=int,
+        type=_positive_int,
         help="search products_vN/reviews_vN instead of the aliases",
     )
 
     seed_cmd = commands.add_parser("generate-seed", help="draft retrieval.jsonl from the catalog")
-    seed_cmd.add_argument("--rows", type=int, default=SEED_ROWS)
+    seed_cmd.add_argument("--rows", type=_positive_int, default=SEED_ROWS)
     return parser
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        msg = "must be 1 or more"
+        raise argparse.ArgumentTypeError(msg)
+    return number
 
 
 async def run_retrieval(
@@ -93,7 +101,7 @@ async def run_retrieval(
     aliases = (settings.qdrant.products_alias, settings.qdrant.reviews_alias)
     products, reviews = (
         tuple(qdrant.versioned_collection(alias, collection_version) for alias in aliases)
-        if collection_version
+        if collection_version is not None
         else aliases
     )
     async with (
@@ -125,9 +133,14 @@ async def run_retrieval(
 
 
 async def generate_seed(settings: Settings, rows: int) -> list[RetrievalRow]:
-    settings.require_api_keys("OPENAI_API_KEY")
+    # There's no offline seed model, so `LLM__FAKE=true` doesn't waive the key. Without one,
+    # the SDK would read OPENAI_API_KEY from the environment itself, bypassing `Settings`.
+    api_key = _openai_key(settings)
+    if not api_key:
+        msg = "generate-seed calls the real seed model: set OPENAI_API_KEY"
+        raise MissingApiKeyError(msg)
     async with (
-        AsyncOpenAI(api_key=_openai_key(settings), max_retries=OPENAI_RETRIES) as client,
+        AsyncOpenAI(api_key=api_key, max_retries=OPENAI_RETRIES) as client,
         db.create_pool(settings.db) as pool,
     ):
         return await draft_retrieval_rows(
