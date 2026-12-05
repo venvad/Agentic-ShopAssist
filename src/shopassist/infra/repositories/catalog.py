@@ -1,6 +1,7 @@
 """`catalog.products`: product details for display, carts and inventory."""
 
 from collections.abc import Sequence
+from typing import Any
 
 from shopassist.domain.models import Product
 from shopassist.infra.db import Pool
@@ -33,6 +34,8 @@ class CatalogRepository:
 
         Rows whose `content_hash` is unchanged are left alone.
         """
+        if not products:
+            return 0
         params = [
             (
                 p.asin,
@@ -54,11 +57,11 @@ class CatalogRepository:
 
     async def get_many(self, asins: Sequence[str]) -> dict[str, Product]:
         """Fetch products in one query, keyed in the order requested; unknown ASINs are skipped."""
+        if not asins:
+            return {}
         async with self._pool.connection() as conn:
             rows = await (await conn.execute(_SELECT_MANY, (list(asins),))).fetchall()
-        by_asin = {
-            row["asin"]: Product(**{**row, "features": tuple(row["features"])}) for row in rows
-        }
+        by_asin = {row["asin"]: _product(row) for row in rows}
         return {asin: by_asin[asin] for asin in asins if asin in by_asin}
 
     async def list_asins(self) -> list[str]:
@@ -67,3 +70,18 @@ class CatalogRepository:
                 await conn.execute("SELECT asin FROM catalog.products ORDER BY asin")
             ).fetchall()
         return [row["asin"] for row in rows]
+
+
+def _product(row: dict[str, Any]) -> Product:
+    return Product(
+        asin=row["asin"],
+        title=row["title"],
+        features=tuple(row["features"]),
+        description=row["description"],
+        category=row["category"],
+        price=row["price"],
+        image_url=row["image_url"],
+        avg_rating=row["avg_rating"],
+        rating_count=row["rating_count"],
+        content_hash=row["content_hash"],
+    )

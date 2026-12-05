@@ -3,7 +3,8 @@ import os
 import pytest
 from pydantic import ValidationError
 
-from shopassist.config import Settings
+from shopassist.config import LlmSettings, MissingApiKeyError, Settings
+from shopassist.main import create_app
 
 
 @pytest.fixture(autouse=True)
@@ -25,9 +26,39 @@ def test_offline_mode_needs_no_api_keys(monkeypatch: pytest.MonkeyPatch) -> None
     assert settings.db.pool_max == 8
 
 
-def test_missing_api_keys_fail_fast() -> None:
-    with pytest.raises(ValidationError, match="OPENAI_API_KEY, ANTHROPIC_API_KEY, COHERE_API_KEY"):
-        Settings(_env_file=None)
+def test_settings_load_without_api_keys() -> None:
+    # Migrations and Postgres- or Qdrant-only commands need no model keys.
+    settings = Settings(_env_file=None)
+
+    assert settings.llm.fake is False
+    assert settings.openai_api_key is None
+
+
+def test_require_api_keys_names_the_missing_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    settings = Settings(_env_file=None)
+
+    settings.require_api_keys("OPENAI_API_KEY")
+    with pytest.raises(MissingApiKeyError, match="ANTHROPIC_API_KEY, COHERE_API_KEY"):
+        settings.require_api_keys("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COHERE_API_KEY")
+
+
+def test_empty_api_key_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+
+    with pytest.raises(MissingApiKeyError, match="OPENAI_API_KEY"):
+        Settings(_env_file=None).require_api_keys("OPENAI_API_KEY")
+
+
+def test_offline_mode_requires_no_api_keys() -> None:
+    Settings(_env_file=None, llm=LlmSettings(fake=True)).require_api_keys("OPENAI_API_KEY")
+
+
+def test_app_startup_fails_fast_without_provider_keys() -> None:
+    with pytest.raises(
+        MissingApiKeyError, match="OPENAI_API_KEY, ANTHROPIC_API_KEY, COHERE_API_KEY"
+    ):
+        create_app(Settings(_env_file=None))
 
 
 def test_nested_variables_use_double_underscore(monkeypatch: pytest.MonkeyPatch) -> None:

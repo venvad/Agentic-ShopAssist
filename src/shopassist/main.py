@@ -9,11 +9,14 @@ from fastapi import FastAPI
 
 from shopassist.api.middleware import RequestContextMiddleware
 from shopassist.api.routes import health
-from shopassist.config import Settings
+from shopassist.config import ApiKeyName, Settings
 from shopassist.infra import db, qdrant
 from shopassist.observability.logging import configure_logging
 
 log = structlog.get_logger()
+
+# The chat path uses all three providers (embeddings, chat models with fallback, reranking).
+PROVIDER_KEYS: tuple[ApiKeyName, ...] = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COHERE_API_KEY")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -23,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     server starts, not when the module is imported.
     """
     settings = settings or Settings()
+    settings.require_api_keys(*PROVIDER_KEYS)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

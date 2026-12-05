@@ -16,12 +16,18 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from shopassist.config import Settings
+from shopassist.config import MissingApiKeyError, Settings
 from shopassist.domain.ports import Embedder, SparseEncoder
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
-from shopassist.ingestion.pipeline import IngestDeps, ingest, ingest_catalog, switch_aliases
+from shopassist.ingestion.pipeline import (
+    CollectionNotFoundError,
+    IngestDeps,
+    ingest,
+    ingest_catalog,
+    switch_aliases,
+)
 from shopassist.ingestion.seed_inventory import WAREHOUSES, seed_inventory
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.embedder import FakeEmbedder, OpenAIEmbedder
@@ -39,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(settings.log.level, settings.app_version)
     try:
         report = asyncio.run(_run(args, settings))
-    except LookupError as exc:
+    except (CollectionNotFoundError, FileNotFoundError, MissingApiKeyError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
     # One line after the JSON log lines, so `tail -1 | jq` reads it.
@@ -53,7 +59,7 @@ def _parser() -> argparse.ArgumentParser:
 
     ingest_cmd = commands.add_parser("ingest", help="load products and reviews")
     ingest_cmd.add_argument(
-        "--version", type=int, help="index version N for products_vN/reviews_vN"
+        "--version", type=_version, help="index version N for products_vN/reviews_vN"
     )
     ingest_cmd.add_argument("--products", type=Path, help="defaults to DATA__PRODUCTS_PATH")
     ingest_cmd.add_argument("--reviews", type=Path, help="defaults to DATA__REVIEWS_PATH")
@@ -62,27 +68,41 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     alias_cmd = commands.add_parser("alias", help="point the aliases at version N")
-    alias_cmd.add_argument("--version", type=int, required=True)
+    alias_cmd.add_argument("--version", type=_version, required=True)
 
     commands.add_parser("seed-inventory", help="seed warehouse stock for every catalog product")
     return parser
 
 
+def _version(value: str) -> int:
+    version = int(value)
+    if version < 1:
+        msg = "must be 1 or more"
+        raise argparse.ArgumentTypeError(msg)
+    return version
+
+
 async def _run(args: argparse.Namespace, settings: Settings) -> object:
-    async with db.create_pool(settings.db) as pool, qdrant.create_qdrant(settings.qdrant) as client:
-        catalog = CatalogRepository(pool)
-        if args.command == "seed-inventory":
-            inserted = await seed_inventory(catalog, InventoryRepository(pool))
-            return {"warehouses": len(WAREHOUSES), "stock_rows_inserted": inserted}
-        if args.command == "alias":
+    """Run one command, opening only the clients it uses."""
+    if args.command == "alias":
+        async with qdrant.create_qdrant(settings.qdrant) as client:
             return {"aliases": await switch_aliases(client, settings, args.version)}
-        products_path = args.products or Path(settings.data.products_path)
-        if args.catalog_only:
-            return await ingest_catalog(catalog, products_path)
-        reviews_path = args.reviews or Path(settings.data.reviews_path)
-        async with _encoders(settings) as (embedder, sparse):
-            deps = IngestDeps(catalog, client, embedder, sparse)
-            return await ingest(deps, settings, args.version, products_path, reviews_path)
+    if args.command == "seed-inventory":
+        async with db.create_pool(settings.db) as pool:
+            inserted = await seed_inventory(CatalogRepository(pool), InventoryRepository(pool))
+            return {"warehouses": len(WAREHOUSES), "stock_rows_inserted": inserted}
+    products_path = args.products or Path(settings.data.products_path)
+    if args.catalog_only:
+        async with db.create_pool(settings.db) as pool:
+            return await ingest_catalog(CatalogRepository(pool), products_path)
+    reviews_path = args.reviews or Path(settings.data.reviews_path)
+    async with (
+        _encoders(settings) as (embedder, sparse),
+        db.create_pool(settings.db) as pool,
+        qdrant.create_qdrant(settings.qdrant) as client,
+    ):
+        deps = IngestDeps(CatalogRepository(pool), client, embedder, sparse)
+        return await ingest(deps, settings, args.version, products_path, reviews_path)
 
 
 @asynccontextmanager
@@ -90,6 +110,7 @@ async def _encoders(settings: Settings) -> AsyncIterator[tuple[Embedder, SparseE
     if settings.llm.fake:
         yield FakeEmbedder(), FakeSparseEncoder()
         return
+    settings.require_api_keys("OPENAI_API_KEY")
     api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
     async with AsyncOpenAI(api_key=api_key, max_retries=EMBEDDING_RETRIES) as openai_client:
         yield OpenAIEmbedder(openai_client), await Bm25Encoder.load()

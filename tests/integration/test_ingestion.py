@@ -152,3 +152,18 @@ async def test_catalog_only_upserts_every_valid_product(pool: Pool) -> None:
     assert report["products"] == 32
     assert report["catalog"] == {"written": 32, "unchanged": 0}
     assert sum(report["rejected"]["products"].values()) == 5
+
+
+async def test_rerun_restores_a_missing_payload_index(
+    deps: IngestDeps, settings: Settings, qdrant: AsyncQdrantClient
+) -> None:
+    await _run(deps, settings, 1)
+    await qdrant.delete_payload_index("products_v1", "price", wait=True)
+
+    await _run(deps, settings, 1)
+
+    assert set((await qdrant.get_collection("products_v1")).payload_schema) == {
+        "asin",
+        "category",
+        "price",
+    }

@@ -73,6 +73,11 @@ def test_review_id_matches_the_spec_formula() -> None:
         (_product(price=-5.0), "greater_than_equal:price"),
         (_product(price="12.99"), "float_type:price"),
         (_product(rating_number="many"), "int_type:rating_number"),
+        (_product(price=float("inf")), "finite_number:price"),
+        (_product(price=float("nan")), "finite_number:price"),
+        (_product(price=1e9), "less_than:price"),
+        (_product(average_rating=12.0), "less_than_equal:average_rating"),
+        (_product(rating_number=-1), "greater_than_equal:rating_number"),
     ],
 )
 def test_bad_product_rows_are_rejected_with_a_reason(
@@ -114,6 +119,15 @@ def test_filtered_load_skips_other_products_without_validating(tmp_path: Path) -
     assert set(result.products) == {"B0TEST0001"}
     assert result.seen == {"B0TEST0001"}
     assert rejected == {}
+
+
+def test_filtered_load_matches_asins_with_surrounding_whitespace(tmp_path: Path) -> None:
+    rows = [_product(" B0TEST0001 ")]
+
+    result = load_products(_write(tmp_path / "p.jsonl", rows), Counter(), only={"B0TEST0001"})
+
+    assert set(result.products) == {"B0TEST0001"}
+    assert result.seen == {"B0TEST0001"}
 
 
 def test_product_fields_are_mapped(tmp_path: Path) -> None:
@@ -166,6 +180,24 @@ def test_exact_duplicate_reviews_collapse(tmp_path: Path) -> None:
 
     assert len(result.by_product["B0A"]) == 2
     assert result.duplicates == 1
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"rating": 7.0}, "less_than_equal:rating"),
+        ({"rating": float("inf")}, "finite_number:rating"),
+        ({"title": " ", "text": ""}, "blank_review"),
+    ],
+)
+def test_out_of_range_and_blank_reviews_are_rejected(
+    tmp_path: Path, overrides: dict[str, object], reason: str
+) -> None:
+    rejected: Counter[str] = Counter()
+
+    load_reviews(_write(tmp_path / "r.jsonl", [{**_review("B0A", "u"), **overrides}]), 10, rejected)
+
+    assert rejected == {reason: 1}
 
 
 def test_bad_review_rows_are_rejected(tmp_path: Path) -> None:

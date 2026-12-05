@@ -34,6 +34,10 @@ USD_PER_MILLION_TOKENS = 0.02
 CHARS_PER_TOKEN = 4
 
 
+class CollectionNotFoundError(LookupError):
+    """An alias switch named a version whose collections haven't been ingested."""
+
+
 @dataclass(frozen=True, slots=True)
 class IngestDeps:
     catalog: CatalogRepository
@@ -90,15 +94,18 @@ async def ingest(
             qdrant.REVIEW_INDEXES,
         ),
     }
-    aliases_created = []
     points: dict[str, int] = {}
-    for alias, (collection, docs, indexes) in collections.items():
+    for collection, docs, indexes in collections.values():
         await qdrant.ensure_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
         await _index(deps, collection, docs)
-        if await qdrant.alias_target(deps.qdrant, alias) is None:
-            await qdrant.point_alias(deps.qdrant, alias, collection)
-            aliases_created.append(alias)
         points[collection] = await qdrant.count_points(deps.qdrant, collection)
+    new_aliases = {
+        alias: collection
+        for alias, (collection, _, _) in collections.items()
+        if await qdrant.alias_target(deps.qdrant, alias) is None
+    }
+    if new_aliases:
+        await qdrant.point_aliases(deps.qdrant, new_aliases)
 
     embedded_chars = sum(len(doc.text) for doc in (*product_docs, *review_docs))
     return {
@@ -123,7 +130,7 @@ async def ingest(
         "vector_memory_mb_est": {
             name: round(count * EMBEDDING_DIM / 1e6, 2) for name, count in points.items()
         },
-        "aliases_created": aliases_created,
+        "aliases_created": list(new_aliases),
         "duration_s": round(time.monotonic() - started, 2),
         "estimated_cost_usd": round(
             embedded_chars / CHARS_PER_TOKEN * USD_PER_MILLION_TOKENS / 1e6, 4
@@ -149,7 +156,10 @@ async def ingest_catalog(catalog: CatalogRepository, products_path: Path) -> dic
 async def switch_aliases(
     client: AsyncQdrantClient, settings: Settings, version: int
 ) -> dict[str, str]:
-    """Point both aliases at `*_v{version}`; raises `LookupError` if a collection is missing."""
+    """Point both aliases at `*_v{version}` in one atomic request.
+
+    Raises `CollectionNotFoundError` if either collection is missing; nothing changes then.
+    """
     targets = {
         alias: qdrant.versioned(alias, version)
         for alias in (settings.qdrant.products_alias, settings.qdrant.reviews_alias)
@@ -157,9 +167,8 @@ async def switch_aliases(
     missing = [c for c in targets.values() if not await client.collection_exists(c)]
     if missing:
         msg = f"collections not found: {', '.join(missing)}; run `shopassist ingest` first"
-        raise LookupError(msg)
-    for alias, collection in targets.items():
-        await qdrant.point_alias(client, alias, collection)
+        raise CollectionNotFoundError(msg)
+    await qdrant.point_aliases(client, targets)
     return targets
 
 

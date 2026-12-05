@@ -11,15 +11,25 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from shopassist.domain.models import Product
 
 PRODUCT_TEXT_LIMIT = 8000
 REVIEW_TEXT_LIMIT = 2000
 _CENT = Decimal("0.01")
+# numeric(10,2) holds at most 99,999,999.99; anything larger would abort the whole upsert.
+_MAX_PRICE = 100_000_000
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -30,30 +40,38 @@ class _Image(BaseModel):
 
 class ProductRow(BaseModel):
     # Strict: a field with the wrong type rejects the row instead of being coerced.
-    model_config = ConfigDict(strict=True)
+    # json.loads accepts Infinity and NaN, which would crash the price conversion.
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
 
     parent_asin: NonBlank
     title: NonBlank
     features: list[str] = []
     description: list[str] = []
     # A cent is the smallest price numeric(10,2) can hold; null means "not purchasable".
-    price: float | None = Field(default=None, ge=0.01)
-    average_rating: float | None = None
-    rating_number: int | None = None
+    price: float | None = Field(default=None, ge=0.01, lt=_MAX_PRICE)
+    average_rating: float | None = Field(default=None, ge=0, le=5)  # numeric(3,2)
+    rating_number: int | None = Field(default=None, ge=0)
     images: list[_Image] = []
     main_category: str | None = None
 
 
 class ReviewRow(BaseModel):
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
 
     parent_asin: NonBlank
     user_id: NonBlank
-    rating: float
+    rating: float = Field(ge=1, le=5)
     title: str = ""
     text: str = ""
     timestamp: int
     helpful_vote: int = 0
+
+    @model_validator(mode="after")
+    def _has_text(self) -> Self:
+        # A review with no words would be embedded as blank lines and match nothing useful.
+        if not (self.title.strip() or self.text.strip()):
+            raise PydanticCustomError("blank_review", "review has no title or text")
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +175,7 @@ def load_products(
             continue
         asin = raw.get("parent_asin") if isinstance(raw, dict) else None
         if only is not None and isinstance(asin, str):
+            asin = asin.strip()  # validation strips it too
             if asin not in only:
                 continue
             result.seen.add(asin)

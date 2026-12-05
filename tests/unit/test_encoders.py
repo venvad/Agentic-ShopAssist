@@ -69,3 +69,16 @@ async def test_openai_embedder_sends_the_model_and_keeps_input_order() -> None:
     assert vectors == [[1.0, 0.0], [0.0, 1.0]]
     assert requests[0]["model"] == "text-embedding-3-small"
     assert requests[0]["input"] == ["first", "second"]
+
+
+async def test_openai_embedder_skips_the_request_for_empty_input() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(400)
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    async with AsyncOpenAI(api_key="test", http_client=http_client, max_retries=0) as client:
+        assert await OpenAIEmbedder(client).embed([]) == []
+    assert requests == []

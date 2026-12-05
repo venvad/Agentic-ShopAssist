@@ -12,10 +12,12 @@ dist/
 build/
 *.egg-info/
 
-# Local configuration and secrets
+# Local configuration and secrets (every .env variant except the committed example)
 .env
+.env.*
+!.env.example
 
-# Real dataset content is never committed (see docs/spec.md §6.1)
+# Real dataset content is never committed (see docs/spec.md §6.1); any data/ folder, at any depth
 data/
 evals/inbox/
 catalog_snapshot.jsonl
