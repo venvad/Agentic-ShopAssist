@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from pydantic import ValidationError
 
@@ -6,8 +8,12 @@ from shopassist.config import Settings
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COHERE_API_KEY", "ENV", "LLM__FAKE"):
-        monkeypatch.delenv(name, raising=False)
+    prefixes = tuple(f"{name.upper()}__" for name in Settings.model_fields)
+    exact = {name.upper() for name in Settings.model_fields}
+    for key in list(os.environ):
+        upper = key.upper()
+        if upper in exact or upper.startswith(prefixes):
+            monkeypatch.delenv(key, raising=False)
 
 
 def test_offline_mode_needs_no_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:

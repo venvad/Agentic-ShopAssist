@@ -24,7 +24,7 @@ class RequestContextMiddleware:
             return
 
         incoming = dict(scope["headers"]).get(REQUEST_ID_HEADER.encode())
-        request_id = incoming.decode() if incoming else uuid.uuid4().hex
+        request_id = incoming.decode("latin-1") if incoming else uuid.uuid4().hex
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
         started = time.perf_counter()
@@ -47,3 +47,4 @@ class RequestContextMiddleware:
                 status=status_code,
                 duration_ms=round((time.perf_counter() - started) * 1000, 1),
             )
+            structlog.contextvars.clear_contextvars()

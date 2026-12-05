@@ -26,8 +26,14 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
+    env_file:
+      - path: .env
+        required: false
     environment:
       LLM__FAKE: ${LLM__FAKE:-true}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      COHERE_API_KEY: ${COHERE_API_KEY:-}
       DB__DSN: postgresql://app:app@postgres:5432/shopassist
       QDRANT__URL: http://qdrant:6333
     ports:

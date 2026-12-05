@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from shopassist.config import DbSettings
 
+# psycopg's dict_row factory types row values as dict[str, Any].
 Pool = AsyncConnectionPool[AsyncConnection[dict[str, Any]]]
 
 
@@ -26,7 +27,7 @@ async def create_pool(settings: DbSettings) -> AsyncIterator[Pool]:
         min_size=settings.pool_min,
         max_size=settings.pool_max,
         kwargs={"autocommit": True, "row_factory": dict_row},
-        connection_class=AsyncConnection[dict[str, Any]],
+        connection_class=AsyncConnection[dict[str, Any]],  # matches dict_row factory above
         open=False,
     )
     await pool.open(wait=False)

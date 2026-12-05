@@ -14,6 +14,8 @@ async def create_qdrant(settings: QdrantSettings) -> AsyncIterator[AsyncQdrantCl
     client = AsyncQdrantClient(
         url=settings.url,
         api_key=settings.api_key.get_secret_value() or None,
+        # Skip the background version probe so init makes no network calls or stderr warnings.
+        check_compatibility=False,
     )
     try:
         yield client
