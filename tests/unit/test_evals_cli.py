@@ -1,0 +1,29 @@
+import pytest
+
+from evals.cli import generate_seed, main
+from shopassist.config import LlmSettings, MissingApiKeyError, Settings
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", "--collection-version", "0"],
+        ["run", "--collection-version", "-1"],
+        ["generate-seed", "--rows", "0"],
+    ],
+)
+def test_counts_below_one_are_usage_errors(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+
+    assert exit_info.value.code == 2
+    assert "must be 1 or more" in capsys.readouterr().err
+
+
+async def test_generate_seed_needs_an_openai_key_even_offline() -> None:
+    settings = Settings(_env_file=None, llm=LlmSettings(fake=True), openai_api_key=None)
+
+    with pytest.raises(MissingApiKeyError, match="OPENAI_API_KEY"):
+        await generate_seed(settings, rows=5)

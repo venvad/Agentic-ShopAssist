@@ -6,6 +6,7 @@ import statistics
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import BaseModel, Field
 from qdrant_client import AsyncQdrantClient
@@ -20,9 +21,14 @@ Search = Callable[[str], Awaitable[list[str]]]
 """Returns the ASINs found for a query, best first."""
 
 
+Grade = Annotated[int, Field(ge=1, le=3)]
+"""How well a product answers a query: 1 (somewhat) to 3 (exactly what was asked for)."""
+
+
 class RetrievalRow(BaseModel):
-    query: str
-    relevant: dict[str, int] = Field(min_length=1)  # asin -> grade 1 (somewhat) to 3 (exact)
+    query: str = Field(min_length=1)
+    # A grade of 0 would count the product as relevant in recall and MRR while adding no gain.
+    relevant: dict[str, Grade] = Field(min_length=1)
 
 
 def load_rows(path: Path, limit: int | None = None) -> list[RetrievalRow]:

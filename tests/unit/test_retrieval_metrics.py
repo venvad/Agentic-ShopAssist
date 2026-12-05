@@ -2,6 +2,7 @@ import math
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from evals.evaluators.retrieval import (
     RetrievalRow,
@@ -87,3 +88,17 @@ async def test_timed_reranker_records_every_call() -> None:
     summary = latency_summary(timed.latencies_ms)
     assert summary["calls"] == 2
     assert 0 <= summary["p50"] <= summary["p95"] <= summary["p99"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"query": "q", "relevant": {"a": 0}},
+        {"query": "q", "relevant": {"a": 4}},
+        {"query": "q", "relevant": {}},
+        {"query": "", "relevant": {"a": 3}},
+    ],
+)
+def test_retrieval_rows_reject_bad_grades_and_empty_fields(row: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        RetrievalRow.model_validate(row)
