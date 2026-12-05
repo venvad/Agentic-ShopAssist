@@ -15,7 +15,7 @@ class CatalogService:
         catalog: CatalogReader,
         reranker: Reranker,
         *,
-        rerank_reviews: bool,
+        rerank_reviews: bool = False,
     ) -> None:
         self._index = index
         self._catalog = catalog

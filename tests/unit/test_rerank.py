@@ -14,10 +14,10 @@ DOCUMENTS = ["usb cable", "noise cancelling headphones", "wireless earbuds"]
 Handler = Callable[[httpx.Request], Awaitable[httpx.Response]]
 
 
-async def _rerank(handler: Handler, timeout_s: float = 1.0, top_n: int = 2) -> list[int]:
+async def _rerank(handler: Handler, timeout_s: float = 1.0, top_k: int = 2) -> list[int]:
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     client = cohere.AsyncClientV2(api_key="test", httpx_client=http_client, max_retries=0)
-    return await CohereReranker(client, timeout_s).rerank("headphones", DOCUMENTS, top_n)
+    return await CohereReranker(client, timeout_s).rerank("headphones", DOCUMENTS, top_k)
 
 
 async def test_cohere_reranker_returns_the_ranked_indices() -> None:
@@ -73,6 +73,6 @@ async def test_cohere_reranker_skips_the_request_without_documents() -> None:
     assert await CohereReranker(client, timeout_s=1).rerank("headphones", [], 5) == []
 
 
-async def test_noop_reranker_keeps_the_order_and_cuts_to_top_n() -> None:
+async def test_noop_reranker_keeps_the_order_and_cuts_to_top_k() -> None:
     assert await NoopReranker().rerank("headphones", DOCUMENTS, 2) == [0, 1]
     assert await NoopReranker().rerank("headphones", DOCUMENTS, 10) == [0, 1, 2]

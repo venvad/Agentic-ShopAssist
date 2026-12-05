@@ -29,13 +29,15 @@ def _retriever(
     client: AsyncQdrantClient,
     settings: Settings,
     embedder: FakeEmbedder | None = None,
-    collections: tuple[str, str] | None = None,
+    products_collection: str | None = None,
+    reviews_collection: str | None = None,
 ) -> QdrantHybridRetriever:
     return QdrantHybridRetriever(
         client,
         embedder or FakeEmbedder(),
         FakeSparseEncoder(),
-        collections or (settings.qdrant.products_alias, settings.qdrant.reviews_alias),
+        products_collection or settings.qdrant.products_alias,
+        reviews_collection or settings.qdrant.reviews_alias,
         CANDIDATES,
     )
 
@@ -43,7 +45,7 @@ def _retriever(
 async def test_finds_a_product_by_exact_model_number(
     qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
-    asins = await _retriever(qdrant, settings).search_products("PD-65", max_price=None)
+    asins = await _retriever(qdrant, settings).search_products("PD-65")
 
     assert asins[0] == CHARGER
 
@@ -51,9 +53,7 @@ async def test_finds_a_product_by_exact_model_number(
 async def test_finds_a_product_by_a_paraphrase_that_shares_words(
     qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
-    asins = await _retriever(qdrant, settings).search_products(
-        "gigabit switch with 8 ports", max_price=None
-    )
+    asins = await _retriever(qdrant, settings).search_products("gigabit switch with 8 ports")
 
     assert asins[0] == SWITCH
 
@@ -67,7 +67,7 @@ async def test_finds_a_product_by_a_paraphrase_with_no_shared_words(
     title_vector = hashed_vector("Voltix AX-210 Wireless Noise Cancelling Headphones")
     retriever = _retriever(qdrant, settings, FakeEmbedder(scripted={query: title_vector}))
 
-    asins = await retriever.search_products(query, max_price=None)
+    asins = await retriever.search_products(query)
 
     assert asins[0] == HEADPHONES
 
@@ -77,7 +77,7 @@ async def test_finds_unpriced_products_only_without_a_price_limit(
 ) -> None:
     retriever = _retriever(qdrant, settings)
 
-    assert PROJECTOR in await retriever.search_products("Arden PJ-1 projector", max_price=None)
+    assert PROJECTOR in await retriever.search_products("Arden PJ-1 projector")
     assert PROJECTOR not in await retriever.search_products("Arden PJ-1 projector", max_price=1000)
 
 
@@ -109,7 +109,7 @@ async def test_price_limit_applies_inside_both_prefetches(
         for asin, d, s in zip(texts, dense, sparse, strict=True)
     ]
     await qdrant.upsert(collection, points=points, wait=True)
-    retriever = _retriever(qdrant, settings, collections=(collection, collection))
+    retriever = _retriever(qdrant, settings, products_collection=collection)
 
     assert await retriever.search_products("studio headphones", max_price=50) == ["B0CHEAP001"]
 
@@ -127,9 +127,7 @@ async def test_review_search_stays_within_the_given_products(
 async def test_catalog_service_returns_catalog_products_within_the_price_limit(
     pool: Pool, qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
-    service = CatalogService(
-        _retriever(qdrant, settings), CatalogRepository(pool), NoopReranker(), rerank_reviews=False
-    )
+    service = CatalogService(_retriever(qdrant, settings), CatalogRepository(pool), NoopReranker())
 
     products = await service.search_products("wireless headphones", top_k=3, max_price=150)
 
