@@ -30,6 +30,8 @@ class OpenAIEmbedder:
         self._client = client
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:  # the API rejects an empty input list
+            return []
         response = await self._client.embeddings.create(model=EMBEDDING_MODEL, input=list(texts))
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 

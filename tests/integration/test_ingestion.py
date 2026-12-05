@@ -7,7 +7,15 @@ from qdrant_client import AsyncQdrantClient, models
 from shopassist.config import Settings
 from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import CatalogRepository
-from shopassist.ingestion.pipeline import IngestDeps, ingest, ingest_catalog, switch_aliases
+from shopassist.ingestion.pipeline import (
+    CatalogCounts,
+    IngestDeps,
+    IngestReport,
+    ReviewCounts,
+    ingest,
+    ingest_catalog,
+    switch_aliases,
+)
 from shopassist.retrieval.embedder import FakeEmbedder
 from shopassist.retrieval.sparse import FakeSparseEncoder
 
@@ -21,8 +29,15 @@ def deps(pool: Pool, qdrant: AsyncQdrantClient) -> IngestDeps:
     return IngestDeps(CatalogRepository(pool), qdrant, FakeEmbedder(), FakeSparseEncoder())
 
 
-async def _run(deps: IngestDeps, settings: Settings, version: int) -> dict[str, Any]:
-    return await ingest(deps, settings, version, PRODUCTS, REVIEWS)
+async def _run(deps: IngestDeps, settings: Settings, version: int) -> IngestReport:
+    return await ingest(
+        deps,
+        version,
+        PRODUCTS,
+        REVIEWS,
+        aliases=settings.qdrant,
+        review_cap=settings.ingest.max_reviews_per_product,
+    )
 
 
 async def _payloads(client: AsyncQdrantClient, collection: str) -> list[dict[str, Any]]:
@@ -35,9 +50,9 @@ async def test_first_run_loads_the_review_based_product_set(
 ) -> None:
     report = await _run(deps, settings, 1)
 
-    assert report["products"] == 30
-    assert report["unpriced_products"] == 3
-    assert report["rejected"]["products"] == {
+    assert report.products == 30
+    assert report.unpriced_products == 3
+    assert report.rejected["products"] == {
         "greater_than_equal:price": 1,
         "int_type:rating_number": 1,
         "json_invalid": 1,
@@ -45,10 +60,10 @@ async def test_first_run_loads_the_review_based_product_set(
         "missing:title": 1,
         "not_in_products_file": 1,
     }
-    assert report["reviews"] == {"kept": 153, "capped": 4, "duplicate": 3, "dropped_no_product": 4}
-    assert report["catalog"] == {"written": 30, "unchanged": 0}
-    assert report["points"] == {"products_v1": 30, "reviews_v1": 153}
-    assert report["aliases_created"] == ["products", "reviews"]
+    assert report.reviews == ReviewCounts(kept=153, capped=4, duplicate=3, dropped_no_product=4)
+    assert report.catalog == CatalogCounts(written=30, unchanged=0)
+    assert report.points == {"products_v1": 30, "reviews_v1": 153}
+    assert report.aliases_created == ["products", "reviews"]
     # Products without reviews (B0FIX00031, B0FIX00032) aren't part of the product set.
     assert await deps.catalog.get_many(["B0FIX00031", "B0FIX00032"]) == {}
 
@@ -60,9 +75,9 @@ async def test_rerunning_a_version_creates_no_duplicate_points(
 
     report = await _run(deps, settings, 1)
 
-    assert report["points"] == {"products_v1": 30, "reviews_v1": 153}
-    assert report["catalog"] == {"written": 0, "unchanged": 30}
-    assert report["aliases_created"] == []
+    assert report.points == {"products_v1": 30, "reviews_v1": 153}
+    assert report.catalog == CatalogCounts(written=0, unchanged=30)
+    assert report.aliases_created == []
 
 
 async def test_new_version_populates_new_collections_in_full(
@@ -72,7 +87,7 @@ async def test_new_version_populates_new_collections_in_full(
 
     report = await _run(deps, settings, 2)
 
-    assert report["points"] == {"products_v2": 30, "reviews_v2": 153}
+    assert report.points == {"products_v2": 30, "reviews_v2": 153}
     # Existing aliases stay on v1 until `shopassist alias` moves them.
     aliases = {a.alias_name: a.collection_name for a in (await qdrant.get_aliases()).aliases}
     assert aliases == {"products": "products_v1", "reviews": "reviews_v1"}
@@ -84,7 +99,7 @@ async def test_alias_switch_moves_both_aliases(
     await _run(deps, settings, 1)
     await _run(deps, settings, 2)
 
-    await switch_aliases(qdrant, settings, 2)
+    await switch_aliases(qdrant, settings.qdrant, 2)
 
     aliases = {a.alias_name: a.collection_name for a in (await qdrant.get_aliases()).aliases}
     assert aliases == {"products": "products_v2", "reviews": "reviews_v2"}
@@ -95,7 +110,7 @@ async def test_alias_switch_to_a_missing_version_fails(
     settings: Settings, qdrant: AsyncQdrantClient
 ) -> None:
     with pytest.raises(LookupError, match="products_v7"):
-        await switch_aliases(qdrant, settings, 7)
+        await switch_aliases(qdrant, settings.qdrant, 7)
 
 
 async def test_unpriced_products_have_no_price_in_the_payload(
@@ -149,6 +164,21 @@ async def test_catalog_only_upserts_every_valid_product(pool: Pool) -> None:
     report = await ingest_catalog(catalog, PRODUCTS)
 
     # The 30 reviewed products plus the 2 without reviews; the 5 bad rows are rejected.
-    assert report["products"] == 32
-    assert report["catalog"] == {"written": 32, "unchanged": 0}
-    assert sum(report["rejected"]["products"].values()) == 5
+    assert report.products == 32
+    assert report.catalog == CatalogCounts(written=32, unchanged=0)
+    assert sum(report.rejected["products"].values()) == 5
+
+
+async def test_rerun_restores_a_missing_payload_index(
+    deps: IngestDeps, settings: Settings, qdrant: AsyncQdrantClient
+) -> None:
+    await _run(deps, settings, 1)
+    await qdrant.delete_payload_index("products_v1", "price", wait=True)
+
+    await _run(deps, settings, 1)
+
+    assert set((await qdrant.get_collection("products_v1")).payload_schema) == {
+        "asin",
+        "category",
+        "price",
+    }

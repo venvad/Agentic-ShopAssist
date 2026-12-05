@@ -2,17 +2,16 @@
 
 import asyncio
 import time
-from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 import structlog
-from qdrant_client import AsyncQdrantClient
+from qdrant_client import AsyncQdrantClient, models
 
-from shopassist.config import Settings
+from shopassist.config import QdrantSettings
 from shopassist.domain.models import Product
 from shopassist.domain.ports import Embedder, SparseEncoder
 from shopassist.infra import qdrant
@@ -34,12 +33,56 @@ USD_PER_MILLION_TOKENS = 0.02
 CHARS_PER_TOKEN = 4
 
 
+class CollectionNotFoundError(LookupError):
+    """An alias switch named a version whose collections haven't been ingested."""
+
+
 @dataclass(frozen=True, slots=True)
 class IngestDeps:
     catalog: CatalogRepository
     qdrant: AsyncQdrantClient
     embedder: Embedder
     sparse: SparseEncoder
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogCounts:
+    written: int
+    unchanged: int  # content_hash matched, so the row was left alone
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewCounts:
+    kept: int
+    capped: int
+    duplicate: int
+    dropped_no_product: int  # reviews of products rejected or missing from the products file
+
+
+@dataclass(frozen=True, slots=True)
+class IngestReport:
+    version: int
+    read: dict[str, int]
+    rejected: dict[str, dict[str, int]]  # {"products": {reason: n}, "reviews": {reason: n}}
+    products: int
+    unpriced_products: int
+    reviews: ReviewCounts
+    catalog: CatalogCounts
+    embedded: dict[str, int]
+    points: dict[str, int]  # per collection
+    vector_memory_mb_est: dict[str, float]  # int8 dense vectors in RAM: 1 byte per dimension
+    aliases_created: list[str]
+    duration_s: float
+    estimated_cost_usd: float
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogReport:
+    read: dict[str, int]
+    rejected: dict[str, dict[str, int]]
+    products: int
+    catalog: CatalogCounts
+    duration_s: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +93,14 @@ class _Doc:
 
 
 async def ingest(
-    deps: IngestDeps, settings: Settings, version: int, products_path: Path, reviews_path: Path
-) -> dict[str, object]:
+    deps: IngestDeps,
+    version: int,
+    products_path: Path,
+    reviews_path: Path,
+    *,
+    aliases: QdrantSettings,
+    review_cap: int,
+) -> IngestReport:
     """Load the product set named by the reviews file into the catalog and `*_v{version}`.
 
     Points are upserted by deterministic ID, so re-running a version never adds duplicates.
@@ -59,111 +108,101 @@ async def ingest(
     `switch_aliases`, run after the retrieval eval passes.
     """
     started = time.monotonic()
-    rejected_reviews: Counter[str] = Counter()
-    rejected_products: Counter[str] = Counter()
-    review_set = await asyncio.to_thread(
-        load_reviews, reviews_path, settings.ingest.max_reviews_per_product, rejected_reviews
-    )
-    product_set = await asyncio.to_thread(
-        load_products, products_path, rejected_products, review_set.by_product.keys()
-    )
-    products = product_set.products
-    not_found = review_set.by_product.keys() - product_set.seen
-    if not_found:
-        rejected_products["not_in_products_file"] += len(not_found)
-    reviews = [r for asin in products for r in review_set.by_product[asin]]
-    capped_total = sum(len(group) for group in review_set.by_product.values())
+    review_set = await asyncio.to_thread(load_reviews, reviews_path, review_cap)
+    product_set = await asyncio.to_thread(load_products, products_path, review_set.by_product)
+    if not_found := review_set.by_product.keys() - product_set.seen:
+        product_set.rejected["not_in_products_file"] += len(not_found)
+    products = list(product_set.products.values())
+    reviews = [r for p in products for r in review_set.by_product[p.asin]]
 
-    written = await deps.catalog.upsert_many(list(products.values()))
+    written = await deps.catalog.upsert_many(products)
 
-    product_docs = [_product_doc(p) for p in products.values()]
+    product_docs = [_product_doc(p) for p in products]
     review_docs = [_review_doc(r) for r in reviews]
-    collections = {
-        settings.qdrant.products_alias: (
-            qdrant.versioned(settings.qdrant.products_alias, version),
-            product_docs,
-            qdrant.PRODUCT_INDEXES,
+    targets = {
+        aliases.products_alias: qdrant.versioned(aliases.products_alias, version),
+        aliases.reviews_alias: qdrant.versioned(aliases.reviews_alias, version),
+    }
+    points = {
+        targets[aliases.products_alias]: await _index_collection(
+            deps, targets[aliases.products_alias], product_docs, qdrant.PRODUCT_INDEXES
         ),
-        settings.qdrant.reviews_alias: (
-            qdrant.versioned(settings.qdrant.reviews_alias, version),
-            review_docs,
-            qdrant.REVIEW_INDEXES,
+        targets[aliases.reviews_alias]: await _index_collection(
+            deps, targets[aliases.reviews_alias], review_docs, qdrant.REVIEW_INDEXES
         ),
     }
-    aliases_created = []
-    points: dict[str, int] = {}
-    for alias, (collection, docs, indexes) in collections.items():
-        await qdrant.ensure_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
-        await _index(deps, collection, docs)
-        if await qdrant.alias_target(deps.qdrant, alias) is None:
-            await qdrant.point_alias(deps.qdrant, alias, collection)
-            aliases_created.append(alias)
-        points[collection] = await qdrant.count_points(deps.qdrant, collection)
+    aliases_created = await _create_missing_aliases(deps.qdrant, targets)
 
     embedded_chars = sum(len(doc.text) for doc in (*product_docs, *review_docs))
-    return {
-        "version": version,
-        "read": {"products": product_set.read, "reviews": review_set.read},
-        "rejected": {
-            "products": dict(sorted(rejected_products.items())),
-            "reviews": dict(sorted(rejected_reviews.items())),
+    return IngestReport(
+        version=version,
+        read={"products": product_set.read, "reviews": review_set.read},
+        rejected={
+            "products": dict(sorted(product_set.rejected.items())),
+            "reviews": dict(sorted(review_set.rejected.items())),
         },
-        "products": len(products),
-        "unpriced_products": sum(p.price is None for p in products.values()),
-        "reviews": {
-            "kept": len(reviews),
-            "capped": review_set.capped,
-            "duplicate": review_set.duplicates,
-            "dropped_no_product": capped_total - len(reviews),
-        },
-        "catalog": {"written": written, "unchanged": len(products) - written},
-        "embedded": {"products": len(product_docs), "reviews": len(review_docs)},
-        "points": points,
-        # int8-quantized dense vectors held in RAM: one byte per dimension per point.
-        "vector_memory_mb_est": {
-            name: round(count * EMBEDDING_DIM / 1e6, 2) for name, count in points.items()
-        },
-        "aliases_created": aliases_created,
-        "duration_s": round(time.monotonic() - started, 2),
-        "estimated_cost_usd": round(
+        products=len(products),
+        unpriced_products=sum(p.price is None for p in products),
+        reviews=ReviewCounts(
+            kept=len(reviews),
+            capped=review_set.capped,
+            duplicate=review_set.duplicates,
+            dropped_no_product=sum(map(len, review_set.by_product.values())) - len(reviews),
+        ),
+        catalog=CatalogCounts(written, len(products) - written),
+        embedded={"products": len(product_docs), "reviews": len(review_docs)},
+        points=points,
+        vector_memory_mb_est={c: round(n * EMBEDDING_DIM / 1e6, 2) for c, n in points.items()},
+        aliases_created=aliases_created,
+        duration_s=round(time.monotonic() - started, 2),
+        estimated_cost_usd=round(
             embedded_chars / CHARS_PER_TOKEN * USD_PER_MILLION_TOKENS / 1e6, 4
         ),
-    }
+    )
 
 
-async def ingest_catalog(catalog: CatalogRepository, products_path: Path) -> dict[str, object]:
+async def ingest_catalog(catalog: CatalogRepository, products_path: Path) -> CatalogReport:
     """Upsert every valid product row into the catalog: no review-based product set, no Qdrant."""
     started = time.monotonic()
-    rejected: Counter[str] = Counter()
-    product_set = await asyncio.to_thread(load_products, products_path, rejected)
-    written = await catalog.upsert_many(list(product_set.products.values()))
-    return {
-        "read": {"products": product_set.read},
-        "rejected": {"products": dict(sorted(rejected.items()))},
-        "products": len(product_set.products),
-        "catalog": {"written": written, "unchanged": len(product_set.products) - written},
-        "duration_s": round(time.monotonic() - started, 2),
-    }
+    product_set = await asyncio.to_thread(load_products, products_path)
+    products = list(product_set.products.values())
+    written = await catalog.upsert_many(products)
+    return CatalogReport(
+        read={"products": product_set.read},
+        rejected={"products": dict(sorted(product_set.rejected.items()))},
+        products=len(products),
+        catalog=CatalogCounts(written, len(products) - written),
+        duration_s=round(time.monotonic() - started, 2),
+    )
 
 
 async def switch_aliases(
-    client: AsyncQdrantClient, settings: Settings, version: int
+    client: AsyncQdrantClient, aliases: QdrantSettings, version: int
 ) -> dict[str, str]:
-    """Point both aliases at `*_v{version}`; raises `LookupError` if a collection is missing."""
+    """Point both aliases at `*_v{version}` in one atomic request.
+
+    Raises `CollectionNotFoundError` if either collection is missing; nothing changes then.
+    """
     targets = {
         alias: qdrant.versioned(alias, version)
-        for alias in (settings.qdrant.products_alias, settings.qdrant.reviews_alias)
+        for alias in (aliases.products_alias, aliases.reviews_alias)
     }
     missing = [c for c in targets.values() if not await client.collection_exists(c)]
     if missing:
         msg = f"collections not found: {', '.join(missing)}; run `shopassist ingest` first"
-        raise LookupError(msg)
-    for alias, collection in targets.items():
-        await qdrant.point_alias(client, alias, collection)
+        raise CollectionNotFoundError(msg)
+    await qdrant.point_aliases(client, targets)
     return targets
 
 
-async def _index(deps: IngestDeps, collection: str, docs: Sequence[_Doc]) -> None:
+async def _index_collection(
+    deps: IngestDeps,
+    collection: str,
+    docs: Sequence[_Doc],
+    indexes: Mapping[str, models.PayloadSchemaType],
+) -> int:
+    """Embed and upsert `docs` into `collection`, creating it if needed; returns its point count."""
+    await qdrant.ensure_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
     for number, batch in enumerate(batched(docs, EMBED_BATCH, strict=False), start=1):
         texts = [doc.text for doc in batch]
         dense, sparse = await asyncio.gather(
@@ -175,6 +214,21 @@ async def _index(deps: IngestDeps, collection: str, docs: Sequence[_Doc]) -> Non
         ]
         await deps.qdrant.upsert(collection, points=points, wait=True)
         log.info("ingest.batch_indexed", collection=collection, batch=number, points=len(points))
+    return (await deps.qdrant.count(collection, exact=True)).count
+
+
+async def _create_missing_aliases(
+    client: AsyncQdrantClient, targets: Mapping[str, str]
+) -> list[str]:
+    """Point aliases that don't exist yet at their collections; existing ones aren't moved."""
+    missing = {
+        alias: collection
+        for alias, collection in targets.items()
+        if await qdrant.alias_target(client, alias) is None
+    }
+    if missing:
+        await qdrant.point_aliases(client, missing)
+    return list(missing)
 
 
 def _product_doc(product: Product) -> _Doc:

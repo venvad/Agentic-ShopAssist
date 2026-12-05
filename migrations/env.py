@@ -1,19 +1,20 @@
 """Alembic environment: runs the SQL-only migrations as the `migrator` role."""
 
+import psycopg
 from alembic import context
 from sqlalchemy import create_engine, pool
 
 from shopassist.config import Settings
 
 
-def _url() -> str:
-    url = context.config.get_main_option("sqlalchemy.url") or Settings().db.migrator_dsn
-    # The DSN is shared with psycopg; SQLAlchemy needs the driver named explicitly.
-    return url.replace("postgresql://", "postgresql+psycopg://", 1)
-
-
 def run_migrations_online() -> None:
-    engine = create_engine(_url(), poolclass=pool.NullPool)
+    # Callers such as the tests pass a DSN in `attributes`; otherwise DB__MIGRATOR_DSN.
+    dsn: str = context.config.attributes.get("dsn") or Settings().db.migrator_dsn
+    # psycopg opens the connection itself, so any DSN the app accepts works here too
+    # (postgresql://, postgres:// or key=value), with no URL rewriting for SQLAlchemy.
+    engine = create_engine(
+        "postgresql+psycopg://", creator=lambda: psycopg.connect(dsn), poolclass=pool.NullPool
+    )
     with engine.connect() as connection:
         # migrator owns schema `app` but has no CREATE on `public`.
         context.configure(connection=connection, version_table_schema="app")

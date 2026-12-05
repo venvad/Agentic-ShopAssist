@@ -9,6 +9,13 @@ DEFAULT_JWT_SECRET = "change-me-local-only"  # noqa: S105 - local-only default, 
 MIN_PROD_JWT_SECRET_BYTES = 32
 
 
+ApiKeyName = Literal["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COHERE_API_KEY"]
+
+
+class MissingApiKeyError(Exception):
+    """A command that calls a model provider was started without that provider's key."""
+
+
 class DbSettings(BaseModel):
     dsn: str = "postgresql://app:app@localhost:5432/shopassist"
     migrator_dsn: str = "postgresql://migrator:migrator@localhost:5432/shopassist"
@@ -117,21 +124,26 @@ class Settings(BaseSettings):
     log: LogSettings = LogSettings()
     data: DataSettings = DataSettings()
 
+    def require_api_keys(self, *names: ApiKeyName) -> None:
+        """Raise `MissingApiKeyError` unless every named key (for example `OPENAI_API_KEY`) is set.
+
+        Called by the code that uses the providers, so migrations and Postgres- or Qdrant-only
+        commands run without model keys. Nothing is required when `LLM__FAKE=true`.
+        """
+        if self.llm.fake:
+            return
+        keys = {
+            "OPENAI_API_KEY": self.openai_api_key,
+            "ANTHROPIC_API_KEY": self.anthropic_api_key,
+            "COHERE_API_KEY": self.cohere_api_key,
+        }
+        missing = [name for name in names if not (key := keys[name]) or not key.get_secret_value()]
+        if missing:
+            msg = f"missing API keys (set them or LLM__FAKE=true): {', '.join(missing)}"
+            raise MissingApiKeyError(msg)
+
     @model_validator(mode="after")
-    def _check_required_secrets(self) -> Self:
-        if not self.llm.fake:
-            missing = [
-                name
-                for name, value in (
-                    ("OPENAI_API_KEY", self.openai_api_key),
-                    ("ANTHROPIC_API_KEY", self.anthropic_api_key),
-                    ("COHERE_API_KEY", self.cohere_api_key),
-                )
-                if value is None or not value.get_secret_value()
-            ]
-            if missing:
-                msg = f"missing API keys (set them or LLM__FAKE=true): {', '.join(missing)}"
-                raise ValueError(msg)
+    def _check_prod_secrets(self) -> Self:
         if self.env == "prod":
             secret = self.auth.jwt_secret.get_secret_value()
             if secret == DEFAULT_JWT_SECRET or len(secret.encode()) < MIN_PROD_JWT_SECRET_BYTES:

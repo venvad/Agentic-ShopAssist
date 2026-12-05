@@ -51,33 +51,32 @@ async def ensure_collection(
     name: str,
     dense_size: int,
     indexes: Mapping[str, models.PayloadSchemaType],
-) -> bool:
-    """Create the collection with hybrid vectors and payload indexes if it's missing.
+) -> None:
+    """Create the collection with hybrid vectors if it's missing, then ensure its payload indexes.
 
-    Returns whether it was created. Dense vectors are int8-quantized in RAM (about 4x smaller)
-    with the originals kept on disk for rescoring.
+    Dense vectors are int8-quantized in RAM (about 4x smaller) with the originals kept on disk
+    for rescoring. Indexes are ensured on every call (creating one is idempotent), so a run that
+    failed between creating the collection and its indexes is repaired by re-running it.
     """
-    if await client.collection_exists(name):
-        return False
-    await client.create_collection(
-        name,
-        vectors_config={
-            DENSE_VECTOR: models.VectorParams(
-                size=dense_size, distance=models.Distance.COSINE, on_disk=True
-            )
-        },
-        sparse_vectors_config={
-            SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
-        },
-        quantization_config=models.ScalarQuantization(
-            scalar=models.ScalarQuantizationConfig(
-                type=models.ScalarType.INT8, quantile=0.99, always_ram=True
-            )
-        ),
-    )
+    if not await client.collection_exists(name):
+        await client.create_collection(
+            name,
+            vectors_config={
+                DENSE_VECTOR: models.VectorParams(
+                    size=dense_size, distance=models.Distance.COSINE, on_disk=True
+                )
+            },
+            sparse_vectors_config={
+                SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
+            },
+            quantization_config=models.ScalarQuantization(
+                scalar=models.ScalarQuantizationConfig(
+                    type=models.ScalarType.INT8, quantile=0.99, always_ram=True
+                )
+            ),
+        )
     for field_name, schema in indexes.items():
         await client.create_payload_index(name, field_name, field_schema=schema, wait=True)
-    return True
 
 
 def build_point(
@@ -95,26 +94,27 @@ def build_point(
     )
 
 
-async def count_points(client: AsyncQdrantClient, collection: str) -> int:
-    return (await client.count(collection, exact=True)).count
-
-
 async def alias_target(client: AsyncQdrantClient, alias: str) -> str | None:
     """The collection `alias` points to, or None if the alias doesn't exist."""
     aliases = (await client.get_aliases()).aliases
     return next((a.collection_name for a in aliases if a.alias_name == alias), None)
 
 
-async def point_alias(client: AsyncQdrantClient, alias: str, collection: str) -> None:
-    """Create `alias` or move it to `collection` in one request, so it never goes missing."""
+async def point_aliases(client: AsyncQdrantClient, targets: Mapping[str, str]) -> None:
+    """Create or move every alias in `targets` (alias -> collection) in one atomic request.
+
+    Searches never see an alias missing, or products and reviews on different versions.
+    """
+    existing = {a.alias_name for a in (await client.get_aliases()).aliases}
     operations: list[models.AliasOperations] = []
-    if await alias_target(client, alias) is not None:
+    for alias, collection in targets.items():
+        if alias in existing:
+            operations.append(
+                models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name=alias))
+            )
         operations.append(
-            models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name=alias))
+            models.CreateAliasOperation(
+                create_alias=models.CreateAlias(collection_name=collection, alias_name=alias)
+            )
         )
-    operations.append(
-        models.CreateAliasOperation(
-            create_alias=models.CreateAlias(collection_name=collection, alias_name=alias)
-        )
-    )
     await client.update_collection_aliases(change_aliases_operations=operations)

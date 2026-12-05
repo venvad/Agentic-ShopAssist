@@ -24,6 +24,8 @@ class Bm25Encoder:
         return cls(await asyncio.to_thread(SparseTextEmbedding, BM25_MODEL))
 
     async def encode_documents(self, texts: Sequence[str]) -> list[SparseVector]:
+        if not texts:
+            return []
         # The ONNX/tokenizer work is CPU-bound and synchronous.
         embeddings = await asyncio.to_thread(lambda: list(self._model.embed(list(texts))))
         return [

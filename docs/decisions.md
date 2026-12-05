@@ -38,7 +38,9 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 
 **Local-only role passwords in `bootstrap.sql`.** `migrator`/`migrator` and `app`/`app` match the default DSNs. In prod, set real passwords with `ALTER ROLE` right after running the script. On RDS, `rds_superuser` isn't a true superuser, so it needs `GRANT migrator TO <admin user>` before `CREATE SCHEMA ... AUTHORIZATION migrator`. Both steps go in `docs/ops.md` (M8).
 
-**Migrations read `DB__MIGRATOR_DSN` through `Settings`.** `migrations/env.py` builds `Settings()`, so the usual startup validation applies (API keys, or `LLM__FAKE=true`). `make seed` sets `LLM__FAKE=true`. Callers such as the tests can set `sqlalchemy.url` instead.
+**Migrations read `DB__MIGRATOR_DSN` through `Settings` and connect with psycopg.** `migrations/env.py` builds `Settings()`; callers such as the tests pass a DSN in `Config.attributes["dsn"]` instead. SQLAlchemy gets a `creator` that calls `psycopg.connect(dsn)`, so any DSN the app accepts (`postgresql://`, `postgres://`, key=value) also works for migrations, with no URL rewriting.
+
+**Provider API keys are checked where they're used, not when `Settings` loads.** Spec §5 says the keys are "required unless `LLM__FAKE=true`". Enforcing that in `Settings` validation made migrations, `shopassist alias`, `seed-inventory` and `ingest --catalog-only` demand OpenAI, Anthropic and Cohere keys they never use. `Settings.require_api_keys(...)` raises `MissingApiKeyError` instead: `create_app` requires all three at startup (the chat path uses every provider), and `shopassist ingest` requires only `OPENAI_API_KEY`, before connecting to anything. `LLM__FAKE=true` still skips both checks, and the server still fails fast at startup.
 
 **The offline fakes live in `src/`, not `tests/fakes/`.** `FakeEmbedder` (`retrieval/embedder.py`) and `FakeSparseEncoder` (`retrieval/sparse.py`) are selected by `LLM__FAKE=true` at runtime: by `make seed` and by the compose API, whose image doesn't contain `tests/`. Both tokenize the same way (lowercased `[a-z0-9]+` runs) and hash tokens with SHA-256, never the per-process-randomized `hash()`. Scripted vectors for exact queries arrive with the search tests in M2.
 
@@ -46,13 +48,19 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 
 **Qdrant collection layout lives in `infra/qdrant.py`.** Collection creation, payload indexes, point building and aliases sit next to the client factory, because only ingestion writes to Qdrant. `retrieval` may not import `infra` (§3), so M2's hybrid search will repeat the two vector names (`dense`, `bm25`); the M2 integration test that searches ingested points catches any drift.
 
+**Aliases move together.** `shopassist alias` and the first `ingest` create or move the products and reviews aliases in one `update_collection_aliases` request, so searches never see one alias missing or the two on different versions. `ensure_collection` re-applies the payload indexes on every run (index creation is idempotent), so a run that failed right after creating a collection is repaired by re-running it.
+
+**CLI commands open only the clients they use**: `alias` only Qdrant, `seed-inventory` and `--catalog-only` only Postgres. Bad input (a version below 1) is a usage error; a missing input file, missing collection or missing API key prints one `error:` line and exits 1.
+
 **Collection names come from the aliases.** Version N of alias `products` is `products_vN` (`{alias}_v{N}`), so a different alias setting (for example a dedicated eval index) gets its own versioned collections without another setting.
 
 **Payload details.** `price` and `category` are omitted rather than null when missing, so a `price <= max` filter excludes unpriced products. Product payloads also carry `avg_rating` (§6.4). Payload indexes are created only where the field exists: `asin`, `category` and `price` on products, `asin` on reviews.
 
 **Row validation is strict pydantic.** A field of the wrong type rejects the row instead of being coerced. A rejection reason is `<pydantic error type>:<field>` (for example `missing:title`, `greater_than_equal:price`), plus `json_invalid` and `not_in_products_file`. The report counts product and review rejections separately. Reviews of a rejected or missing product are counted as `reviews.dropped_no_product`.
 
-**Prices are at least one cent and rounded to cents.** `price >= 0.01` is the smallest value `numeric(10,2)` can hold, so a tiny positive price can't round to 0 and fail the database `CHECK` mid-run. Prices are rounded to cents before hashing, so `20` and `20.0` produce the same `content_hash`.
+**Numbers are range-checked to fit their columns.** One out-of-range row would otherwise abort the whole catalog upsert. `price` must be at least 0.01 (so it can't round to 0 and fail the `CHECK`) and below 100,000,000 (`numeric(10,2)`); `average_rating` and review `rating` must be within 0–5 and 1–5; `rating_number` can't be negative. `Infinity` and `NaN`, which `json.loads` accepts, are rejected (`finite_number:<field>`). Prices are rounded to cents before hashing, so `20` and `20.0` produce the same `content_hash`.
+
+**Reviews with no title and no text are rejected** (`blank_review`): they would be embedded as blank lines.
 
 **`content_hash` input.** Fields are joined with the ASCII unit separator (`\x1f`) so neighbouring fields can't run together: products hash `title`, features joined with `"; "`, description and price; reviews hash rating, title and text. The input file's `description` list is joined with newlines and stored as one text column.
 
@@ -63,3 +71,5 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 **Inventory seeding is its own command, `shopassist seed-inventory`.** Stock rows reference `catalog.products`, so seeding runs after ingestion: `make seed` = migrate → ingest fixtures → seed inventory. Seeding inserts only missing rows (`ON CONFLICT DO NOTHING`); it never resets stock that changed since.
 
 **`make test` includes the testcontainers integration tests**, so `make check` needs Docker running (the CI `test` job has it). `make test-integration` runs just that subset. `tests/` is a package so integration tests can share helpers from their `conftest.py`.
+
+**Real data lives in a top-level `data/` folder**, the default `DATA__PRODUCTS_PATH` / `DATA__REVIEWS_PATH`. `.gitignore` ignores a `data/` folder at any depth, and `.dockerignore` now does too (`**/data`): its old top-level `data` entry let a `src/shopassist/data/` folder be copied into the image by `COPY src`. Every `.env` variant except `.env.example` is ignored by both.

@@ -27,7 +27,7 @@ Configuration is read from environment variables (or `.env`); every variable is 
 
 ## Ingesting data
 
-The catalog comes from the Amazon Reviews 2023 Electronics files, which you supply (they're never committed; see `.gitignore`). The products are the distinct `parent_asin` values in the reviews file.
+The catalog comes from the Amazon Reviews 2023 Electronics files, which you supply as `data/products.jsonl` and `data/reviews.jsonl` (the defaults; they're never committed or copied into images). The products are the distinct `parent_asin` values in the reviews file.
 
 ```bash
 make migrate
@@ -36,4 +36,4 @@ uv run shopassist seed-inventory
 uv run shopassist alias --version 2   # after ingesting and evaluating a new version
 ```
 
-Real runs need `OPENAI_API_KEY`; with `LLM__FAKE=true` the same commands run offline with deterministic fake embeddings. Each command prints a one-line JSON report.
+Real ingestion needs only `OPENAI_API_KEY`; migrations, `alias` and `seed-inventory` need no model keys. With `LLM__FAKE=true` the same commands run offline with deterministic fake embeddings. Each command prints a one-line JSON report.

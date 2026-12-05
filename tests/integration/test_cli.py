@@ -77,3 +77,49 @@ def test_ingest_without_a_version_is_a_usage_error() -> None:
         main(["ingest"])
 
     assert exc.value.code == 2
+
+
+async def test_alias_needs_no_database(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, qdrant: AsyncQdrantClient
+) -> None:
+    code, _, _ = await _cli(capsys, "ingest", "--version", "1", *FIXTURE_ARGS)
+    assert code == 0
+
+    def no_pool(*_: object) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr(cli.db, "create_pool", no_pool)
+
+    code, report, _ = await _cli(capsys, "alias", "--version", "1")
+
+    assert code == 0
+    assert report == {"aliases": {"products": "products_v1", "reviews": "reviews_v1"}}
+
+
+async def test_missing_input_file_exits_with_an_error(
+    capsys: pytest.CaptureFixture[str], pool: Pool
+) -> None:
+    code, _, err = await _cli(capsys, "ingest", "--catalog-only", "--products", "nope.jsonl")
+
+    assert code == 1
+    assert "nope.jsonl" in err
+
+
+async def test_real_ingest_without_an_openai_key_exits_with_an_error(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM__FAKE", "false")
+    monkeypatch.setenv("OPENAI_API_KEY", "")  # also overrides any key in a local .env
+
+    code, _, err = await _cli(capsys, "ingest", "--version", "1", *FIXTURE_ARGS)
+
+    assert code == 1
+    assert "OPENAI_API_KEY" in err
+
+
+@pytest.mark.parametrize("version", ["0", "-5"])
+def test_version_must_be_positive(version: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["alias", "--version", version])
+
+    assert exc.value.code == 2

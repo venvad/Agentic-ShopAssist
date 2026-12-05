@@ -53,3 +53,16 @@ def test_app_role_creates_unqualified_tables_in_langgraph(postgres_dsns: Dsns) -
         conn.execute("DROP TABLE probe")
 
     assert schema == ("langgraph",)
+
+
+@pytest.mark.parametrize("form", ["postgres_scheme", "key_value"])
+def test_migrations_accept_any_dsn_form_psycopg_accepts(postgres_dsns: Dsns, form: str) -> None:
+    info = psycopg.conninfo.conninfo_to_dict(postgres_dsns.migrator)
+    dsns = {
+        "postgres_scheme": postgres_dsns.migrator.replace("postgresql://", "postgres://", 1),
+        "key_value": psycopg.conninfo.make_conninfo(**info),
+    }
+
+    command.upgrade(alembic_config(dsns[form]), "head")
+
+    assert _tables(postgres_dsns.migrator) == TABLES | {"app.alembic_version"}
