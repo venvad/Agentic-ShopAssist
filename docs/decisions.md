@@ -29,3 +29,37 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 **The `security` CI job ships in M0.** The spec lists it among the required checks but assigned it to no milestone. `make audit` runs `pip-audit` on every package in `uv.lock` (runtime and dev, since dev tools also run in CI). CI then builds the API image and scans it with Trivy for vulnerabilities and leaked secrets, failing on HIGH or CRITICAL findings that have a fix available (`ignore-unfixed`, because unfixed CVEs in the Debian base image can't be acted on). The Trivy action is pinned to a commit SHA rather than a tag. The runtime image applies Debian security updates at build time and removes pip from the system Python (the first local scan flagged OpenSSL, zstd and pip's vendored `urllib3`, `msgpack` and `setuptools`; the app's own `.venv` was clean). `make image` builds with `--pull` so local scans match CI. The `terraform` job arrives with the stack in M8 and `evals-smoke` in M7; add each to the ruleset's required checks only after it has run once.
 
 **The security job is advisory until M8.** Nothing is deployed before M8, and a newly published CVE shouldn't block feature PRs. Both scan steps use `continue-on-error`, so findings appear as a failed step and an annotation while the job stays green; `security` is not a required check and `make audit` is not part of `make check`. At M8, when the image ships, remove the two `continue-on-error` lines, add `audit` back to `make check`, and make `security` required in the ruleset.
+
+## M1
+
+**Repositories arrive with the milestone that uses them.** M1 builds `catalog` (upsert, `get_many`, `list_asins`) and `inventory` (seeding only), which ingestion needs. Carts and reservations come in M4, users, threads and rate limits in M5. Migration `0001_initial` still creates the full §6.2 schema now.
+
+**Compose Postgres switches to a `postgres` superuser.** It runs `migrations/bootstrap.sql` from `/docker-entrypoint-initdb.d` once, on an empty volume (this supersedes the M0 note above). An existing local volume from M0 must be recreated: `docker compose down -v`. The integration tests run the same file through psycopg as the container's superuser.
+
+**Local-only role passwords in `bootstrap.sql`.** `migrator`/`migrator` and `app`/`app` match the default DSNs. In prod, set real passwords with `ALTER ROLE` right after running the script. On RDS, `rds_superuser` isn't a true superuser, so it needs `GRANT migrator TO <admin user>` before `CREATE SCHEMA ... AUTHORIZATION migrator`. Both steps go in `docs/ops.md` (M8).
+
+**Migrations read `DB__MIGRATOR_DSN` through `Settings`.** `migrations/env.py` builds `Settings()`, so the usual startup validation applies (API keys, or `LLM__FAKE=true`). `make seed` sets `LLM__FAKE=true`. Callers such as the tests can set `sqlalchemy.url` instead.
+
+**The offline fakes live in `src/`, not `tests/fakes/`.** `FakeEmbedder` (`retrieval/embedder.py`) and `FakeSparseEncoder` (`retrieval/sparse.py`) are selected by `LLM__FAKE=true` at runtime: by `make seed` and by the compose API, whose image doesn't contain `tests/`. Both tokenize the same way (lowercased `[a-z0-9]+` runs) and hash tokens with SHA-256, never the per-process-randomized `hash()`. Scripted vectors for exact queries arrive with the search tests in M2.
+
+**Embeddings use the OpenAI SDK directly.** LiteLLM arrives in M3 for chat; ingestion needs a single provider call. Retries are the SDK's own (`max_retries=3`, exponential backoff) instead of a hand-written loop. Batches of 100 run one after another; within a batch the dense and BM25 vectors are computed concurrently. The fastembed BM25 model downloads on the first real run; pre-fetching it into the image is part of the M8 Dockerfile work.
+
+**Qdrant collection layout lives in `infra/qdrant.py`.** Collection creation, payload indexes, point building and aliases sit next to the client factory, because only ingestion writes to Qdrant. `retrieval` may not import `infra` (§3), so M2's hybrid search will repeat the two vector names (`dense`, `bm25`); the M2 integration test that searches ingested points catches any drift.
+
+**Collection names come from the aliases.** Version N of alias `products` is `products_vN` (`{alias}_v{N}`), so a different alias setting (for example a dedicated eval index) gets its own versioned collections without another setting.
+
+**Payload details.** `price` and `category` are omitted rather than null when missing, so a `price <= max` filter excludes unpriced products. Product payloads also carry `avg_rating` (§6.4). Payload indexes are created only where the field exists: `asin`, `category` and `price` on products, `asin` on reviews.
+
+**Row validation is strict pydantic.** A field of the wrong type rejects the row instead of being coerced. A rejection reason is `<pydantic error type>:<field>` (for example `missing:title`, `greater_than_equal:price`), plus `json_invalid` and `not_in_products_file`. The report counts product and review rejections separately. Reviews of a rejected or missing product are counted as `reviews.dropped_no_product`.
+
+**Prices are at least one cent and rounded to cents.** `price >= 0.01` is the smallest value `numeric(10,2)` can hold, so a tiny positive price can't round to 0 and fail the database `CHECK` mid-run. Prices are rounded to cents before hashing, so `20` and `20.0` produce the same `content_hash`.
+
+**`content_hash` input.** Fields are joined with the ASCII unit separator (`\x1f`) so neighbouring fields can't run together: products hash `title`, features joined with `"; "`, description and price; reviews hash rating, title and text. The input file's `description` list is joined with newlines and stored as one text column.
+
+**Report estimates.** Vector memory is `points × 1536` bytes per collection (int8-quantized dense vectors held in RAM; originals on disk). Cost is embedded characters ÷ 4 × $0.02 per million tokens (`text-embedding-3-small` list price).
+
+**The CLI prints its report as one JSON line on stdout**, after the structlog JSON lines, so `shopassist ingest ... | tail -1 | jq` reads it.
+
+**Inventory seeding is its own command, `shopassist seed-inventory`.** Stock rows reference `catalog.products`, so seeding runs after ingestion: `make seed` = migrate → ingest fixtures → seed inventory. Seeding inserts only missing rows (`ON CONFLICT DO NOTHING`); it never resets stock that changed since.
+
+**`make test` includes the testcontainers integration tests**, so `make check` needs Docker running (the CI `test` job has it). `make test-integration` runs just that subset. `tests/` is a package so integration tests can share helpers from their `conftest.py`.
