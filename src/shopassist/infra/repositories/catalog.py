@@ -72,6 +72,7 @@ class CatalogRepository:
         return [row["asin"] for row in rows]
 
 
+# psycopg's dict_row factory types row values as dict[str, Any].
 def _product(row: dict[str, Any]) -> Product:
     return Product(
         asin=row["asin"],

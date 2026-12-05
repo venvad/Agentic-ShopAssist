@@ -10,7 +10,7 @@ from shopassist.domain.models import SparseVector
 
 
 @asynccontextmanager
-async def create_qdrant(settings: QdrantSettings) -> AsyncIterator[AsyncQdrantClient]:
+async def create_client(settings: QdrantSettings) -> AsyncIterator[AsyncQdrantClient]:
     """Create the shared client for the app's lifetime; no connection is made until first use."""
     client = AsyncQdrantClient(
         url=settings.url,
@@ -41,7 +41,7 @@ REVIEW_INDEXES: Mapping[str, models.PayloadSchemaType] = {
 }
 
 
-def versioned(alias: str, version: int) -> str:
+def versioned_collection(alias: str, version: int) -> str:
     """The collection an alias points to for one index version, for example `products_v2`."""
     return f"{alias}_v{version}"
 
@@ -100,7 +100,7 @@ async def alias_target(client: AsyncQdrantClient, alias: str) -> str | None:
     return next((a.collection_name for a in aliases if a.alias_name == alias), None)
 
 
-async def point_aliases(client: AsyncQdrantClient, targets: Mapping[str, str]) -> None:
+async def set_aliases(client: AsyncQdrantClient, targets: Mapping[str, str]) -> None:
     """Create or move every alias in `targets` (alias -> collection) in one atomic request.
 
     Searches never see an alias missing, or products and reviews on different versions.

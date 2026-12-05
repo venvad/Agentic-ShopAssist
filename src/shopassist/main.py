@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging(settings.log.level, settings.app_version)
         async with (
             db.create_pool(settings.db) as pool,
-            qdrant.create_qdrant(settings.qdrant) as qdrant_client,
+            qdrant.create_client(settings.qdrant) as qdrant_client,
         ):
             app.state.settings = settings
             app.state.readiness_checks = {

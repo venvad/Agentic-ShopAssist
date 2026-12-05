@@ -9,6 +9,7 @@ from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.ingestion.pipeline import (
     CatalogCounts,
+    CollectionNotFoundError,
     IngestDeps,
     IngestReport,
     ReviewCounts,
@@ -109,7 +110,7 @@ async def test_alias_switch_moves_both_aliases(
 async def test_alias_switch_to_a_missing_version_fails(
     settings: Settings, qdrant: AsyncQdrantClient
 ) -> None:
-    with pytest.raises(LookupError, match="products_v7"):
+    with pytest.raises(CollectionNotFoundError, match="products_v7"):
         await switch_aliases(qdrant, settings.qdrant, 7)
 
 
