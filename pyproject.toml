@@ -1,0 +1,105 @@
+[project]
+name = "shopassist"
+version = "0.1.0"
+description = "Multi-agent shopping assistant over an Amazon Electronics catalog."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "structlog>=24.4",
+    "psycopg[binary,pool]>=3.2",
+    "qdrant-client>=1.12",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "import-linter>=2.1",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "httpx>=0.28",
+    "pre-commit>=4.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shopassist"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+extend-exclude = ["docs"]  # the spec's code blocks are illustrative, not source
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "T20", "PT", "N",
+    "C4", "C90", "PLR", "BLE", "ERA", "PERF", "TRY",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-statements = 50
+max-branches = 12
+max-returns = 6
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+packages = ["shopassist"]
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--cov=shopassist --cov-report=term-missing --cov-fail-under=80"
+
+[tool.coverage.run]
+branch = true
+source = ["shopassist"]
+
+[tool.importlinter]
+root_package = "shopassist"
+
+# Contracts grow with the codebase: each milestone adds the rules for the packages it creates
+# (see the import rules in docs/spec.md §3).
+
+[[tool.importlinter.contracts]]
+name = "config is a leaf"
+type = "forbidden"
+source_modules = ["shopassist.config"]
+forbidden_modules = ["shopassist.api", "shopassist.infra", "shopassist.observability", "shopassist.main"]
+
+[[tool.importlinter.contracts]]
+name = "observability depends only on config"
+type = "forbidden"
+source_modules = ["shopassist.observability"]
+forbidden_modules = ["shopassist.api", "shopassist.infra", "shopassist.main"]
+
+[[tool.importlinter.contracts]]
+name = "api never imports infra or the composition root"
+type = "forbidden"
+source_modules = ["shopassist.api"]
+forbidden_modules = ["shopassist.infra", "shopassist.main"]
+
+[[tool.importlinter.contracts]]
+name = "infra never imports api or the composition root"
+type = "forbidden"
+source_modules = ["shopassist.infra"]
+forbidden_modules = ["shopassist.api", "shopassist.main"]
