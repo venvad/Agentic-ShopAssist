@@ -6,7 +6,7 @@ The build spec is in [`docs/spec.md`](docs/spec.md); it is implemented milestone
 
 ## Status
 
-- **M0 (skeleton):** settings, structured logging, app factory, health checks, local stack, CI lint and test jobs.
+- **M0 (skeleton):** settings, structured logging, app factory, health checks, local stack, CI lint and test jobs, plus an advisory security job.
 
 ## Quick start
 
@@ -16,6 +16,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Docker.
 uv python install 3.14
 uv sync
 make check   # lint, type check, import contracts, tests
+make audit   # dependency vulnerability audit (advisory until M8)
 make dev     # Postgres, Qdrant and the API on http://localhost:8000
 ```
 

@@ -10,7 +10,13 @@ RUN uv sync --frozen --no-dev
 
 # Runtime stage: only the virtualenv and the source, run as a non-root user.
 FROM python:3.14-slim
-RUN useradd --create-home --uid 10001 app
+# Apply Debian security fixes published since the base image was built, and remove pip:
+# nothing installs packages at runtime, and pip's vendored libraries carry their own CVEs.
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes --no-input pip \
+    && useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=build --chown=app:app /app/.venv ./.venv
 COPY --from=build --chown=app:app /app/src ./src

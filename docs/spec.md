@@ -671,7 +671,7 @@ Thin, optional entrypoints in the same image. They are **not** on the chat hot p
 
 | # | Build | Acceptance (all must pass) |
 |---|---|---|
-| M0 | Skeleton, `AGENTS.md`, tooling, `test_architecture.py` (structural rules), `Settings`, logging, app factory + lifespan, `/health/*`, compose, `pr.yaml` (lint + test), `docs/decisions.md` | `make check` green; `make dev` serves `/health/live` |
+| M0 | Skeleton, `AGENTS.md`, tooling, `test_architecture.py` (structural rules), `Settings`, logging, app factory + lifespan, `/health/*`, compose, `pr.yaml` (lint + test + security), `docs/decisions.md` | `make check` green; `make dev` serves `/health/live` |
 | M1 | Bootstrap SQL, migrations, repositories, `Embedder` + `FakeEmbedder`, sparse encoder (real + fake), ingestion CLI, inventory seed, fixtures, `make seed` | Integration tests for repositories and ingestion; re-running the same version creates no duplicate points |
 | M2 | `CachedEmbedder`, hybrid retriever, reranker decorator + degraded mode, `CatalogService`; product retrieval evaluator and seed dataset | Retrieval eval prints the dense/hybrid/hybrid_rerank table; Cohere p99 timeout calibrated and recorded in `docs/decisions.md` |
 | M3 | `LLMGateway`, `ScriptedChatModel`, tool registry, worker subgraph builder, qna spec | Graph tests for the qna worker; tool_calls eval runs on the qna rows |
@@ -679,7 +679,7 @@ Thin, optional entrypoints in the same image. They are **not** on the chat hot p
 | M5 | Routes, auth (`/v1/auth/token` + JWT verifier), ownership, lease, rate limits, problem+json, SSE (progress events + `answer.completed`) + `EventTranslator`, runner, UI | All API tests in §14; full manual flow works in the UI locally |
 | M6 | `InputGuard`, `OutputGuard`, guardrail unit/graph/API tests, adversarial rows in `routing.jsonl` | All guardrail & isolation tests pass; `routing.adversarial_pass_rate` ≥ 0.95 |
 | M7 | v1 metrics, trace metadata, feedback endpoint, `pull-traces`, thresholds + smoke/full CLI, `evals-smoke` CI job (eval data fetched from the private bucket via `gh-evals`), `make upload-eval-data` | Faithfulness reported in `summary.md`; `make evals-smoke` produces `summary.md` and exits non-zero on a forced regression |
-| M8 | Dockerfiles, task templates, flat Terraform stack (`infra/terraform/`), `deploy.yaml`, `docs/ops.md` | `terraform validate` + `tflint` pass; `docker build` for both images; `actionlint` passes on workflows |
+| M8 | Dockerfiles, task templates, flat Terraform stack (`infra/terraform/`), `terraform` job in `pr.yaml`, `security` job made blocking (`docs/decisions.md`), `deploy.yaml`, `docs/ops.md` | `terraform validate` + `tflint` pass; `security` passes and is a required check; `docker build` for both images; `actionlint` passes on workflows |
 | M9 | Cost-per-turn report, `docs/perf.md`, README with measured results | README lists only measured numbers |
 | v1.1 | The [Later] items L1–L8 (§0.1), in any order | Each item's deferred tests and acceptance checks from §13–§14 pass |
 | M10 | Interop adapters (§16.1, optional post-v1): `interop/mcp_server.py` (FastMCP, read-only tools), `interop/a2a_server.py` (a2a-sdk, `product-questions` skill), compose profile `interop`, contract tests | MCP client lists the 3 tools and gets fixture results; unauthenticated calls rejected; A2A client fetches agent card and completes a task; no core module imports `interop` |
