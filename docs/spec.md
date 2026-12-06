@@ -463,7 +463,7 @@ Rules: pydantic-validated arguments; **no identity arguments** (read `RequestCon
 | `search_reviews` | `query: str`, `asins: list[str]` (1–10), `top_k: int = 5` | lines `[{asin}] ★{rating}: {text≤300}` |
 | `get_cart` | — | lines `[{asin}] {title} × {qty} @ ${unit_price}` and the total |
 | `add_to_cart` 🔒 | `items: list[{asin: str, quantity: int 1–20}]` | the updated cart (same format as `get_cart`) |
-| `remove_from_cart` | `asin: str` | the updated cart (same format as `get_cart`) |
+| `remove_from_cart` | `asin: str`, `quantity: int \| None` (1–20; `None` or at least the cart's quantity removes the product) | the updated cart (same format as `get_cart`) |
 | `check_availability` | `asins: list[str]` (1–10) | lines `[{asin}]`: available by warehouse and total |
 | `reserve_items` 🔒 | `items: list[{asin, quantity}]` | lines `[{asin}]`: reservations created (warehouse, qty, expires_at) or `ERROR[insufficient_stock]` |
 

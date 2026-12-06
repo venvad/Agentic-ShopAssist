@@ -30,10 +30,17 @@ ON CONFLICT (cart_id, asin) DO UPDATE SET
   quantity = commerce.cart_items.quantity + EXCLUDED.quantity, unit_price = EXCLUDED.unit_price
 """
 
+# Reduces the line only while units remain; removing as many as it holds, or more, deletes it.
+_REDUCE_ITEM = """
+UPDATE commerce.cart_items SET quantity = quantity - %(quantity)s
+WHERE asin = %(asin)s AND quantity > %(quantity)s AND cart_id = (
+  SELECT id FROM commerce.carts WHERE user_id = %(user_id)s AND status = 'active')
+"""
+
 _REMOVE_ITEM = """
 DELETE FROM commerce.cart_items
-WHERE asin = %s AND cart_id = (
-  SELECT id FROM commerce.carts WHERE user_id = %s AND status = 'active')
+WHERE asin = %(asin)s AND cart_id = (
+  SELECT id FROM commerce.carts WHERE user_id = %(user_id)s AND status = 'active')
 """
 
 
@@ -65,7 +72,10 @@ class CartRepository:
             msg = "cart item quantity must be between 1 and 20"
             raise Conflict(msg) from exc
 
-    async def remove(self, user_id: str, asin: str) -> bool:
-        async with self._pool.connection() as conn:
-            cursor = await conn.execute(_REMOVE_ITEM, (asin, user_id))
+    async def remove(self, user_id: str, asin: str, quantity: int | None) -> bool:
+        params = {"user_id": user_id, "asin": asin, "quantity": quantity}
+        async with self._pool.connection() as conn, conn.transaction():
+            if quantity is not None and (await conn.execute(_REDUCE_ITEM, params)).rowcount:
+                return True
+            cursor = await conn.execute(_REMOVE_ITEM, params)
         return cursor.rowcount > 0
