@@ -163,6 +163,9 @@ class AgentRunner:
         self, ctx: RequestContext, graph_input: GraphInput, events: EventTranslator
     ) -> AsyncGenerator[StreamEvent]:
         trace_id = uuid4()
+        structlog.contextvars.bind_contextvars(
+            thread_id=ctx.thread_id, turn_id=events.turn_id, trace_id=str(trace_id)
+        )
         config: RunnableConfig = {**ctx.to_config(), "run_id": trace_id}  # the trace's root run
         yield TurnStarted(seq=events.next_seq(), turn_id=events.turn_id, trace_id=str(trace_id))
         chunks: asyncio.Queue[Chunk | None] = asyncio.Queue()
@@ -191,7 +194,7 @@ class AgentRunner:
             )
         # The stream must end with an event the client understands, whatever went wrong.
         except Exception:
-            log.exception("turn.failed", turn_id=events.turn_id)
+            log.exception("turn.failed")
             yield events.error("internal", "Something went wrong.", retryable=False)
         finally:
             # Stop the graph before the caller releases the lease, so a checkpoint still being

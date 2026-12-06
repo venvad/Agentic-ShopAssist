@@ -20,7 +20,7 @@ from shopassist.agents.tools.registry import (
 )
 from shopassist.domain.models import Product
 
-_ACTION_VERBS = {"add_to_cart": "Add to cart", "reserve_items": "Reserve"}
+ACTION_VERBS = {"add_to_cart": "Add to cart", "reserve_items": "Reserve"}
 
 
 class ProposedAction(BaseModel):
@@ -105,7 +105,7 @@ def describe_action(tool: str, args: ItemsArgs, products: Mapping[str, Product])
             parts.append(f"{item.quantity} × {product.title} (price unavailable)")
         else:
             parts.append(f"{item.quantity} × {product.title} (${product.price:.2f} each)")
-    return f"{_ACTION_VERBS.get(tool, tool)}: {'; '.join(parts)}"
+    return f"{ACTION_VERBS.get(tool, tool)}: {'; '.join(parts)}"
 
 
 def read_decisions(raw: object, request: ApprovalRequest) -> dict[str, Decision]:

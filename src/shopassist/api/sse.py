@@ -57,9 +57,9 @@ async def _renew(threads: ThreadService, thread_id: UUID, lease_id: UUID) -> boo
     try:
         if await threads.renew_lease(thread_id, lease_id):
             return True
-        log.warning("thread.lease_lost", thread_id=str(thread_id))
+        log.warning("thread.lease_lost")
     except Exception:  # the stream still ends with an event the client understands
-        log.exception("thread.lease_renewal_failed", thread_id=str(thread_id))
+        log.exception("thread.lease_renewal_failed")
     return False
 
 

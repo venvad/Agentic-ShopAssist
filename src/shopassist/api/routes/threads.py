@@ -24,6 +24,7 @@ async def create_thread(user: CurrentUser, deps: Deps) -> ThreadCreated:
 async def get_thread(thread_id: UUID, user: CurrentUser, deps: Deps) -> ThreadView:
     """The thread, with the approval its last turn is waiting on, if any."""
     thread = await deps.threads.get(user, thread_id)
+    structlog.contextvars.bind_contextvars(thread_id=str(thread_id))
     pending = await deps.runner.pending_approval(deps.request_context(user, thread_id))
     return ThreadView(
         thread_id=thread.id, pending_approval=pending, last_active_at=thread.last_active_at
@@ -42,8 +43,8 @@ async def send_message(
         raise HTTPException(422, f"text: at most {max_chars} characters")
     # Checked in this order, and the lease last, so a rejected request never holds it.
     thread = await deps.threads.get(user, thread_id)
+    structlog.contextvars.bind_contextvars(thread_id=str(thread_id))
     await deps.threads.count_turn(user)
     lease_id = await deps.threads.acquire_lease(thread)
-    structlog.contextvars.bind_contextvars(thread_id=str(thread_id))
     events = deps.runner.run_turn(deps.request_context(user, thread_id), body.text)
     return event_stream(events, deps.threads, thread_id, lease_id)

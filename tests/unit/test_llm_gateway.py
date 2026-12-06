@@ -102,8 +102,13 @@ async def test_router_failure_after_fallbacks_is_llm_unavailable(
         ],
         fallbacks=[{"primary": ["fallback"]}],
         num_retries=0,
+        allowed_fails=1,
+        cooldown_time=30,
     )
     model = ChatLiteLLMRouter(router=router, model="primary")
 
     with pytest.raises(LLMUnavailableError):
         await call_model(model, [HumanMessage("hi")])
+    # Both deployments are now in circuit-breaker cooldown (raises RouterRateLimitError).
+    with pytest.raises(LLMUnavailableError):
+        await call_model(model, [HumanMessage("hi again")])

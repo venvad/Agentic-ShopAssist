@@ -49,20 +49,20 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         }
 
     async def approval_gate(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
-        calls = _latest_ai_message(state.scratchpad).tool_calls
-        return {"scratchpad": await request_approval(tools, calls, config)}
+        _, latest = _latest_ai_message(state.scratchpad)
+        return {"scratchpad": await request_approval(tools, latest.tool_calls, config)}
 
     async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
-        # Calls the shopper rejected (or that failed validation) already have an observation.
-        answered = {m.tool_call_id for m in state.scratchpad if isinstance(m, ToolMessage)}
-        calls = [
-            call
-            for call in _latest_ai_message(state.scratchpad).tool_calls
-            if call["id"] not in answered
-        ]
+        # Only rejections or validation errors from this step sit after the latest AIMessage.
+        ai_index, latest = _latest_ai_message(state.scratchpad)
+        answered = {
+            m.tool_call_id for m in state.scratchpad[ai_index + 1 :] if isinstance(m, ToolMessage)
+        }
+        calls = [call for call in latest.tool_calls if call["id"] not in answered]
         write = get_stream_writer()
         for call in calls:
-            write({"agent": spec.name, "tool": call["name"]})  # progress for the client
+            if call["name"] in tools:
+                write({"agent": spec.name, "tool": call["name"]})  # progress for the client
         observations = await asyncio.gather(*(run_tool(tools, call, config) for call in calls))
         found = [asin for message in observations for asin in message.artifact["asins"]]
         snippets = [m.text for m in observations if m.name in SEARCH_TOOLS and m.status != "error"]
@@ -167,5 +167,9 @@ def _text_result(summary: str, retrieved: list[str]) -> WorkerResult:
     return WorkerResult(status="done", summary=summary, references=retrieved[:FALLBACK_REFERENCES])
 
 
-def _latest_ai_message(messages: list[AnyMessage]) -> AIMessage:
-    return next(m for m in reversed(messages) if isinstance(m, AIMessage))
+def _latest_ai_message(messages: list[AnyMessage]) -> tuple[int, AIMessage]:
+    return next(
+        (i, m)
+        for i in range(len(messages) - 1, -1, -1)
+        if isinstance((m := messages[i]), AIMessage)
+    )

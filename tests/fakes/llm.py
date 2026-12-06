@@ -60,11 +60,13 @@ class SlowChatModel(ScriptedChatModel):
     """Waits `delay_s` before each scripted reply; a cancelled call uses up no reply."""
 
     delay_s: float
+    started: SkipValidation[asyncio.Event] = Field(default_factory=asyncio.Event)
     stopped: bool = False  # set once a cancelled call has finished unwinding
 
     async def _agenerate(
         self, messages: list[BaseMessage], *args: Any, **kwargs: Any
     ) -> ChatResult:
+        self.started.set()
         try:
             await asyncio.sleep(self.delay_s)
         except asyncio.CancelledError:
