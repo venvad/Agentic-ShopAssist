@@ -53,10 +53,10 @@ HOLDOUT_SUITES = {
     "routing_holdout": DATASETS / "routing_holdout.jsonl",
     "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
 }
-# The smoke suite runs the first N rows of each dataset.
-SMOKE_ROWS = {
+# The smoke suite runs the first N rows of each dataset (None: every row).
+SMOKE_ROWS: dict[str, int | None] = {
     "retrieval": 50,
-    "routing": 60,
+    "routing": None,  # the adversarial rows come last, and smoke must score them
     "tool_calls": 60,
     "routing_holdout": 60,
     "tool_calls_holdout": 45,

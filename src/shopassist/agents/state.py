@@ -72,7 +72,7 @@ class TurnContext(BaseModel):
     retrieved_contexts: list[str] = []  # raw search snippets, capped by the worker node
     worker_results: list[AgentReport] = []
     pending: Delegate | None = None  # the coordinator's next delegation
-    answer: str | None = None  # the final answer once the coordinator gives one
+    answer: str | None = None  # the coordinator's answer; output_guard writes the final text
 
 
 def merge_cap_20(old: dict[str, str], new: dict[str, str]) -> dict[str, str]:

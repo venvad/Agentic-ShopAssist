@@ -22,14 +22,14 @@ class AgentSpec:
 SPECS: dict[AgentName, AgentSpec] = {
     "qna": AgentSpec(
         name="qna",
-        description="Answers product questions using the catalog and reviews",
+        description="Answers questions about this store's products from the catalog and reviews",
         prompt="qna.v1",
         tools=(ToolDef(search_products), ToolDef(search_reviews)),
         max_steps=5,
     ),
     "cart": AgentSpec(
         name="cart",
-        description="Reads and changes the user's cart",
+        description="Reads and changes the shopper's own cart",
         prompt="cart.v1",
         tools=(
             ToolDef(get_cart),

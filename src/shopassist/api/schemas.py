@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from shopassist.agents.approval import Decision
 from shopassist.agents.events import ChatMessage, PendingApproval
@@ -33,7 +33,8 @@ class ThreadView(BaseModel):
 
 
 class MessageRequest(BaseModel):
-    text: str = Field(min_length=1)  # the upper bound is LIMITS__MAX_MESSAGE_CHARS
+    # Stripped, so a message of only spaces is rejected. Max length: LIMITS__MAX_MESSAGE_CHARS.
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class ActionDecision(BaseModel):

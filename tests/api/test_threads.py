@@ -119,6 +119,17 @@ async def test_a_message_over_the_length_limit_is_422(make_api: MakeApi) -> None
     assert response.json()["code"] == "invalid_request"
 
 
+async def test_a_message_of_only_whitespace_is_422(make_api: MakeApi) -> None:
+    api = await make_api()
+    thread_id = await api.new_thread()
+
+    response = await api.send(thread_id, " \n\t ")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+    assert api.coordinator.sent == []
+
+
 async def test_a_client_disconnect_stops_the_run_then_clears_the_lease(
     make_api: MakeApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
