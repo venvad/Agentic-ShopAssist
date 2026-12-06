@@ -41,20 +41,20 @@ async def run_tool(
     """
     tool_def = tools.get(call["name"])
     if tool_def is None:
-        return _error(call, "unknown_tool", f"there is no tool named {call['name']!r}")
+        return _error_message(call, "unknown_tool", f"there is no tool named {call['name']!r}")
     try:
         message: ToolMessage = await tool_def.tool.ainvoke(call, config)
     except ValidationError as exc:
         details = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        return _error(call, "invalid_arguments", details)
+        return _error_message(call, "invalid_arguments", details)
     # Any other failure must reach the model as an observation, not end the turn.
     except Exception:
         log.exception("tool.failed", tool=call["name"])
-        return _error(call, "internal", "tool failed")
+        return _error_message(call, "internal", "tool failed")
     return message
 
 
-def _error(call: ToolCall, code: str, message: str) -> ToolMessage:
+def _error_message(call: ToolCall, code: str, message: str) -> ToolMessage:
     artifact: ToolArtifact = {"asins": []}
     return ToolMessage(
         content=f"ERROR[{code}]: {message}",

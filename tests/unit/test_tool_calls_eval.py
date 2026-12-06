@@ -13,7 +13,7 @@ from shopassist.agents.specs import SPECS
 from shopassist.agents.state import WorkerResult
 from shopassist.agents.worker import build_worker
 from shopassist.llm.gateway import LLMGateway
-from tests.fakes.llm import ScriptedChatModel, calls, tool_call
+from tests.fakes.llm import ScriptedChatModel, tool_call, tool_call_reply
 
 REVIEWS_ROW = ToolCallRow(
     agent="qna",
@@ -59,7 +59,7 @@ def test_a_wrong_first_tool_scores_zero_on_both_metrics() -> None:
 
 
 async def test_only_the_first_model_reply_is_used_and_no_tool_runs() -> None:
-    first = calls(tool_call("search_reviews", "c1", query="q", asins=["B0AAAAAAAA"]))
+    first = tool_call_reply(tool_call("search_reviews", "c1", query="q", asins=["B0AAAAAAAA"]))
     model = ScriptedChatModel(replies=[first, AIMessage(content="never sent")])
     worker = build_worker(SPECS["qna"], LLMGateway({"agent-default": model}))
 

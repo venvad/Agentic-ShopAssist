@@ -34,13 +34,13 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
     tools = {tool_def.name: tool_def for tool_def in spec.tools}
     model = gateway.chat(spec.model_group)
     # tool_choice="auto" for every agent: current Claude models reject a forced tool choice.
-    with_tools = model.bind_tools(
+    model_with_tools = model.bind_tools(
         [*(tool_def.tool for tool_def in spec.tools), WorkerResult], tool_choice="auto"
     )
-    result_only = model.bind_tools([WorkerResult], tool_choice="auto")
+    model_result_only = model.bind_tools([WorkerResult], tool_choice="auto")
 
     async def worker_llm(state: WorkerState) -> dict[str, object]:
-        reply = await _ask(with_tools, system, state)
+        reply = await _invoke_model(model_with_tools, system, state)
         return {
             "scratchpad": [reply],
             "steps": state.steps + 1,
@@ -57,7 +57,7 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         }
 
     async def force_result(state: WorkerState) -> dict[str, object]:
-        reply = await _ask(result_only, system, state)
+        reply = await _invoke_model(model_result_only, system, state)
         result = _result_if_finished(reply, state.retrieved_asins)
         return {
             "scratchpad": [reply],
@@ -82,7 +82,9 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
     return graph.compile(checkpointer=None, name=spec.name)
 
 
-async def _ask(model: ChatRunnable, system: SystemMessage, state: WorkerState) -> AIMessage:
+async def _invoke_model(
+    model: ChatRunnable, system: SystemMessage, state: WorkerState
+) -> AIMessage:
     reply = await model.ainvoke([system, HumanMessage(state.task), *state.scratchpad])
     return cast("AIMessage", reply)  # chat models always reply with an AIMessage
 

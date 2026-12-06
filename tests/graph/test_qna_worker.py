@@ -12,7 +12,7 @@ from shopassist.domain.models import ReviewSnippet
 from shopassist.llm.gateway import LLMGateway
 from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.catalog_service import CatalogService
-from tests.fakes.llm import ScriptedChatModel, calls, tool_call
+from tests.fakes.llm import ScriptedChatModel, tool_call, tool_call_reply
 from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
@@ -40,13 +40,13 @@ async def _run(
 
 def _report(status: str, summary: str, references: list[str]) -> AIMessage:
     args = {"status": status, "summary": summary, "references": references}
-    return calls(tool_call("WorkerResult", "result", **args))
+    return tool_call_reply(tool_call("WorkerResult", "result", **args))
 
 
 async def test_reported_references_are_limited_to_retrieved_products_once_each() -> None:
     state, model = await _run(
         [
-            calls(tool_call("search_products", "c1", query="wireless earbuds")),
+            tool_call_reply(tool_call("search_products", "c1", query="wireless earbuds")),
             _report("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin, "B0MADEUP01", EARBUDS.asin]),
         ]
     )
@@ -64,7 +64,7 @@ async def test_reported_references_are_limited_to_retrieved_products_once_each()
 async def test_done_without_valid_references_cites_the_retrieved_products() -> None:
     state, _ = await _run(
         [
-            calls(tool_call("search_products", "c1", query="earbuds")),
+            tool_call_reply(tool_call("search_products", "c1", query="earbuds")),
             _report("done", "Two options found.", ["B0MADEUP01"]),
         ]
     )
@@ -83,7 +83,7 @@ async def test_needs_user_input_keeps_no_fallback_references() -> None:
 async def test_plain_text_reply_finishes_with_the_retrieved_products() -> None:
     state, _ = await _run(
         [
-            calls(tool_call("search_products", "c1", query="earbuds")),
+            tool_call_reply(tool_call("search_products", "c1", query="earbuds")),
             AIMessage(content="The Voltix Buds Pro cost $49.99."),
         ]
     )
@@ -98,7 +98,7 @@ async def test_plain_text_reply_finishes_with_the_retrieved_products() -> None:
 async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
     state, model = await _run(
         [
-            calls(
+            tool_call_reply(
                 tool_call("search_reviews", "c1", query="battery", asins=[EARBUDS.asin]),
                 tool_call("search_products", "c2", query="headphones"),
             ),
@@ -114,7 +114,7 @@ async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
 
 async def test_step_cap_forces_a_result_with_only_worker_result_bound() -> None:
     searches = [
-        calls(tool_call("search_products", f"c{i}", query=f"earbuds {i}"))
+        tool_call_reply(tool_call("search_products", f"c{i}", query=f"earbuds {i}"))
         for i in range(QNA.max_steps)
     ]
     state, model = await _run([*searches, AIMessage(content="Best I found: Voltix Buds Pro.")])
@@ -128,11 +128,11 @@ async def test_step_cap_forces_a_result_with_only_worker_result_bound() -> None:
 async def test_bad_tool_calls_become_observations_and_the_worker_recovers() -> None:
     state, model = await _run(
         [
-            calls(
+            tool_call_reply(
                 tool_call("search_products", "c1", query="earbuds", top_k=50),
                 tool_call("check_warranty", "c2", asin=EARBUDS.asin),
             ),
-            calls(tool_call("search_products", "c3", query="earbuds", top_k=5)),
+            tool_call_reply(tool_call("search_products", "c3", query="earbuds", top_k=5)),
             _report("done", "Voltix Buds Pro", [EARBUDS.asin]),
         ]
     )
@@ -158,7 +158,9 @@ async def test_a_malformed_worker_result_keeps_the_reported_summary() -> None:
     # As from a real model: the tool call carries the answer and the message has no text.
     malformed = _report("finished", "Voltix Buds Pro, $49.99.", [EARBUDS.asin])
 
-    state, _ = await _run([calls(tool_call("search_products", "c1", query="buds")), malformed])
+    state, _ = await _run(
+        [tool_call_reply(tool_call("search_products", "c1", query="buds")), malformed]
+    )
 
     assert state["result"] == WorkerResult(
         status="done",
