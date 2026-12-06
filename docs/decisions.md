@@ -102,6 +102,17 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 
 **Rerank timeout: 4,000 ms (`RETRIEVAL__RERANK_TIMEOUT_MS`, was 2,000).** Measured on 2026-12-05 from a laptop in the US, with `rerank-v4.0-pro`, 20 documents of up to 1,000 characters per call, and the timeout raised to 30 s so no call was cut short. The full run (150 calls) gave p50 3,158 ms, p95 3,475 ms and p99 3,608 ms. A smoke run with the new 4,000 ms timeout gave p50 3,096 ms and p99 3,537 ms, with no `rerank.degraded`. At the old 2,000 ms default nearly every call would have fallen back to RRF order. Reranking adds about 3 s to every product search, which matters against the 60 s turn budget and for perceived latency. Re-measure from the ECS region in M8.
 
+**Rerank timeout recalibrated: 1,000 ms (was 4,000), on 2026-12-06.** A review questioned paying about 3 s per search for reranking, so the full retrieval eval ran again from the same laptop, with the timeout at 30 s and no `rerank.degraded` in any run:
+
+| run | recall@5 | MRR | nDCG@10 | rerank p50 | p95 | p99 |
+|---|---|---|---|---|---|---|
+| hybrid, no rerank (3 runs) | 0.987 | 0.912–0.923 | 0.933–0.941 | | | |
+| `rerank-v4.0-pro`, run 1 | 1.000 | 0.962 | 0.972 | 253 ms | 392 ms | 524 ms |
+| `rerank-v4.0-pro`, run 2 | 1.000 | 0.962 | 0.972 | 259 ms | 357 ms | 476 ms |
+| `rerank-v4.0-fast` | 0.993 | 0.957 | 0.968 | 187 ms | 305 ms | 421 ms |
+
+Pro now takes about a twelfth of the 2026-12-05 latency with the same model, documents and machine, so that slowness was on Cohere's side or the network, not in the model. The timeout is about twice the new p99, leaving room for a slow moment; at 4,000 ms a struggling Cohere would have held a search for 4 s before falling back. Pro stays: fast saves about 70 ms, which is lost in a turn of several LLM calls, and scored no better (slightly worse, within noise), so switching buys nothing. The no-rerank mode alone moved by about ±0.006 MRR between runs with nothing changed (the query embeddings likely vary a little per call), so gaps that small mean nothing on this dataset. Reranking now lifts MRR from about 0.92 to 0.96 for about 250 ms. Still re-measure from the ECS region in M8.
+
 **First retrieval results** (`make evals-full`, 150 synthetic queries, `products_v1` with real embeddings):
 
 | mode | recall@5 | recall@10 | precision@5 | MRR | nDCG@10 |
