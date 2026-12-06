@@ -11,8 +11,7 @@ from typing import Any, cast
 from langchain_core.messages import ToolCall
 from pydantic import BaseModel, Field, JsonValue
 
-from shopassist.agents.specs import AgentName
-from shopassist.agents.state import WorkerState
+from shopassist.agents.state import AgentName, WorkerState
 from shopassist.agents.worker import WorkerGraph
 
 METRICS = ("tool_accuracy", "argument_match")

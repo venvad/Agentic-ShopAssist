@@ -10,13 +10,16 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SkipValidation
 
 
 class ScriptedChatModel(BaseChatModel):
-    """Replies with `replies` in order, and records what each call was sent."""
+    """Replies with `replies` in order, and records what each call was sent.
 
-    replies: list[AIMessage]
+    A reply that is an exception is raised instead, as a failing provider would.
+    """
+
+    replies: SkipValidation[list[AIMessage | Exception]]
     sent: list[list[BaseMessage]] = Field(default_factory=list)  # the messages of each call
     bound_tools: list[list[str]] = Field(default_factory=list)  # tool names bound for each call
 
@@ -36,7 +39,10 @@ class ScriptedChatModel(BaseChatModel):
             raise AssertionError(msg)
         self.sent.append(list(messages))
         self.bound_tools.append([tool["function"]["name"] for tool in kwargs.get("tools", [])])
-        return ChatResult(generations=[ChatGeneration(message=self.replies.pop(0))])
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def bind_tools(
         self,
@@ -55,3 +61,14 @@ def tool_call(name: str, call_id: str, **args: Any) -> ToolCall:
 
 def tool_call_reply(*tool_calls: ToolCall) -> AIMessage:
     return AIMessage(content="", tool_calls=list(tool_calls))
+
+
+def report_reply(status: str, summary: str, references: list[str]) -> AIMessage:
+    """A worker reply that calls `WorkerResult`."""
+    args = {"status": status, "summary": summary, "references": references}
+    return tool_call_reply(tool_call("WorkerResult", "result", **args))
+
+
+def delegate_reply(agent: str, task: str, call_id: str = "delegate") -> AIMessage:
+    """A coordinator reply that calls `Delegate`."""
+    return tool_call_reply(tool_call("Delegate", call_id, agent=agent, task=task))

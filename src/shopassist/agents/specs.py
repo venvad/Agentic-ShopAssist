@@ -1,12 +1,12 @@
 """Agent definitions: every agent runs the same worker graph, set up by its spec (§10.3)."""
 
 from dataclasses import dataclass
-from typing import Literal
 
+from shopassist.agents.state import AgentName
+from shopassist.agents.tools.cart_tools import add_to_cart, get_cart, remove_from_cart
 from shopassist.agents.tools.catalog_tools import search_products, search_reviews
+from shopassist.agents.tools.inventory_tools import check_availability, reserve_items
 from shopassist.agents.tools.registry import ToolDef
-
-AgentName = Literal["qna"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,5 +26,23 @@ SPECS: dict[AgentName, AgentSpec] = {
         prompt="qna.v1",
         tools=(ToolDef(search_products), ToolDef(search_reviews)),
         max_steps=5,
+    ),
+    "cart": AgentSpec(
+        name="cart",
+        description="Reads and changes the user's cart",
+        prompt="cart.v1",
+        tools=(
+            ToolDef(get_cart),
+            ToolDef(add_to_cart, requires_approval=True),
+            ToolDef(remove_from_cart),
+        ),
+        max_steps=4,
+    ),
+    "inventory": AgentSpec(
+        name="inventory",
+        description="Checks warehouse stock and reserves items",
+        prompt="inventory.v1",
+        tools=(ToolDef(check_availability), ToolDef(reserve_items, requires_approval=True)),
+        max_steps=4,
     ),
 }

@@ -1,0 +1,119 @@
+"""The parent graph: the coordinator and one node per worker agent (spec §10.1).
+
+START → coordinator ─(Delegate)→ {qna,cart,inventory}_worker → coordinator …
+                    └─(answer)→ finish_turn → END
+"""
+
+from functools import partial
+
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from shopassist.agents.context import RequestContext
+from shopassist.agents.coordinator import FALLBACK_ANSWER, Coordinator
+from shopassist.agents.specs import SPECS
+from shopassist.agents.state import (
+    AgentName,
+    AgentReport,
+    ParentState,
+    TurnContext,
+    WorkerResult,
+    WorkerState,
+)
+from shopassist.agents.worker import FALLBACK_REFERENCES, WorkerGraph, build_worker
+from shopassist.config import AgentSettings
+from shopassist.domain.models import Product
+from shopassist.llm.gateway import LLMGateway
+
+MAX_CONTEXTS = 20  # retrieved snippets kept per turn, so checkpoint rows stay small
+MAX_CONTEXT_CHARS = 2000
+
+ParentGraph = CompiledStateGraph[ParentState, None, ParentState, ParentState]
+
+
+def build_graph(
+    gateway: LLMGateway,
+    settings: AgentSettings,
+    checkpointer: BaseCheckpointSaver[str] | None,
+) -> ParentGraph:
+    """Compile the chat graph. Start each user message with
+    `{"messages": [HumanMessage(text)], "turn": TurnContext(turn_id=...)}`.
+    """
+    graph = StateGraph(ParentState)
+    graph.add_node(
+        "coordinator", Coordinator(gateway, settings.history_tokens, settings.turn_token_budget)
+    )
+    for spec in SPECS.values():
+        node = worker_node(spec.name)
+        graph.add_node(node, partial(run_worker, spec.name, build_worker(spec, gateway)))
+        graph.add_edge(node, "coordinator")
+    graph.add_node("finish_turn", finish_turn)
+    graph.add_edge(START, "coordinator")
+    graph.add_conditional_edges(
+        "coordinator", _next_step, [*(worker_node(name) for name in SPECS), "finish_turn"]
+    )
+    graph.add_edge("finish_turn", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+def checkpoint_serializer() -> JsonPlusSerializer:
+    """The serializer for checkpointers of this graph.
+
+    LangGraph only loads the custom types it's told about (and will soon refuse the rest).
+    """
+    return JsonPlusSerializer(allowed_msgpack_modules=[TurnContext, WorkerResult])
+
+
+def worker_node(agent: AgentName) -> str:
+    return f"{agent}_worker"
+
+
+def finish_turn(state: ParentState) -> dict[str, object]:
+    """Store the turn's answer as the conversation's next assistant message."""
+    return {"messages": [AIMessage(state.turn.answer or FALLBACK_ANSWER)]}
+
+
+def _next_step(state: ParentState) -> str:
+    pending = state.turn.pending
+    return worker_node(pending.agent) if pending else "finish_turn"
+
+
+async def run_worker(
+    agent: AgentName, worker: WorkerGraph, state: ParentState, config: RunnableConfig
+) -> dict[str, object]:
+    """Run the delegated task on a worker and fold its result into the turn."""
+    turn = state.turn
+    if turn.pending is None:
+        msg = f"{worker_node(agent)} ran without a pending delegation"
+        raise RuntimeError(msg)
+    task = turn.pending.task
+    # When an approval resumes the run, this node starts again from the top. Everything before
+    # this call must therefore be free of side effects; the worker picks up where it paused.
+    finished = WorkerState.model_validate(await worker.ainvoke(WorkerState(task=task), config))
+    result = finished.result or WorkerResult(status="failed", summary="No result.")
+    # Remember the products the worker showed, even when it only asked the shopper a question.
+    shown = result.references or finished.retrieved_asins[:FALLBACK_REFERENCES]
+    products = await RequestContext.from_config(config).catalog.get_many(shown)
+    snippets = [s[:MAX_CONTEXT_CHARS] for s in finished.retrieved_snippets]
+    report = AgentReport(agent=agent, task=task, result=result)
+    update = {
+        "pending": None,
+        "tokens_used": turn.tokens_used + finished.tokens_used,
+        "worker_results": [*turn.worker_results, report],
+        "references": list(dict.fromkeys([*turn.references, *result.references])),
+        "retrieved_contexts": [*turn.retrieved_contexts, *snippets][:MAX_CONTEXTS],
+    }
+    return {
+        "turn": turn.model_copy(update=update),
+        "product_context": {asin: _label(p) for asin, p in products.items()},
+    }
+
+
+def _label(product: Product) -> str:
+    """`title ($price)`, as the coordinator sees a product it can refer to."""
+    price = f"${product.price:.2f}" if product.price is not None else "price unavailable"
+    return f"{product.title} ({price})"

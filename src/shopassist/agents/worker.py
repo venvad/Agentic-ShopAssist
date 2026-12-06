@@ -1,29 +1,28 @@
 """The worker subgraph every agent runs, configured by its `AgentSpec` (spec §10.1, §10.3).
 
 START → worker_llm ─(WorkerResult, plain text or refusal)→ END
-             └─(tool calls)→ execute_tools ─→ worker_llm      (fewer than max_steps rounds)
-                                           └→ force_result → END
+             └─(tool calls)→ approval_gate → execute_tools ─→ worker_llm  (under max_steps)
+                                                           └→ force_result → END
 """
 
 import asyncio
 from importlib.resources import files
-from typing import cast
 
-from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage, AnyMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.runnables import Runnable, RunnableConfig
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
+from shopassist.agents.approval import request_approval
 from shopassist.agents.specs import AgentSpec
 from shopassist.agents.state import WorkerResult, WorkerState
+from shopassist.agents.tools.catalog_tools import search_products, search_reviews
 from shopassist.agents.tools.registry import run_tool
-from shopassist.llm.gateway import LLMGateway
+from shopassist.llm.gateway import ChatRunnable, LLMGateway, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
-
-ChatRunnable = Runnable[LanguageModelInput, BaseMessage]
+SEARCH_TOOLS = {search_products.name, search_reviews.name}  # their output feeds evals and traces
 WorkerGraph = CompiledStateGraph[WorkerState, None, WorkerState, WorkerState]
 
 
@@ -44,16 +43,29 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         return {
             "scratchpad": [reply],
             "steps": state.steps + 1,
+            "tokens_used": state.tokens_used + _total_tokens(reply),
             "result": _result_if_finished(reply, state.retrieved_asins),
         }
 
-    async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
+    async def approval_gate(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         calls = _latest_ai_message(state.scratchpad).tool_calls
+        return {"scratchpad": await request_approval(tools, calls, config)}
+
+    async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
+        # Calls the shopper rejected (or that failed validation) already have an observation.
+        answered = {m.tool_call_id for m in state.scratchpad if isinstance(m, ToolMessage)}
+        calls = [
+            call
+            for call in _latest_ai_message(state.scratchpad).tool_calls
+            if call["id"] not in answered
+        ]
         observations = await asyncio.gather(*(run_tool(tools, call, config) for call in calls))
         found = [asin for message in observations for asin in message.artifact["asins"]]
+        snippets = [m.text for m in observations if m.name in SEARCH_TOOLS and m.status != "error"]
         return {
             "scratchpad": observations,
             "retrieved_asins": list(dict.fromkeys([*state.retrieved_asins, *found])),
+            "retrieved_snippets": [*state.retrieved_snippets, *snippets],
         }
 
     async def force_result(state: WorkerState) -> dict[str, object]:
@@ -61,32 +73,40 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         result = _result_if_finished(reply, state.retrieved_asins)
         return {
             "scratchpad": [reply],
+            "tokens_used": state.tokens_used + _total_tokens(reply),
             "result": result or _text_result(reply.text, state.retrieved_asins),
         }
 
     def after_llm(state: WorkerState) -> str:
-        return END if state.result else "execute_tools"
+        return END if state.result else "approval_gate"
 
     def after_tools(state: WorkerState) -> str:
         return "force_result" if state.steps >= spec.max_steps else "worker_llm"
 
     graph = StateGraph(WorkerState)
     graph.add_node("worker_llm", worker_llm)
+    graph.add_node("approval_gate", approval_gate)
     graph.add_node("execute_tools", execute_tools)
     graph.add_node("force_result", force_result)
     graph.add_edge(START, "worker_llm")
-    graph.add_conditional_edges("worker_llm", after_llm, ["execute_tools", END])
+    graph.add_conditional_edges("worker_llm", after_llm, ["approval_gate", END])
+    graph.add_edge("approval_gate", "execute_tools")
     graph.add_conditional_edges("execute_tools", after_tools, ["worker_llm", "force_result"])
     graph.add_edge("force_result", END)
-    # checkpointer=None: inherit the parent graph's checkpointer once there is one (M4).
+    # checkpointer=None: the worker uses the parent graph's checkpointer, so an approval
+    # interrupt resumes here without re-running earlier steps. Never True: separate
+    # delegations would then share one worker state.
     return graph.compile(checkpointer=None, name=spec.name)
 
 
 async def _invoke_model(
     model: ChatRunnable, system: SystemMessage, state: WorkerState
 ) -> AIMessage:
-    reply = await model.ainvoke([system, HumanMessage(state.task), *state.scratchpad])
-    return cast("AIMessage", reply)  # chat models always reply with an AIMessage
+    return await call_model(model, [system, HumanMessage(state.task), *state.scratchpad])
+
+
+def _total_tokens(reply: AIMessage) -> int:
+    return reply.usage_metadata["total_tokens"] if reply.usage_metadata else 0
 
 
 def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult | None:

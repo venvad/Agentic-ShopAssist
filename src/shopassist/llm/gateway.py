@@ -1,13 +1,20 @@
 """The one place agents get chat models from (spec §9)."""
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
+import openai
 import yaml
-from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import Runnable
 
 from shopassist.config import Settings
+from shopassist.domain.errors import LLMUnavailableError
+
+ChatRunnable = Runnable[LanguageModelInput, BaseMessage]
 
 
 class LLMGateway:
@@ -18,6 +25,20 @@ class LLMGateway:
 
     def chat(self, model_group: str) -> BaseChatModel:
         return self._models[model_group]
+
+
+async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AIMessage:
+    """Ask a chat model (usually with tools bound) for its reply.
+
+    Raises:
+        LLMUnavailableError: every deployment failed. The router has already retried and fallen
+            back by then, and litellm's errors all derive from `openai.OpenAIError`.
+    """
+    try:
+        reply = await model.ainvoke(list(messages))
+    except openai.OpenAIError as exc:
+        raise LLMUnavailableError(str(exc)) from exc
+    return cast("AIMessage", reply)  # chat models always reply with an AIMessage
 
 
 def create_gateway(settings: Settings) -> LLMGateway:

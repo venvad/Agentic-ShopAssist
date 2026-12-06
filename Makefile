@@ -23,7 +23,7 @@ ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION
 evals-smoke:  ## Every eval suite on its first rows (real providers unless LLM__FAKE=true)
 	uv run python -m evals.cli run --suite smoke
 
-evals-full:  ## Every eval suite on all rows: retrieval modes table, then tool choice per agent
+evals-full:  ## Every eval suite on all rows: retrieval modes, routing accuracy, tool choice per agent
 	uv run python -m evals.cli run --suite full
 
 lint:  ## Ruff lint + format check + import contracts

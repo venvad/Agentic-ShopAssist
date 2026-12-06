@@ -1,0 +1,340 @@
+"""The whole chat graph: coordinator, workers, approvals and turns, with scripted models."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import openai
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
+from shopassist.agents.state import TurnContext
+from shopassist.config import AgentSettings
+from shopassist.domain.errors import LLMUnavailableError
+from shopassist.llm.gateway import LLMGateway
+from tests.fakes.context import fake_context
+from tests.fakes.llm import (
+    ScriptedChatModel,
+    delegate_reply,
+    report_reply,
+    tool_call,
+    tool_call_reply,
+)
+from tests.fakes.ports import FakeCartStore, FakeCatalog, FakeIndex, make_product
+
+EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
+HEADPHONES = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
+
+
+@dataclass
+class Chat:
+    graph: ParentGraph
+    coordinator: ScriptedChatModel
+    workers: ScriptedChatModel  # every worker shares the agent-default model group
+    carts: FakeCartStore
+    config: Any  # the run config for this chat's thread
+
+    async def send(self, text: str) -> dict[str, Any]:
+        turn = TurnContext(turn_id=str(uuid4()))
+        return await self.graph.ainvoke(
+            {"messages": [HumanMessage(text)], "turn": turn}, self.config
+        )
+
+    async def decide(self, decisions: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        return await self.graph.ainvoke(Command(resume=decisions), self.config)
+
+    async def interrupt_value(self) -> Any:
+        interrupts = (await self.graph.aget_state(self.config)).interrupts
+        assert len(interrupts) == 1
+        return interrupts[0].value
+
+    def assert_script_used(self) -> None:
+        assert self.coordinator.replies == []
+        assert self.workers.replies == []
+
+
+def _chat(
+    coordinator: list[AIMessage | Exception],
+    workers: list[AIMessage | Exception] | None = None,
+    settings: AgentSettings | None = None,
+) -> Chat:
+    coordinator_model = ScriptedChatModel(replies=coordinator)
+    worker_model = ScriptedChatModel(replies=workers or [])
+    gateway = LLMGateway({"router-fast": coordinator_model, "agent-default": worker_model})
+    checkpointer = InMemorySaver(serde=checkpoint_serializer())
+    graph = build_graph(gateway, settings or AgentSettings(), checkpointer)
+    catalog = FakeCatalog([EARBUDS, HEADPHONES])
+    carts = FakeCartStore([EARBUDS, HEADPHONES])
+    context = fake_context(FakeIndex([EARBUDS.asin, HEADPHONES.asin]), catalog, carts=carts)
+    return Chat(graph, coordinator_model, worker_model, carts, context.to_config())
+
+
+def _search(call_id: str = "s1") -> AIMessage:
+    return tool_call_reply(tool_call("search_products", call_id, query="wireless earbuds"))
+
+
+def _add(call_id: str, asin: str, quantity: int = 1) -> AIMessage:
+    return tool_call_reply(
+        tool_call("add_to_cart", call_id, items=[{"asin": asin, "quantity": quantity}])
+    )
+
+
+def _turn_context(sent: list[Any]) -> str:
+    """The per-turn context block the coordinator was sent (its second system message)."""
+    return str(sent[1].content)
+
+
+async def test_question_is_delegated_to_qna_and_answered_from_its_result() -> None:
+    chat = _chat(
+        coordinator=[
+            delegate_reply("qna", "Find wireless earbuds"),
+            AIMessage("The Voltix Buds Pro cost $49.99."),
+        ],
+        workers=[_search(), report_reply("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin])],
+    )
+
+    state = await chat.send("Any good wireless earbuds?")
+
+    chat.assert_script_used()
+    assert [m.content for m in state["messages"]] == [
+        "Any good wireless earbuds?",
+        "The Voltix Buds Pro cost $49.99.",
+    ]
+    turn = state["turn"]
+    assert turn.answer == "The Voltix Buds Pro cost $49.99."
+    assert turn.references == [EARBUDS.asin]
+    assert turn.retrieved_contexts[0].startswith("[B0EAR00001] Voltix Buds Pro")
+    assert state["product_context"] == {EARBUDS.asin: "Voltix Buds Pro ($49.99)"}
+    # The coordinator's second call sees what it asked and what qna reported.
+    context = _turn_context(chat.coordinator.sent[1])
+    assert "qna was asked: Find wireless earbuds" in context
+    assert "done: Voltix Buds Pro, $49.99" in context
+
+
+async def test_plain_text_worker_finish_cites_retrieved_products_only() -> None:
+    chat = _chat(
+        coordinator=[delegate_reply("qna", "Find earbuds"), AIMessage("Two options.")],
+        workers=[_search(), AIMessage("Voltix Buds Pro or the Over-Ear 700.")],
+    )
+
+    state = await chat.send("Earbuds?")
+
+    assert state["turn"].references == [EARBUDS.asin, HEADPHONES.asin]
+    assert state["turn"].worker_results[0].result.summary == "Voltix Buds Pro or the Over-Ear 700."
+
+
+async def test_made_up_references_are_dropped() -> None:
+    chat = _chat(
+        coordinator=[delegate_reply("qna", "Find earbuds"), AIMessage("Here you go.")],
+        workers=[_search(), report_reply("done", "Buds", [EARBUDS.asin, "B0MADEUP01"])],
+    )
+
+    state = await chat.send("Earbuds?")
+
+    assert state["turn"].references == [EARBUDS.asin]
+    assert "B0MADEUP01" not in state["product_context"]
+
+
+async def test_coordinator_chains_qna_then_cart() -> None:
+    chat = _chat(
+        coordinator=[
+            delegate_reply("qna", "Find wireless earbuds"),
+            delegate_reply("cart", f"Show the cart; the shopper may add {EARBUDS.asin}"),
+            AIMessage("Your cart is empty; the Voltix Buds Pro cost $49.99."),
+        ],
+        workers=[
+            _search(),
+            report_reply("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin]),
+            tool_call_reply(tool_call("get_cart", "g1")),
+            report_reply("done", "The cart is empty.", []),
+        ],
+    )
+
+    state = await chat.send("Find earbuds and show my cart")
+
+    chat.assert_script_used()
+    assert [r.agent for r in state["turn"].worker_results] == ["qna", "cart"]
+    # Routing to cart, the coordinator already knows the product qna found.
+    assert f"- {EARBUDS.asin}: Voltix Buds Pro ($49.99)" in _turn_context(chat.coordinator.sent[1])
+    assert state["turn"].coordinator_steps == 3
+
+
+async def test_follow_up_turn_resolves_product_from_context_without_qna() -> None:
+    chat = _chat(
+        coordinator=[
+            delegate_reply("qna", "Find wireless earbuds"),
+            AIMessage("The Voltix Buds Pro cost $49.99."),
+            delegate_reply("cart", f"Add 1 of {EARBUDS.asin} to the cart"),
+            AIMessage("Added the Voltix Buds Pro to your cart."),
+        ],
+        workers=[
+            _search(),
+            report_reply("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin]),
+            _add("a1", EARBUDS.asin),
+            report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin]),
+        ],
+    )
+    first = await chat.send("Any wireless earbuds?")
+
+    await chat.send("Add them to my cart")
+    await chat.decide({"a1": {"approved": True}})
+    state = (await chat.graph.aget_state(chat.config)).values
+
+    chat.assert_script_used()
+    assert "Voltix Buds Pro ($49.99)" in _turn_context(chat.coordinator.sent[2])
+    turn = state["turn"]
+    assert turn.turn_id != first["turn"].turn_id
+    assert [r.agent for r in turn.worker_results] == ["cart"]  # per-turn data was reset
+    assert turn.coordinator_steps == 2
+    assert [type(m) for m in state["messages"]] == [HumanMessage, AIMessage] * 2
+    assert chat.carts.lines["user:alice"] == {EARBUDS.asin: (1, Decimal("49.99"))}
+
+
+async def test_approval_resume_runs_add_once_without_repeating_earlier_steps() -> None:
+    chat = _chat(
+        coordinator=[
+            delegate_reply("cart", f"Add 2 of {EARBUDS.asin}"),
+            AIMessage("Added 2 Voltix Buds Pro."),
+        ],
+        workers=[
+            tool_call_reply(tool_call("get_cart", "g1")),
+            _add("a1", EARBUDS.asin, quantity=2),
+            report_reply("done", "Cart: Voltix Buds Pro × 2", [EARBUDS.asin]),
+        ],
+    )
+
+    await chat.send("Add two Voltix Buds Pro")
+
+    assert await chat.interrupt_value() == {
+        "actions": [
+            {
+                "action_id": "a1",
+                "tool": "add_to_cart",
+                "args": {"items": [{"asin": EARBUDS.asin, "quantity": 2}]},
+                "description": "Add to cart: 2 × Voltix Buds Pro ($49.99 each)",
+            }
+        ]
+    }
+    assert len(chat.workers.sent) == 2
+    assert chat.carts.add_calls == 0
+
+    state = await chat.decide({"a1": {"approved": True, "comment": None}})
+
+    chat.assert_script_used()
+    assert len(chat.workers.sent) == 3  # the get_cart step's model call was not repeated
+    assert chat.carts.add_calls == 1
+    assert state["turn"].answer == "Added 2 Voltix Buds Pro."
+
+
+async def test_rejection_comment_reaches_the_worker_and_nothing_runs() -> None:
+    chat = _chat(
+        coordinator=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Not added.")],
+        workers=[_add("a1", EARBUDS.asin), report_reply("failed", "The shopper declined.", [])],
+    )
+    await chat.send("Add the Voltix Buds Pro")
+
+    await chat.decide({"a1": {"approved": False, "comment": "too pricey"}})
+
+    observation = chat.workers.sent[1][-1]
+    assert isinstance(observation, ToolMessage)
+    assert observation.content == "User rejected this action. Comment: too pricey"
+    assert chat.carts.add_calls == 0
+
+
+async def test_two_gated_calls_share_one_interrupt_with_mixed_decisions() -> None:
+    both = tool_call_reply(
+        tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}]),
+        tool_call("add_to_cart", "a2", items=[{"asin": HEADPHONES.asin, "quantity": 1}]),
+    )
+    chat = _chat(
+        coordinator=[delegate_reply("cart", "Add both"), AIMessage("Added the buds only.")],
+        workers=[both, report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin])],
+    )
+    await chat.send("Add both")
+
+    actions = (await chat.interrupt_value())["actions"]
+    await chat.decide({"a1": {"approved": True}, "a2": {"approved": False}})
+
+    assert [a["action_id"] for a in actions] == ["a1", "a2"]
+    assert chat.carts.lines["user:alice"] == {EARBUDS.asin: (1, Decimal("49.99"))}
+    observations = {m.tool_call_id: m.content for m in chat.workers.sent[1][-2:]}
+    assert observations["a1"].startswith(f"[{EARBUDS.asin}] Voltix Buds Pro × 1 @ $49.99")
+    assert observations["a2"] == "User rejected this action. Comment: none"
+
+
+async def test_coordinator_step_cap_forces_an_answer_without_tools() -> None:
+    delegations = [delegate_reply("qna", f"Attempt {i}") for i in range(5)]
+    # The last step gets no tools, so a stray tool call in its reply is ignored.
+    last = AIMessage("Here is what I found.", tool_calls=delegate_reply("qna", "more").tool_calls)
+    chat = _chat(
+        coordinator=[*delegations, last],
+        workers=[report_reply("needs_user_input", "Which kind?", []) for _ in range(5)],
+    )
+
+    state = await chat.send("Something nice")
+
+    chat.assert_script_used()
+    assert chat.coordinator.bound_tools[:5] == [["Delegate"]] * 5
+    assert chat.coordinator.bound_tools[5] == []
+    assert state["turn"].answer == "Here is what I found."
+    assert len(state["turn"].worker_results) == 5
+
+
+async def test_token_budget_forces_an_answer_without_tools() -> None:
+    expensive = delegate_reply("qna", "Find earbuds")
+    expensive.usage_metadata = {"input_tokens": 100, "output_tokens": 1, "total_tokens": 101}
+    chat = _chat(
+        coordinator=[expensive, AIMessage("Short answer.")],
+        workers=[report_reply("done", "Buds", [])],
+        settings=AgentSettings(turn_token_budget=100),
+    )
+
+    state = await chat.send("Earbuds?")
+
+    assert chat.coordinator.bound_tools == [["Delegate"], []]
+    assert state["turn"].tokens_used == 101
+    assert state["turn"].answer == "Short answer."
+
+
+async def test_only_the_first_of_two_delegations_runs() -> None:
+    two = tool_call_reply(
+        tool_call("Delegate", "d1", agent="qna", task="Find earbuds"),
+        tool_call("Delegate", "d2", agent="cart", task="Show the cart"),
+    )
+    chat = _chat(
+        coordinator=[two, AIMessage("Done.")],
+        workers=[report_reply("done", "Buds", [])],
+    )
+
+    state = await chat.send("Earbuds, and my cart")
+
+    chat.assert_script_used()
+    assert [r.agent for r in state["turn"].worker_results] == ["qna"]
+
+
+async def test_delegation_wins_over_text_in_the_same_reply() -> None:
+    both = AIMessage(
+        "Let me check that.", tool_calls=delegate_reply("qna", "Find earbuds").tool_calls
+    )
+    chat = _chat(
+        coordinator=[both, AIMessage("The Voltix Buds Pro.")],
+        workers=[report_reply("done", "Buds", [])],
+    )
+
+    state = await chat.send("Earbuds?")
+
+    assert [r.agent for r in state["turn"].worker_results] == ["qna"]
+    assert state["turn"].answer == "The Voltix Buds Pro."
+
+
+async def test_every_model_failing_raises_llm_unavailable() -> None:
+    failure = openai.APIConnectionError(request=httpx.Request("POST", "https://llm.invalid"))
+    chat = _chat(coordinator=[failure])
+
+    with pytest.raises(LLMUnavailableError):
+        await chat.send("Earbuds?")

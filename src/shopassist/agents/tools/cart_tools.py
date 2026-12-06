@@ -1,0 +1,58 @@
+"""Cart tools (spec §10.5). Docstrings and field descriptions are prompts."""
+
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
+from shopassist.agents.context import RequestContext
+from shopassist.agents.tools.registry import ItemArgs, ItemsArgs, ToolArtifact
+from shopassist.domain.models import Cart, LineItem
+
+
+class RemoveFromCartArgs(BaseModel):
+    asin: str = Field(min_length=1, description="ASIN of the product to remove.")
+
+
+@tool(response_format="content_and_artifact")
+async def get_cart(config: RunnableConfig) -> tuple[str, ToolArtifact]:
+    """Show the shopper's cart: each product with its quantity and unit price, and the total.
+
+    Example: get_cart()
+    """
+    context = RequestContext.from_config(config)
+    return format_cart(await context.carts.get(context.user_id))
+
+
+@tool(args_schema=ItemsArgs, response_format="content_and_artifact")
+async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[str, ToolArtifact]:
+    """Add products to the shopper's cart. The shopper is asked to approve this first.
+
+    Adding a product that is already in the cart increases its quantity.
+
+    Example: add_to_cart(items=[{"asin": "B0EXAMPLE1", "quantity": 2}])
+    """
+    context = RequestContext.from_config(config)
+    lines = [LineItem(item.asin, item.quantity) for item in items]
+    return format_cart(await context.carts.add(context.user_id, lines))
+
+
+@tool(args_schema=RemoveFromCartArgs, response_format="content_and_artifact")
+async def remove_from_cart(asin: str, config: RunnableConfig) -> tuple[str, ToolArtifact]:
+    """Remove a product from the shopper's cart, whatever its quantity.
+
+    Example: remove_from_cart(asin="B0EXAMPLE1")
+    """
+    context = RequestContext.from_config(config)
+    return format_cart(await context.carts.remove(context.user_id, asin))
+
+
+def format_cart(cart: Cart) -> tuple[str, ToolArtifact]:
+    """`[asin] title × qty @ $price` per line, then the total."""
+    if not cart.items:
+        return "The cart is empty.", {"asins": []}
+    lines = [
+        f"[{item.asin}] {item.title} × {item.quantity} @ ${item.unit_price:.2f}"
+        for item in cart.items
+    ]
+    lines.append(f"Total: ${cart.total:.2f}")
+    return "\n".join(lines), {"asins": [item.asin for item in cart.items]}

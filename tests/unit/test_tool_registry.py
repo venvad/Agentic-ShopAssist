@@ -1,18 +1,17 @@
-from shopassist.agents.context import RequestContext
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import run_tool
-from shopassist.retrieval.rerank import NoopReranker
-from shopassist.services.catalog_service import CatalogService
+from tests.fakes.context import fake_context
 from tests.fakes.llm import tool_call
 from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
 
 TOOLS = {tool_def.name: tool_def for tool_def in SPECS["qna"].tools}
+CART_TOOLS = {tool_def.name: tool_def for tool_def in SPECS["cart"].tools}
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro")
+UNPRICED = make_product("B0NOP00001", "Voltix Mystery Box", price=None)
 
 
 async def test_run_tool_returns_text_and_asins() -> None:
-    catalog = CatalogService(FakeIndex([EARBUDS.asin]), FakeCatalog([EARBUDS]), NoopReranker())
-    config = RequestContext(catalog=catalog).to_config()
+    config = fake_context(FakeIndex([EARBUDS.asin]), FakeCatalog([EARBUDS])).to_config()
 
     message = await run_tool(TOOLS, tool_call("search_products", "c1", query="earbuds"), config)
 
@@ -40,6 +39,19 @@ async def test_invalid_arguments_name_field_for_model() -> None:
         "ERROR[invalid_arguments]: asins: List should have at least 1 item after validation, not 0"
     )
     assert message.artifact == {"asins": []}
+
+
+async def test_domain_error_becomes_its_coded_observation() -> None:
+    config = fake_context(FakeIndex([]), FakeCatalog([UNPRICED])).to_config()
+    call = tool_call("add_to_cart", "c1", items=[{"asin": UNPRICED.asin, "quantity": 1}])
+
+    message = await run_tool(CART_TOOLS, call, config)
+
+    assert message.content == (
+        "ERROR[not_purchasable]: Voltix Mystery Box has no price and can't be bought"
+    )
+    assert message.artifact == {"asins": []}
+    assert message.status == "error"
 
 
 async def test_unknown_tool_returns_error_without_running() -> None:

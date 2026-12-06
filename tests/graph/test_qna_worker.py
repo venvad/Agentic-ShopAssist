@@ -10,9 +10,8 @@ from shopassist.agents.state import WorkerResult
 from shopassist.agents.worker import build_worker
 from shopassist.domain.models import ReviewSnippet
 from shopassist.llm.gateway import LLMGateway
-from shopassist.retrieval.rerank import NoopReranker
-from shopassist.services.catalog_service import CatalogService
-from tests.fakes.llm import ScriptedChatModel, tool_call, tool_call_reply
+from tests.fakes.context import fake_context
+from tests.fakes.llm import ScriptedChatModel, report_reply, tool_call, tool_call_reply
 from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
@@ -22,9 +21,7 @@ QNA = SPECS["qna"]
 
 
 def _context(asins: list[str]) -> RequestContext:
-    index = FakeIndex(asins, reviews=[REVIEW])
-    catalog = CatalogService(index, FakeCatalog([EARBUDS, HEADPHONES]), NoopReranker())
-    return RequestContext(catalog=catalog)
+    return fake_context(FakeIndex(asins, reviews=[REVIEW]), FakeCatalog([EARBUDS, HEADPHONES]))
 
 
 async def _run(
@@ -38,16 +35,13 @@ async def _run(
     return state, model
 
 
-def _report(status: str, summary: str, references: list[str]) -> AIMessage:
-    args = {"status": status, "summary": summary, "references": references}
-    return tool_call_reply(tool_call("WorkerResult", "result", **args))
-
-
 async def test_reported_references_are_limited_to_retrieved_products_once_each() -> None:
     state, model = await _run(
         [
             tool_call_reply(tool_call("search_products", "c1", query="wireless earbuds")),
-            _report("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin, "B0MADEUP01", EARBUDS.asin]),
+            report_reply(
+                "done", "Voltix Buds Pro, $49.99", [EARBUDS.asin, "B0MADEUP01", EARBUDS.asin]
+            ),
         ]
     )
 
@@ -65,7 +59,7 @@ async def test_done_without_valid_references_cites_the_retrieved_products() -> N
     state, _ = await _run(
         [
             tool_call_reply(tool_call("search_products", "c1", query="earbuds")),
-            _report("done", "Two options found.", ["B0MADEUP01"]),
+            report_reply("done", "Two options found.", ["B0MADEUP01"]),
         ]
     )
 
@@ -73,7 +67,7 @@ async def test_done_without_valid_references_cites_the_retrieved_products() -> N
 
 
 async def test_needs_user_input_keeps_no_fallback_references() -> None:
-    state, _ = await _run([_report("needs_user_input", "Which budget?", [])])
+    state, _ = await _run([report_reply("needs_user_input", "Which budget?", [])])
 
     assert state["result"] == WorkerResult(
         status="needs_user_input", summary="Which budget?", references=[]
@@ -102,7 +96,7 @@ async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
                 tool_call("search_reviews", "c1", query="battery", asins=[EARBUDS.asin]),
                 tool_call("search_products", "c2", query="headphones"),
             ),
-            _report("done", "Summary", [HEADPHONES.asin, EARBUDS.asin]),
+            report_reply("done", "Summary", [HEADPHONES.asin, EARBUDS.asin]),
         ]
     )
 
@@ -133,7 +127,7 @@ async def test_bad_tool_calls_become_observations_and_the_worker_recovers() -> N
                 tool_call("check_warranty", "c2", asin=EARBUDS.asin),
             ),
             tool_call_reply(tool_call("search_products", "c3", query="earbuds", top_k=5)),
-            _report("done", "Voltix Buds Pro", [EARBUDS.asin]),
+            report_reply("done", "Voltix Buds Pro", [EARBUDS.asin]),
         ]
     )
 
@@ -156,7 +150,7 @@ async def test_provider_refusal_fails_the_task_as_declined() -> None:
 
 async def test_malformed_worker_result_keeps_summary_and_valid_references() -> None:
     # As from a real model: the tool call carries the answer and the message has no text.
-    malformed = _report("finished", "Voltix Buds Pro, $49.99.", [EARBUDS.asin])
+    malformed = report_reply("finished", "Voltix Buds Pro, $49.99.", [EARBUDS.asin])
 
     state, _ = await _run(
         [tool_call_reply(tool_call("search_products", "c1", query="buds")), malformed]

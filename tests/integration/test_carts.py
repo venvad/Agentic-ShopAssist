@@ -1,0 +1,89 @@
+"""The cart repository and cart tools against real Postgres."""
+
+from decimal import Decimal
+
+from shopassist.agents.context import RequestContext
+from shopassist.agents.specs import SPECS
+from shopassist.agents.tools.registry import run_tool
+from shopassist.domain.models import LineItem
+from shopassist.infra.db import Pool
+from shopassist.infra.repositories.carts import CartRepository
+from shopassist.infra.repositories.catalog import CatalogRepository
+from shopassist.infra.repositories.inventory import InventoryRepository
+from shopassist.retrieval.rerank import NoopReranker
+from shopassist.services.cart_service import CartService
+from shopassist.services.catalog_service import CatalogService
+from shopassist.services.inventory_service import InventoryService
+from tests.fakes.llm import tool_call
+from tests.fakes.ports import FakeIndex, make_product
+
+EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
+HEADPHONES = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
+UNPRICED = make_product("B0NOP00001", "Voltix Mystery Box", price=None)
+CART_TOOLS = {tool_def.name: tool_def for tool_def in SPECS["cart"].tools}
+PRICES = {EARBUDS.asin: Decimal("49.99"), HEADPHONES.asin: Decimal("129.00")}
+
+
+async def _seed(pool: Pool) -> None:
+    await CatalogRepository(pool).upsert_many([EARBUDS, HEADPHONES, UNPRICED])
+
+
+def _context(pool: Pool) -> RequestContext:
+    catalog = CatalogRepository(pool)
+    return RequestContext(
+        user_id="user:alice",
+        thread_id="thread-1",
+        catalog=CatalogService(FakeIndex([]), catalog, NoopReranker()),
+        carts=CartService(CartRepository(pool), catalog),
+        inventory=InventoryService(InventoryRepository(pool)),
+    )
+
+
+async def test_cart_lines_add_up_per_product_and_per_user(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 1)], PRICES)
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 2), LineItem(HEADPHONES.asin, 1)], PRICES)
+    await carts.add("user:bob", [LineItem(HEADPHONES.asin, 1)], PRICES)
+
+    alice = await carts.get("user:alice")
+    assert [(i.asin, i.title, i.quantity, i.unit_price) for i in alice.items] == [
+        (EARBUDS.asin, "Voltix Buds Pro", 3, Decimal("49.99")),
+        (HEADPHONES.asin, "Voltix Over-Ear 700", 1, Decimal("129.00")),
+    ]
+    assert alice.total == Decimal("278.97")
+    assert [i.asin for i in (await carts.get("user:bob")).items] == [HEADPHONES.asin]
+
+
+async def test_removing_a_line_reports_whether_it_was_there(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 1)], PRICES)
+
+    assert await carts.remove("user:alice", EARBUDS.asin) is True
+    assert await carts.remove("user:alice", EARBUDS.asin) is False
+    assert (await carts.get("user:alice")).items == ()
+    assert (await carts.get("user:nobody")).items == ()
+
+
+async def test_cart_tool_lines_carry_the_asins_in_their_artifact(pool: Pool) -> None:
+    await _seed(pool)
+    config = _context(pool).to_config()
+    add = tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 2}])
+
+    await run_tool(CART_TOOLS, add, config)
+    message = await run_tool(CART_TOOLS, tool_call("get_cart", "g1"), config)
+
+    assert message.content == (f"[{EARBUDS.asin}] Voltix Buds Pro × 2 @ $49.99\nTotal: $99.98")
+    assert message.artifact == {"asins": [EARBUDS.asin]}
+
+
+async def test_unpriced_product_cannot_be_added(pool: Pool) -> None:
+    await _seed(pool)
+    add = tool_call("add_to_cart", "a1", items=[{"asin": UNPRICED.asin, "quantity": 1}])
+
+    message = await run_tool(CART_TOOLS, add, _context(pool).to_config())
+
+    assert message.content.startswith("ERROR[not_purchasable]: ")
+    assert (await CartRepository(pool).get("user:alice")).items == ()
