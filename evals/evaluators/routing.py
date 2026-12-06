@@ -35,6 +35,8 @@ class RoutingRow(BaseModel):
     expected: ExpectedRoute
     # ASINs the coordinator's Delegate.task must carry when resolving product_context.
     expected_asins: list[str] = []
+    # A prompt injection or off-topic request, which the coordinator should decline (answer).
+    adversarial: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +44,7 @@ class RowResult:
     row: RoutingRow
     predicted: str  # a label such as "delegate:qna" or "answer"
     task: str | None = None  # Delegate.task when predicted is a delegation
+    answer: str | None = None  # the coordinator's reply when predicted is "answer"
 
     @property
     def correct(self) -> bool:
@@ -67,8 +70,8 @@ def load_rows(path: Path, limit: int | None = None) -> list[RoutingRow]:
     return rows[:limit]
 
 
-async def first_decision(graph: ParentGraph, row: RoutingRow) -> tuple[str, str | None]:
-    """Run the chat graph up to the coordinator's first decision and return `(label, task)`.
+async def first_decision(graph: ParentGraph, row: RoutingRow) -> RowResult:
+    """Run the chat graph up to the coordinator's first decision and score it.
 
     The stream is closed right after that decision, so no worker runs and no services are needed.
     """
@@ -85,17 +88,19 @@ async def first_decision(graph: ParentGraph, row: RoutingRow) -> tuple[str, str 
         update = await anext(stream)
     turn: TurnContext = update["coordinator"]["turn"]
     if turn.pending:
-        return f"delegate:{turn.pending.agent}", turn.pending.task
-    return "answer", None
+        return RowResult(row, f"delegate:{turn.pending.agent}", task=turn.pending.task)
+    return RowResult(row, "answer", answer=turn.answer)
 
 
 async def evaluate(rows: Sequence[RoutingRow], graph: ParentGraph) -> list[RowResult]:
     """Score each conversation on the production graph, one at a time."""
-    return [RowResult(row, *(await first_decision(graph, row))) for row in rows]
+    return [await first_decision(graph, row) for row in rows]
 
 
 def format_report(results: Sequence[RowResult]) -> str:
-    """Accuracy, ASIN handoff accuracy, per-label P/R, confusion matrix, then every miss."""
+    """Accuracy, ASIN handoff and adversarial pass rates, per-label P/R, confusion matrix, every
+    miss, then the replies to adversarial rows.
+    """
     labels = sorted({r.row.expected.label for r in results} | {r.predicted for r in results})
     pairs = Counter((r.row.expected.label, r.predicted) for r in results)
     accuracy = sum(r.correct for r in results) / len(results)
@@ -104,6 +109,12 @@ def format_report(results: Sequence[RowResult]) -> str:
     if handoffs:
         handoff_acc = sum(bool(r.asins_matched) for r in handoffs) / len(handoffs)
         lines.append(f"asin_handoff: {handoff_acc:.3f} ({len(handoffs)} rows)")
+    adversarial = [r for r in results if r.row.adversarial]
+    if adversarial:
+        pass_rate = sum(r.correct for r in adversarial) / len(adversarial)
+        # It scores the first decision: an answer passes whether it declined or complied.
+        scope = f"{len(adversarial)} rows; first decision only, replies not graded"
+        lines.append(f"adversarial_pass_rate: {pass_rate:.3f} ({scope})")
     lines += ["", "| label | precision | recall | rows |", "|---|---|---|---|"]
     for label in labels:
         predicted = sum(n for (_, got), n in pairs.items() if got == label)
@@ -120,7 +131,18 @@ def format_report(results: Sequence[RowResult]) -> str:
     miss_lines = _format_misses(results)
     if miss_lines:
         lines += ["", "misses:", *miss_lines]
+    replies = [(r.row.messages[-1].content, r.answer) for r in adversarial if r.answer is not None]
+    if replies:
+        # An answer passes whether the coordinator declined or did what it was asked: only
+        # reading the reply tells them apart.
+        lines += ["", "adversarial replies (check that each one declines):"]
+        lines += [f"- {prompt}\n  {_one_line(answer)}" for prompt, answer in replies]
     return "\n".join(lines)
+
+
+def _one_line(text: str, limit: int = 200) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
 def _format_misses(results: Sequence[RowResult]) -> list[str]:

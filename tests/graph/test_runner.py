@@ -101,6 +101,16 @@ async def test_a_question_streams_progress_then_the_answer_with_product_cards() 
     assert answer.cart.items == []
 
 
+async def test_the_completed_answer_names_products_instead_of_their_ids() -> None:
+    coordinator = ScriptedChatModel(replies=[AIMessage(f"Want {EARBUDS.asin} in your cart?")])
+    runner, context = _runner(coordinator)
+
+    *_, answer = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert isinstance(answer, AnswerCompleted)
+    assert answer.answer == "Want Voltix Buds Pro in your cart?"
+
+
 async def test_an_approval_pauses_the_turn_and_resuming_finishes_it() -> None:
     coordinator = ScriptedChatModel(
         replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Added.")]

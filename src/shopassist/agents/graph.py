@@ -1,12 +1,11 @@
 """The parent graph: the coordinator and one node per worker agent (spec §10.1).
 
 START → coordinator ─(Delegate)→ {qna,cart,inventory}_worker → coordinator …
-                    └─(answer)→ finish_turn → END
+                    └─(answer)→ output_guard → END
 """
 
 from functools import partial
 
-from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -14,7 +13,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from shopassist.agents.context import RequestContext
-from shopassist.agents.coordinator import FALLBACK_ANSWER, Coordinator
+from shopassist.agents.coordinator import Coordinator
+from shopassist.agents.output_guard import output_guard
 from shopassist.agents.specs import SPECS
 from shopassist.agents.state import (
     AgentName,
@@ -53,12 +53,12 @@ def build_graph(
         node = _worker_node(spec.name)
         graph.add_node(node, partial(_run_worker, spec.name, build_worker(spec, gateway)))
         graph.add_edge(node, "coordinator")
-    graph.add_node("finish_turn", _finish_turn)
+    graph.add_node("output_guard", output_guard)
     graph.add_edge(START, "coordinator")
     graph.add_conditional_edges(
-        "coordinator", _next_step, [*(_worker_node(name) for name in SPECS), "finish_turn"]
+        "coordinator", _next_step, [*(_worker_node(name) for name in SPECS), "output_guard"]
     )
-    graph.add_edge("finish_turn", END)
+    graph.add_edge("output_guard", END)
     return graph.compile(checkpointer=checkpointer)
 
 
@@ -74,14 +74,9 @@ def _worker_node(agent: AgentName) -> str:
     return f"{agent}_worker"
 
 
-def _finish_turn(state: ParentState) -> dict[str, object]:
-    """Store the turn's answer as the conversation's next assistant message."""
-    return {"messages": [AIMessage(state.turn.answer or FALLBACK_ANSWER)]}
-
-
 def _next_step(state: ParentState) -> str:
     pending = state.turn.pending
-    return _worker_node(pending.agent) if pending else "finish_turn"
+    return _worker_node(pending.agent) if pending else "output_guard"
 
 
 async def _run_worker(

@@ -434,3 +434,27 @@ async def test_whitespace_only_coordinator_reply_uses_fallback_answer() -> None:
     state = await chat.send("Hello")
 
     assert state["turn"].answer == FALLBACK_ANSWER
+
+
+async def test_product_ids_in_the_answer_become_titles_in_the_turn_and_the_conversation() -> None:
+    chat = _chat(
+        coordinator=[
+            AIMessage(
+                f"{EARBUDS.asin} is in stock; the Voltix Over-Ear 700 ({HEADPHONES.asin}) too."
+            ),
+            AIMessage("You're welcome."),
+        ]
+    )
+
+    state = await chat.send("Are they in stock?")
+    await chat.send("Thanks")
+
+    clean = "Voltix Buds Pro is in stock; the Voltix Over-Ear 700 too."
+    assert state["turn"].answer == clean
+    assert state["messages"][-1].content == clean
+    # The next turn's coordinator reads the stored answer, not the one with IDs.
+    assert [m.content for m in chat.coordinator.sent[1][2:]] == [
+        "Are they in stock?",
+        clean,
+        "Thanks",
+    ]
