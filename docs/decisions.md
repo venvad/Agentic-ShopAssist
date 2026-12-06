@@ -295,6 +295,27 @@ The first-run scores (routing 0.900, cart 0.300, inventory 0.700) are the least 
 - Only the products the worker named are included, filtered by ASIN rather than by instruction: products the worker passed over get no product card, so the answer must not mention them. The header says so as well (`Recommend only the products the report names`).
 `entries_about` in `catalog_tools.py` reads the entries back out of the tool output, next to the formatters that write it. Cart and inventory reports have no evidence, because their tools aren't search tools.
 
+**First end-to-end turn latency, and shorter Q&A summaries** (2026-12-06, laptop in the US, real Tier 1 models, in-process `AgentRunner` on the local stack, approvals answered at once so every second is system time). Two rounds of 10 fixed turns:
+
+| turn type | n | p50 | p95 |
+|---|---|---|---|
+| all | 20 | 4.0 s | 9.3 s |
+| product question (Q&A) | 6 | 9.0 s | 9.5 s |
+| cart read, stock check, clarifying question | 6 | 2.8 s | 3.2 s |
+| add to cart, both legs | 4 | 4.9 s | 6.3 s |
+| first progress event | 18 | 0.8 s | 1.0 s |
+
+88% of the time is LLM calls. A Q&A turn spends about 5.3 s in the worker (3.8 calls), 1.8 s in the coordinator (2 calls) and 1.6 s in search and the database. This is why token streaming (L1) stays deferred: it would only stream the coordinator's last call, the final 1–1.5 s, and the shopper already sees progress within a second.
+
+The Q&A prompt now asks for a summary of at most 3 short sentences that doesn't copy prices, specs or review text, since the coordinator gets the search results itself (above). Old and new prompts, run back to back on the same Q&A turns, 3 rounds each:
+
+| prompt | Q&A p50 | Q&A p95 | worker LLM time | summary length |
+|---|---|---|---|---|
+| before | 9.8 s | 13.3 s | 6.5 s | 855 chars |
+| after | 8.5 s | 11.1 s | 5.1 s | 460 chars |
+
+Answers kept their exact prices and review details, now taken from the evidence: one answer quoted prices the summary had left out. The tool_calls eval still scores qna tool_accuracy 1.000 and argument_match 0.951 (41 rows). Re-measure from the ECS region in M8–M9.
+
 **`remove_from_cart` takes an optional `quantity`** (a change to the spec's tool table, §10.5, found in the first real-model UI run). With only an ASIN, "remove 2 of the earbuds" from a line of 3 could only remove all 3, and removals need no approval, so the shopper lost the whole line without being asked. Now `quantity` (1–20) removes that many units. Leaving it out, or asking for at least as many as the cart holds, removes the product, which is what the shopper means by "remove 5" when there are 3. The repository runs this in one transaction: an `UPDATE` that reduces the line only while units would remain, then, if that changed nothing, the `DELETE` it already had. The cart prompt now tells the agent to pass `quantity` unless the task asks to remove the product entirely.
 
 **Auth.**
