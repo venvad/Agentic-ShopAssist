@@ -30,13 +30,14 @@ async def test_generate_seed_requires_openai_key_even_offline() -> None:
         await generate_seed(settings, rows=5)
 
 
-def test_tool_calls_is_skipped_offline(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("suite", ["routing", "tool_calls"])
+def test_model_suites_are_skipped_offline(
+    suite: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("LLM__FAKE", "true")
     try:
-        assert main(["run", "--suite-filter", "tool_calls"]) == 0
+        assert main(["run", "--suite-filter", suite]) == 0
     finally:
         structlog.reset_defaults()
 
-    assert capsys.readouterr().out.splitlines()[-1].startswith("tool_calls: skipped")
+    assert capsys.readouterr().out.splitlines()[-1].startswith(f"{suite}: skipped")

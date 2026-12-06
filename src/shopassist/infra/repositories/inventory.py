@@ -1,9 +1,43 @@
-"""`inventory.warehouses` and `inventory.stock`."""
+"""`inventory.warehouses`, `inventory.stock` and `inventory.reservations` (spec §6.3)."""
 
 from collections.abc import Sequence
+from datetime import timedelta
+from typing import Any
 
-from shopassist.domain.models import StockLevel, Warehouse
+from shopassist.domain.errors import Conflict
+from shopassist.domain.models import LineItem, Reservation, StockLevel, Warehouse
+from shopassist.domain.ports import AllocationPolicy
 from shopassist.infra.db import Pool
+
+# Locks every stock row of the requested products in one fixed order, so concurrent
+# reservations (and identical retries) queue here instead of deadlocking.
+_LOCK_STOCK = """
+SELECT warehouse_id, asin FROM inventory.stock
+WHERE asin = ANY(%s) ORDER BY asin, warehouse_id FOR UPDATE
+"""
+
+# Expired reservations stop counting as soon as they expire; no cleanup job is needed.
+_AVAILABLE = """
+SELECT s.warehouse_id, s.asin, s.on_hand - COALESCE(SUM(r.quantity), 0) AS available
+FROM inventory.stock s
+LEFT JOIN inventory.reservations r
+  ON r.warehouse_id = s.warehouse_id AND r.asin = s.asin
+  AND r.status = 'active' AND r.expires_at > now()
+WHERE s.asin = ANY(%s)
+GROUP BY s.warehouse_id, s.asin, s.on_hand
+"""
+
+_RESERVATIONS_FOR_KEY = """
+SELECT id, user_id, warehouse_id, asin, quantity, expires_at FROM inventory.reservations
+WHERE idempotency_key = %s ORDER BY warehouse_id, asin
+"""
+
+_INSERT_RESERVATION = """
+INSERT INTO inventory.reservations
+  (user_id, warehouse_id, asin, quantity, idempotency_key, expires_at)
+VALUES (%s, %s, %s, %s, %s, now() + %s)
+ON CONFLICT (idempotency_key, warehouse_id, asin) DO NOTHING
+"""
 
 
 class InventoryRepository:
@@ -27,3 +61,58 @@ class InventoryRepository:
                 [(s.warehouse_id, s.asin, s.on_hand) for s in stock],
             )
             return cur.rowcount
+
+    async def availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+        async with self._pool.connection() as conn:
+            rows = await (await conn.execute(_AVAILABLE, (list(asins),))).fetchall()
+        return _by_asin(rows)
+
+    async def reserve(
+        self,
+        user_id: str,
+        idempotency_key: str,
+        items: Sequence[LineItem],
+        allocate: AllocationPolicy,
+        ttl: timedelta,
+    ) -> list[Reservation]:
+        """Reserve all lines in one transaction, or raise and reserve nothing."""
+        asins = sorted({item.asin for item in items})
+        async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute(_LOCK_STOCK, (asins,))
+            # Checked after the locks: an identical retry waits above, then finds these rows.
+            await cur.execute(_RESERVATIONS_FOR_KEY, (idempotency_key,))
+            existing = await cur.fetchall()
+            if existing:
+                if any(row["user_id"] != user_id for row in existing):
+                    msg = "this reservation key belongs to another user"
+                    raise Conflict(msg)
+                return [_to_reservation(row) for row in existing]
+            await cur.execute(_AVAILABLE, (asins,))
+            allocations = allocate(items, _by_asin(await cur.fetchall()))
+            await cur.executemany(
+                _INSERT_RESERVATION,
+                [
+                    (user_id, a.warehouse_id, a.asin, a.quantity, idempotency_key, ttl)
+                    for a in allocations
+                ],
+            )
+            await cur.execute(_RESERVATIONS_FOR_KEY, (idempotency_key,))
+            return [_to_reservation(row) for row in await cur.fetchall()]
+
+
+# psycopg's dict_row factory types row values as dict[str, Any].
+def _by_asin(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    available: dict[str, dict[str, int]] = {}
+    for row in rows:
+        available.setdefault(row["asin"], {})[row["warehouse_id"]] = row["available"]
+    return available
+
+
+def _to_reservation(row: dict[str, Any]) -> Reservation:
+    return Reservation(
+        id=row["id"],
+        warehouse_id=row["warehouse_id"],
+        asin=row["asin"],
+        quantity=row["quantity"],
+        expires_at=row["expires_at"],
+    )

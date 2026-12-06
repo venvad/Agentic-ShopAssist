@@ -17,7 +17,7 @@ import cohere
 from openai import AsyncOpenAI
 from pydantic import SecretStr
 
-from evals.evaluators import tool_calls
+from evals.evaluators import routing, tool_calls
 from evals.evaluators.retrieval import (
     TOP_K,
     RetrievalRow,
@@ -30,6 +30,7 @@ from evals.evaluators.retrieval import (
     load_rows,
 )
 from evals.seed import draft_retrieval_rows
+from shopassist.agents.graph import build_graph
 from shopassist.agents.specs import SPECS
 from shopassist.agents.worker import build_worker
 from shopassist.config import MissingAPIKeyError, Settings
@@ -47,8 +48,10 @@ from shopassist.services.catalog_service import CatalogService
 DATASETS = Path(__file__).parent / "datasets"
 RETRIEVAL_DATASET = DATASETS / "retrieval.jsonl"
 TOOL_CALLS_DATASET = DATASETS / "tool_calls.jsonl"
-SUITES = ("retrieval", "tool_calls")
-SMOKE_ROWS = {"retrieval": 50, "tool_calls": 60}  # the smoke suite runs the first N rows
+ROUTING_DATASET = DATASETS / "routing.jsonl"
+SUITES = ("retrieval", "routing", "tool_calls")
+# The smoke suite runs the first N rows of each dataset.
+SMOKE_ROWS = {"retrieval": 50, "routing": 60, "tool_calls": 60}
 SEED_ROWS = 150
 OPENAI_RETRIES = 3
 
@@ -113,10 +116,20 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
         report = await run_retrieval(settings, queries, args.collection_version)
         return f"retrieval ({args.suite}, {len(queries)} queries)\n\n{report}"
     if settings.llm.fake:
-        return "tool_calls: skipped (it evaluates real models; LLM__FAKE=true)"
+        return f"{name}: skipped (it evaluates real models; LLM__FAKE=true)"
+    if name == "routing":
+        conversations = routing.load_rows(ROUTING_DATASET, limit)
+        report = await run_routing(settings, conversations)
+        return f"routing ({args.suite}, {len(conversations)} conversations)\n\n{report}"
     tasks = tool_calls.load_rows(TOOL_CALLS_DATASET, limit)
     report = await run_tool_calls(settings, tasks)
     return f"tool_calls ({args.suite}, {len(tasks)} tasks)\n\n{report}"
+
+
+async def run_routing(settings: Settings, rows: Sequence[routing.RoutingRow]) -> str:
+    """Score the coordinator's first decision with the production graph and model router."""
+    graph = build_graph(create_gateway(settings), settings.agent, checkpointer=None)
+    return routing.format_report(await routing.evaluate(rows, graph))
 
 
 async def run_tool_calls(settings: Settings, rows: Sequence[tool_calls.ToolCallRow]) -> str:

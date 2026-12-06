@@ -1,7 +1,9 @@
 """Internal value objects shared across layers."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,3 +51,46 @@ class StockLevel:
     warehouse_id: str
     asin: str
     on_hand: int
+
+
+@dataclass(frozen=True, slots=True)
+class LineItem:
+    """A quantity of one product, as requested for a cart or a reservation."""
+
+    asin: str
+    quantity: int
+
+
+@dataclass(frozen=True, slots=True)
+class CartItem:
+    asin: str
+    title: str
+    quantity: int
+    unit_price: Decimal  # from the catalog when added, never from the model
+
+
+@dataclass(frozen=True, slots=True)
+class Cart:
+    items: tuple[CartItem, ...]
+
+    @property
+    def total(self) -> Decimal:
+        return sum((item.unit_price * item.quantity for item in self.items), Decimal(0))
+
+
+@dataclass(frozen=True, slots=True)
+class Allocation:
+    """Units of one product taken from one warehouse."""
+
+    warehouse_id: str
+    asin: str
+    quantity: int
+
+
+@dataclass(frozen=True, slots=True)
+class Reservation:
+    id: UUID
+    warehouse_id: str
+    asin: str
+    quantity: int
+    expires_at: datetime

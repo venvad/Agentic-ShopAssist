@@ -1,0 +1,54 @@
+"""The shopper's cart (spec §6.1, §10.5). Prices always come from the catalog."""
+
+from collections.abc import Sequence
+
+from shopassist.domain.errors import Conflict, NotFound, NotPurchasable
+from shopassist.domain.models import Cart, LineItem
+from shopassist.domain.ports import CartStore, CatalogReader
+
+MAX_QUANTITY = 20  # per product, as the cart_items CHECK constraint allows
+
+
+class CartService:
+    def __init__(self, carts: CartStore, catalog: CatalogReader) -> None:
+        self._carts = carts
+        self._catalog = catalog
+
+    async def get(self, user_id: str) -> Cart:
+        return await self._carts.get(user_id)
+
+    async def add(self, user_id: str, items: Sequence[LineItem]) -> Cart:
+        """Add products at their catalog price; a product already in the cart adds to its quantity.
+
+        Raises:
+            NotFound: an ASIN isn't in the catalog.
+            NotPurchasable: a product has no price.
+            Conflict: a product would exceed 20 units in the cart.
+        """
+        requested: dict[str, int] = {}
+        for item in items:
+            requested[item.asin] = requested.get(item.asin, 0) + item.quantity
+        products = await self._catalog.get_many(list(requested))
+        in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
+        for asin, quantity in requested.items():
+            product = products.get(asin)
+            if product is None:
+                msg = f"{asin} is not in the catalog"
+                raise NotFound(msg)
+            if product.price is None:
+                msg = f"{product.title} has no price and can't be bought"
+                raise NotPurchasable(msg)
+            if in_cart.get(asin, 0) + quantity > MAX_QUANTITY:
+                msg = f"the cart can hold at most {MAX_QUANTITY} of {product.title}"
+                raise Conflict(msg)
+        prices = {asin: product.price for asin, product in products.items() if product.price}
+        lines = [LineItem(asin, quantity) for asin, quantity in requested.items()]
+        await self._carts.add(user_id, lines, prices)
+        return await self._carts.get(user_id)
+
+    async def remove(self, user_id: str, asin: str) -> Cart:
+        """Remove a product's line from the cart. Raises `NotFound` if it isn't in the cart."""
+        if not await self._carts.remove(user_id, asin):
+            msg = f"{asin} is not in the cart"
+            raise NotFound(msg)
+        return await self._carts.get(user_id)

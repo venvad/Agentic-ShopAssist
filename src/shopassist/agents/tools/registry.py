@@ -8,7 +8,9 @@ import structlog
 from langchain_core.messages import ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
+
+from shopassist.domain.errors import DomainError
 
 log = structlog.get_logger()
 
@@ -17,6 +19,17 @@ class ToolArtifact(TypedDict):
     """What every tool returns next to its text: the ASINs it showed the model, best first."""
 
     asins: list[str]
+
+
+class ItemArgs(BaseModel):
+    asin: str = Field(min_length=1, description="The product's ASIN.")
+    quantity: int = Field(ge=1, le=20, description="How many units, 1-20.")
+
+
+class ItemsArgs(BaseModel):
+    """The arguments of every tool that needs approval: what the shopper is asked to approve."""
+
+    items: list[ItemArgs] = Field(min_length=1, max_length=10, description="Products and units.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,20 +54,21 @@ async def run_tool(
     """
     tool_def = tools.get(call["name"])
     if tool_def is None:
-        return _error_message(call, "unknown_tool", f"there is no tool named {call['name']!r}")
+        return tool_error(call, "unknown_tool", f"there is no tool named {call['name']!r}")
     try:
         message: ToolMessage = await tool_def.tool.ainvoke(call, config)
     except ValidationError as exc:
-        details = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        return _error_message(call, "invalid_arguments", details)
+        return tool_error(call, "invalid_arguments", describe_validation_error(exc))
+    except DomainError as exc:
+        return tool_error(call, exc.code, str(exc))
     # Any other failure must reach the model as an observation, not end the turn.
     except Exception:
         log.exception("tool.failed", tool=call["name"])
-        return _error_message(call, "internal", "tool failed")
+        return tool_error(call, "internal", "tool failed")
     return message
 
 
-def _error_message(call: ToolCall, code: str, message: str) -> ToolMessage:
+def tool_error(call: ToolCall, code: str, message: str) -> ToolMessage:
     artifact: ToolArtifact = {"asins": []}
     return ToolMessage(
         content=f"ERROR[{code}]: {message}",
@@ -63,3 +77,8 @@ def _error_message(call: ToolCall, code: str, message: str) -> ToolMessage:
         artifact=artifact,
         status="error",
     )
+
+
+def describe_validation_error(exc: ValidationError) -> str:
+    """`field: reason` for each error, joined with `; `, so the model can fix its arguments."""
+    return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())

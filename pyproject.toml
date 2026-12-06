@@ -22,6 +22,8 @@ dependencies = [
     "litellm>=1.112.2",
     "langchain-litellm>=0.12.0",
     "pyyaml>=6.0.4",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "jinja2>=3.1.6",
 ]
 
 [project.scripts]
@@ -59,6 +61,7 @@ select = [
     "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "T20", "PT", "N",
     "C4", "C90", "PLR", "BLE", "ERA", "PERF", "TRY",
 ]
+allowed-confusables = ["×"]  # the spec's cart and approval text, e.g. "2 × Voltix Buds"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
@@ -92,6 +95,9 @@ addopts = "--cov=shopassist --cov-report=term-missing --cov-fail-under=80"
 filterwarnings = [
     "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:cohere",
     "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith",
+    # litellm 1.112 and langchain-litellm 0.12 on the first model call (the gateway test).
+    "ignore:Router\\.\\w+ is deprecated:DeprecationWarning",
+    "ignore:.*using the `ReadOnly` qualifier:UserWarning",
 ]
 
 [tool.coverage.run]

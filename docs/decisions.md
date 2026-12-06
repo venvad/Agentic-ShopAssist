@@ -148,3 +148,83 @@ Each step adds a little, mostly in ranking (MRR 0.88 → 0.92 → 0.94). The num
 | qna | 41 | 1.000 | 0.951 |
 
 The two misses both ask for a number of results ("give 8 options", "find 2"): the model searched with `top_k` 10 and 5, which is a reasonable choice when the worker picks the best few afterwards. qna is above the 0.90 gate, so it stays on Tier 1. The set is small and hand-written (`evals/datasets/tool_calls.md`); traced tasks (M7) will make it harder.
+
+## M4
+
+**Guardrail and stream tests wait for their milestones.** The blocked-turn and redaction graph tests need `input_guard` and `output_guard` (M6). "All models fail → `error` event" needs the runner (M5). Until M6 the graph ends in `finish_turn`, which appends `turn.answer` as the final `AIMessage`; M6 turns it into `output_guard` and adds `input_guard` in front of the coordinator. M4 tests that a total model failure raises `LLMUnavailableError` out of the graph. M5's runner turns that into the `error` event.
+
+**Wiring into the app waits for M5.** `build_graph(gateway, settings.agent, checkpointer)` and the cart and inventory repositories are used by tests and the eval CLI only. The lifespan creates the checkpointer, calls `setup()` and builds `build_dependencies` in M5, together with the runner that uses them.
+
+**Node shapes.** LangGraph types its nodes with protocols whose parameters are named (`state`, `config`), and a plain `Callable` return type doesn't satisfy them. So nodes are written in three simple shapes, with no casts:
+- `Coordinator` is a small class with `__call__`. It holds the models and the rendered prompt.
+- Each worker node is `partial(run_worker, agent, worker)`.
+- The approval gate is the function `request_approval(tools, calls, config)`, called from the worker's `approval_gate` node.
+
+**The coordinator's prompt.** `coordinator.v1.jinja` is rendered once, with the agent catalogue from `SPECS`, so the system prompt is byte-identical on every call and can be cached. A second system message carries the per-turn context: `product_context` and this turn's agent results. Then comes the trimmed conversation. The coordinator never sees its own `Delegate` calls or any worker's messages.
+
+**`turn.worker_results` holds `AgentReport(agent, task, result)`**, not bare `WorkerResult`s. Without the agent and the task, the coordinator couldn't tell which agent had already done what when it chains them.
+
+**History trimming applies to the coordinator only**: `trim_messages` with `count_tokens_approximately` (offline), up to `AGENT__HISTORY_TOKENS`, starting on a human message. A worker's scratchpad lives for one delegation and is bounded by `max_steps`, and trimming it could split a tool call from its observation.
+
+**Coordinator budget.** The 6th coordinator call, or any call once `turn.tokens_used` exceeds `AGENT__TURN_TOKEN_BUDGET`, is made with no tools bound. An empty reply, or an invalid `Delegate`, becomes a fixed apology rather than a crash. `recursion_limit=50` is set in `RequestContext.to_config()`, along with `configurable.thread_id`, so every run config comes from one place.
+
+**`LLMUnavailableError` comes from `llm.gateway.call_model`**, the one function every agent uses to call a model. It catches `openai.OpenAIError`, which all litellm exceptions derive from. The router has already retried and fallen back when it raises, so anything that reaches here means no deployment answered. That includes a `BadRequestError`, which is then reported as retryable: an acceptable simplification. A subclass of `ChatLiteLLMRouter` would have had to import litellm at module level, and litellm downloads its price list on import.
+
+**Domain errors carry their `code`** (`not_found`, `conflict`, `not_purchasable`, `insufficient_stock`, `llm_unavailable`) as a class attribute. `run_tool` turns any `DomainError` into `ERROR[{code}]: {message}`, and M5's `api/errors.py` reuses the same codes. Only errors something raises exist so far. `ApprovalStale`, `ThreadBusy`, `RateLimited` and `SearchUnavailable` arrive in M5.
+
+**Cart rules (`CartService`).**
+- Adding a product already in the cart increases its quantity; lines repeated in one call are merged first.
+- More than 20 of one product raises `Conflict` (the column's `CHECK` allows 1–20).
+- `unit_price` is the catalog price at the time of adding.
+- Removing a product that isn't in the cart raises `NotFound`, so the model learns it.
+- Reading a cart never creates one: a user without a cart gets an empty one, and the first `add` creates the active row.
+
+**The allocation rule is passed into the reservation transaction.** `InventoryRepository.reserve` owns the transaction and the row locks (§6.3 steps 1–6), and calls `allocate`, a pure function in `services/inventory_service.py`, while it holds them. That keeps the business rule in the service and unit-tested without a database, and keeps it inside the locked transaction. `available` is computed in SQL (`on_hand − active unexpired reservations`); `FOR UPDATE` can't be combined with that `GROUP BY`, so locking is its own statement first.
+
+**Approval details.**
+- Every gated tool takes `ItemsArgs` (`items: [{asin, quantity}]`), and an architecture test enforces it. That way every approval can say what and how many, for example `Add to cart: 2 × Voltix Buds Pro ($49.99 each)`, with titles and prices read from the catalog.
+- A gated call whose arguments don't validate is answered with `ERROR[invalid_arguments]` and never executed. The shopper is never asked to approve something that can't run.
+- The gate checks that every proposed `action_id` has a decision; the API validates the same before resuming (M5).
+- `reserve_items` gets its tool call ID through LangChain's `InjectedToolCallId`, which is hidden from the model. The idempotency key is `f"{thread_id}:{tool_call_id}"`.
+
+**Checkpoint serializer.** `langgraph-checkpoint` 4.x logs "Deserializing unregistered type" for custom state classes and says it will block them in a future version. `agents.graph.checkpoint_serializer()` allows `TurnContext` and `WorkerResult` explicitly. Every checkpointer of this graph must use it; the tests do, and M5's lifespan will.
+
+**New dependencies.**
+- `langgraph-checkpoint-postgres`: `AsyncPostgresSaver`, named by the spec.
+- `jinja2`: the coordinator prompt is a template. It was already installed through litellm and is now a direct dependency.
+
+The `×` in cart lines and approval descriptions is allowed in ruff (`allowed-confusables`). The litellm and langchain-litellm warnings raised on the first real model call (only the gateway test makes one) are filtered in pytest.
+
+**The routing eval runs the production graph up to the coordinator's first decision**, the same way the tool_calls eval stops at a worker's first reply. No worker runs and no database is needed.
+- A row may carry the `product_context` that earlier turns would have stored (`{asin: "title ($price)"}`). Without it, a follow-up such as "reserve the Razer one" has no ASIN, and sending it to qna first is correct. Without context, the first run scored 0.900, and 4 of its 6 misses were such follow-ups.
+- `block` rows and `adversarial_pass_rate` arrive with `input_guard` in M6.
+
+**First routing results** (`python -m evals.cli run --suite full --suite-filter routing`, 60 hand-written rows, `router-fast` = GPT-6 Luna at low effort):
+
+| label | precision | recall | rows |
+|---|---|---|---|
+| answer | 1.000 | 0.846 | 13 |
+| delegate:cart | 1.000 | 1.000 | 14 |
+| delegate:inventory | 1.000 | 1.000 | 13 |
+| delegate:qna | 0.909 | 1.000 | 20 |
+
+Accuracy 0.967, above the 0.90 gate, so the coordinator stays on Tier 1. Both misses ask about a price already in the conversation ("How much did you say it was?"). The coordinator checked again with qna instead of answering, which is cautious rather than wrong. The labels stay as written.
+
+**tool_calls results with cart and inventory rows** (81 rows, `agent-default` = GPT-6 Luna at medium effort):
+
+| agent | rows | tool_accuracy | argument_match |
+|---|---|---|---|
+| qna | 41 | 1.000 | 0.951 |
+| cart | 20 | 1.000 | 1.000 |
+| inventory | 20 | 1.000 | 1.000 |
+
+The first run scored cart 0.300 and inventory 0.700. Both workers looked before acting: `get_cart` before an add or remove whose ASIN was given, `check_availability` before `reserve_items`, and once a request for the shopper's approval instead of the tool call. The prompts now say what the tools already guarantee: add and remove return the updated cart, `reserve_items` checks stock itself and is all-or-nothing, and the system asks for approval when the tool is called. That saves a model call and a step per task. The qna misses are the two `top_k` rows from M3. All three agents stay on Tier 1.
+
+**How far these numbers can be trusted.** They are dev-set numbers, and optimistic:
+- The same author wrote the rows, the labels and the prompts. After the first run the cart and inventory prompts were changed to fix the rows that missed, and routing rows gained `product_context`; then the same rows were scored again. There is no held-out set yet.
+- The rows are clean by construction: exact ASINs and quantities, perfect `product_context`, no ambiguous phrasing.
+- The samples are small. The 95% Wilson interval for 58/60 is 0.886–0.991, and for 20/20 it is 0.839–1.000.
+- Each suite ran once, so run-to-run variance is unknown.
+- Only the first coordinator decision and the first tool call are scored, and arguments are matched as a subset; trajectories, final answers and the approval flow are not.
+
+The first-run scores (routing 0.900, cart 0.300, inventory 0.700) are the least biased reading this set gives. "Stays on Tier 1" rests on tuned data and is provisional until a held-out set, written or reviewed by someone other than the prompt author and frozen before any further prompt change, is scored over repeated runs.

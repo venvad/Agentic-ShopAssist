@@ -1,9 +1,13 @@
-"""In-memory stand-ins for the search index and catalog ports."""
+"""In-memory stand-ins for the ports in `shopassist.domain.ports`."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
-from shopassist.domain.models import Product, ReviewSnippet
+from shopassist.domain.errors import Conflict
+from shopassist.domain.models import Cart, CartItem, LineItem, Product, Reservation, ReviewSnippet
+from shopassist.domain.ports import AllocationPolicy
 
 
 def make_product(asin: str, title: str, price: str | None = "99.00") -> Product:
@@ -45,3 +49,61 @@ class FakeCatalog:
     async def get_many(self, asins: Sequence[str]) -> dict[str, Product]:
         self.lookups.append(list(asins))
         return {a: self.products[a] for a in asins if a in self.products}
+
+
+class FakeCartStore:
+    """Carts per user, with titles from the given products."""
+
+    def __init__(self, products: list[Product]) -> None:
+        self.titles = {p.asin: p.title for p in products}
+        self.lines: dict[str, dict[str, tuple[int, Decimal]]] = {}  # user -> asin -> (qty, price)
+        self.add_calls = 0
+
+    async def get(self, user_id: str) -> Cart:
+        lines = self.lines.get(user_id, {})
+        return Cart(tuple(CartItem(a, self.titles[a], q, p) for a, (q, p) in lines.items()))
+
+    async def add(
+        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+    ) -> None:
+        self.add_calls += 1
+        lines = self.lines.setdefault(user_id, {})
+        for item in items:
+            quantity = lines.get(item.asin, (0, Decimal(0)))[0] + item.quantity
+            lines[item.asin] = (quantity, unit_prices[item.asin])
+
+    async def remove(self, user_id: str, asin: str) -> bool:
+        return self.lines.get(user_id, {}).pop(asin, None) is not None
+
+
+class FakeInventoryStore:
+    """Fixed stock; reservations are kept per idempotency key and never reduce the stock."""
+
+    def __init__(self, stock: dict[str, dict[str, int]]) -> None:
+        self.stock = stock
+        self.reservations: dict[str, tuple[str, list[Reservation]]] = {}  # key -> (user, rows)
+
+    async def availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+        return {a: dict(self.stock[a]) for a in asins if a in self.stock}
+
+    async def reserve(
+        self,
+        user_id: str,
+        idempotency_key: str,
+        items: Sequence[LineItem],
+        allocate: AllocationPolicy,
+        ttl: timedelta,
+    ) -> list[Reservation]:
+        if idempotency_key in self.reservations:
+            owner, rows = self.reservations[idempotency_key]
+            if owner != user_id:
+                msg = "this reservation key belongs to another user"
+                raise Conflict(msg)
+            return rows
+        expires_at = datetime.now(UTC) + ttl
+        rows = [
+            Reservation(uuid4(), a.warehouse_id, a.asin, a.quantity, expires_at)
+            for a in allocate(items, self.stock)
+        ]
+        self.reservations[idempotency_key] = (user_id, rows)
+        return rows

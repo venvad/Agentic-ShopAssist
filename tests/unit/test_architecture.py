@@ -1,7 +1,4 @@
-"""Structural rules enforced on the codebase (docs/spec.md §14, §15, §18).
-
-The approval-routing rule arrives in M4 with the approval gate.
-"""
+"""Structural rules enforced on the codebase (docs/spec.md §14, §15, §18)."""
 
 import ast
 import subprocess
@@ -11,7 +8,11 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from shopassist.agents.specs import SPECS
+from shopassist.agents.tools.registry import ItemsArgs
+from shopassist.agents.worker import build_worker
 from shopassist.config import Settings
+from shopassist.llm.gateway import LLMGateway
+from tests.fakes.llm import ScriptedChatModel
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "shopassist"
@@ -113,3 +114,22 @@ def test_no_tool_lets_the_model_pass_an_identity() -> None:
 
 def test_every_tool_returns_content_and_artifact() -> None:
     assert [t.name for t in TOOLS if t.response_format != "content_and_artifact"] == []
+
+
+def test_every_gated_tool_runs_only_after_the_approval_gate() -> None:
+    gated_specs = [s for s in SPECS.values() if any(t.requires_approval for t in s.tools)]
+    assert {s.name for s in gated_specs} == {"cart", "inventory"}
+    for spec in gated_specs:
+        model = ScriptedChatModel(replies=[])
+        edges = build_worker(spec, LLMGateway({spec.model_group: model})).get_graph().edges
+        into_tools = {e.source for e in edges if e.target == "execute_tools"}
+        assert into_tools == {"approval_gate"}, spec.name
+        assert ("worker_llm", "approval_gate") in {(e.source, e.target) for e in edges}
+
+
+def test_every_gated_tool_takes_items_the_shopper_can_review() -> None:
+    gated = [t.tool for spec in SPECS.values() for t in spec.tools if t.requires_approval]
+    assert sorted(tool.name for tool in gated) == ["add_to_cart", "reserve_items"]
+    for tool in gated:
+        assert isinstance(tool.args_schema, type)
+        assert issubclass(tool.args_schema, ItemsArgs), tool.name

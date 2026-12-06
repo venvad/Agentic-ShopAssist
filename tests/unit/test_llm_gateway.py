@@ -1,10 +1,12 @@
 from typing import Any
 
 import pytest
+from langchain_core.messages import HumanMessage
 from pydantic import SecretStr
 
 from shopassist.config import LLMSettings, Settings
-from shopassist.llm.gateway import create_gateway
+from shopassist.domain.errors import LLMUnavailableError
+from shopassist.llm.gateway import call_model, create_gateway
 
 SETTINGS = Settings(
     _env_file=None,
@@ -63,3 +65,29 @@ def test_claude_deployments_cache_the_system_prompt() -> None:
 def test_create_gateway_rejects_fake_mode() -> None:
     with pytest.raises(ValueError, match="fake"):
         create_gateway(Settings(_env_file=None, llm=LLMSettings(fake=True)))
+
+
+async def test_router_failure_after_fallbacks_is_llm_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")  # no price list download
+    from langchain_litellm import ChatLiteLLMRouter
+    from litellm.router import Router
+
+    # mock_response makes litellm fail as the provider would, without a network call.
+    failing = {"api_key": "sk-test", "mock_response": "litellm.InternalServerError"}
+    router = Router(
+        model_list=[
+            {"model_name": "primary", "litellm_params": {"model": "openai/gpt-6-luna", **failing}},
+            {
+                "model_name": "fallback",
+                "litellm_params": {"model": "anthropic/claude-haiku-5-5", **failing},
+            },
+        ],
+        fallbacks=[{"primary": ["fallback"]}],
+        num_retries=0,
+    )
+    model = ChatLiteLLMRouter(router=router, model="primary")
+
+    with pytest.raises(LLMUnavailableError):
+        await call_model(model, [HumanMessage("hi")])
