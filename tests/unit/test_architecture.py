@@ -1,6 +1,6 @@
 """Structural rules enforced on the codebase (docs/spec.md §14, §15, §18).
 
-Rules about tools and approval routing are added in the milestones that introduce them.
+The approval-routing rule arrives in M4 with the approval gate.
 """
 
 import ast
@@ -10,12 +10,16 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from shopassist.agents.specs import SPECS
 from shopassist.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "shopassist"
 BANNED_FILENAMES = {"utils.py", "helpers.py", "common.py", "misc.py", "base.py"}
 PROTOCOL_HOME = SRC / "domain" / "ports.py"
+# Who is asking comes from the request context, never from the model.
+IDENTITY_ARGUMENTS = {"user_id", "thread_id", "cart_id", "sub", "config"}
+TOOLS = [tool_def.tool for spec in SPECS.values() for tool_def in spec.tools]
 
 
 def _source_files() -> list[Path]:
@@ -95,3 +99,17 @@ def _env_example_names() -> set[str]:
 
 def test_env_example_matches_settings() -> None:
     assert _env_example_names() == _settings_env_names(Settings)
+
+
+def test_no_tool_lets_the_model_pass_an_identity() -> None:
+    offenders = {
+        tool.name: sorted(
+            IDENTITY_ARGUMENTS & tool.tool_call_schema.model_json_schema()["properties"].keys()
+        )
+        for tool in TOOLS
+    }
+    assert {name: args for name, args in offenders.items() if args} == {}
+
+
+def test_every_tool_returns_content_and_artifact() -> None:
+    assert [t.name for t in TOOLS if t.response_format != "content_and_artifact"] == []

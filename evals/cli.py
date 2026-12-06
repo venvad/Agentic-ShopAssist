@@ -1,6 +1,6 @@
 """Evaluation command line (spec §13): a composition root, like the `shopassist` CLI.
 
-python -m evals.cli run [--suite smoke|full] [--collection-version N]
+python -m evals.cli run [--suite smoke|full] [--suite-filter NAME] [--collection-version N]
 python -m evals.cli generate-seed [--rows N]
 """
 
@@ -17,6 +17,7 @@ import cohere
 from openai import AsyncOpenAI
 from pydantic import SecretStr
 
+from evals.evaluators import tool_calls
 from evals.evaluators.retrieval import (
     TOP_K,
     RetrievalRow,
@@ -29,10 +30,13 @@ from evals.evaluators.retrieval import (
     load_rows,
 )
 from evals.seed import draft_retrieval_rows
+from shopassist.agents.specs import SPECS
+from shopassist.agents.worker import build_worker
 from shopassist.config import MissingApiKeyError, Settings
 from shopassist.domain.ports import Embedder, Reranker, SparseEncoder
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
+from shopassist.llm.gateway import create_gateway
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.embedder import CachedEmbedder, FakeEmbedder, OpenAIEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
@@ -40,8 +44,11 @@ from shopassist.retrieval.rerank import CohereReranker, NoopReranker
 from shopassist.retrieval.sparse import BM25Encoder, FakeSparseEncoder
 from shopassist.services.catalog_service import CatalogService
 
-RETRIEVAL_DATASET = Path(__file__).parent / "datasets" / "retrieval.jsonl"
-SMOKE_ROWS = 50
+DATASETS = Path(__file__).parent / "datasets"
+RETRIEVAL_DATASET = DATASETS / "retrieval.jsonl"
+TOOL_CALLS_DATASET = DATASETS / "tool_calls.jsonl"
+SUITES = ("retrieval", "tool_calls")
+SMOKE_ROWS = {"retrieval": 50, "tool_calls": 60}  # the smoke suite runs the first N rows
 SEED_ROWS = 150
 OPENAI_RETRIES = 3
 
@@ -52,9 +59,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(settings.log.level, settings.app_version)
     try:
         if args.command == "run":
-            rows = load_rows(RETRIEVAL_DATASET, SMOKE_ROWS if args.suite == "smoke" else None)
-            report = asyncio.run(run_retrieval(settings, rows, args.collection_version))
-            output = f"retrieval ({args.suite}, {len(rows)} queries)\n\n{report}"
+            suites = [args.suite_filter] if args.suite_filter else SUITES
+            reports = [asyncio.run(_run_suite(settings, name, args)) for name in suites]
+            output = "\n\n".join(reports)
         else:
             drafted = asyncio.run(generate_seed(settings, args.rows))
             RETRIEVAL_DATASET.write_text(
@@ -72,10 +79,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evals")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    run_cmd = commands.add_parser("run", help="run the retrieval eval and print its table")
+    run_cmd = commands.add_parser("run", help="run the eval suites and print their tables")
     run_cmd.add_argument(
-        "--suite", choices=["smoke", "full"], default="full", help=f"smoke = first {SMOKE_ROWS}"
+        "--suite", choices=["smoke", "full"], default="full", help="smoke = the first rows only"
     )
+    run_cmd.add_argument("--suite-filter", choices=SUITES, help="run only this suite")
     run_cmd.add_argument(
         "--collection-version",
         type=_positive_int,
@@ -93,6 +101,26 @@ def _positive_int(value: str) -> int:
         msg = "must be 1 or more"
         raise argparse.ArgumentTypeError(msg)
     return number
+
+
+async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) -> str:
+    limit = SMOKE_ROWS[name] if args.suite == "smoke" else None
+    if name == "retrieval":
+        queries = load_rows(RETRIEVAL_DATASET, limit)
+        report = await run_retrieval(settings, queries, args.collection_version)
+        return f"retrieval ({args.suite}, {len(queries)} queries)\n\n{report}"
+    if settings.llm.fake:
+        return "tool_calls: skipped (it evaluates real models; LLM__FAKE=true)"
+    tasks = tool_calls.load_rows(TOOL_CALLS_DATASET, limit)
+    report = await run_tool_calls(settings, tasks)
+    return f"tool_calls ({args.suite}, {len(tasks)} tasks)\n\n{report}"
+
+
+async def run_tool_calls(settings: Settings, rows: Sequence[tool_calls.ToolCallRow]) -> str:
+    """Score each agent's first tool choice with the production worker and model router."""
+    gateway = create_gateway(settings)
+    workers = {name: build_worker(SPECS[name], gateway) for name in {row.agent for row in rows}}
+    return tool_calls.format_report(await tool_calls.evaluate(rows, workers))
 
 
 async def run_retrieval(

@@ -111,3 +111,38 @@ Choices made where `docs/spec.md` is silent or where implementation details need
 | hybrid_rerank | 0.993 | 1.000 | 0.199 | 0.939 | 0.954 |
 
 Each step adds a little, mostly in ranking (MRR 0.88 → 0.92 → 0.94). The numbers are near the ceiling because the seed model wrote every query from its product's own text, and a third of the queries name the model. Ambiguous, shopper-style queries (traced in M7, or added during human review) will be a harder and more useful test. Precision@5 is capped at 0.2 by the single-target labels.
+
+## M3
+
+**The worker loop.** `build_worker(spec, gateway)` compiles `worker_llm → execute_tools → worker_llm …`. `max_steps` counts rounds of tool calls; after that many, `force_result` calls the model once more with only `WorkerResult` bound, so every run ends with a result. A reply that calls `WorkerResult` ends the run even if other tool calls sit beside it. A `WorkerResult` whose arguments don't validate is treated like a plain-text reply (`done`, text as summary, the first 5 retrieved ASINs as references). Tool calls in one reply run concurrently. The approval gate joins the graph in M4, with the first gated tool.
+
+**Tool errors are built in `run_tool`, not by a decorator on each tool.** `agents/tools/registry.py:run_tool` runs one tool call and always returns a `ToolMessage` with `artifact={"asins": []}` on failure: `ERROR[unknown_tool]` for a tool the agent doesn't have, `ERROR[invalid_arguments]: <field>: <reason>` when pydantic rejects the arguments (so the model can correct them), and `ERROR[internal]: tool failed` (logged as `tool.failed`) for anything else. This keeps the spec's contract (an `ERROR[<code>]` observation and an empty ASIN list, never an exception) in one function, without wrapping tool signatures. The `DomainError` hierarchy and its codes arrive in M4: no M3 code raises one.
+
+**One `RequestContext` object in the run config.** Tools read `RequestContext.from_config(config)` from `config["configurable"]["request_context"]` instead of separate `user_id`/`thread_id`/`services` keys. In M3 it holds only the `CatalogService`; M4 adds the identity fields and the cart and inventory services. It isn't in graph state, so it's never checkpointed and the model never sees it.
+
+**Product lines fall back to features.** The `search_products` snippet is the first 200 characters of the description or, when it's empty (common in this dataset), of the features joined with `"; "`. Newlines are collapsed so each result stays on its own lines.
+
+**Prompts are read when the worker is built**, not when `specs.py` is imported, so imports do no file I/O. `AgentSpec.prompt` names the file (`qna.v1`), which also gives M7 the prompt version for trace metadata. `qna.v1.jinja` is static text; Jinja rendering arrives with the coordinator prompt in M4, the first with variables.
+
+**litellm is imported inside `create_gateway`, with its bundled price list.** On import, litellm downloads its model price list from GitHub (5 s timeout, through its native HTTP client, which the import-without-network test can't see) unless `LITELLM_LOCAL_MODEL_COST_MAP=true`. `create_gateway` sets that variable (unless it's already set) and only then imports litellm, so importing `shopassist.*` stays side-effect free and startup never depends on GitHub. The list bundled with the pinned litellm (1.112) already has prices for GPT-6 Luna/Sol and Claude Haiku/Sonnet/Opus 5.5.
+
+**Provider keys reach LiteLLM from `Settings`.** `create_gateway` writes each deployment's `api_key` from `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in `Settings`, so LiteLLM never reads the environment itself. It builds one `Router` and one `ChatLiteLLMRouter` per entry group (the `fallbacks` keys: `router-fast`, `agent-default`, `agent-smart`). `ChatLiteLLMRouter` (langchain-litellm 0.12) sends no default `temperature`.
+
+**`ScriptedChatModel` stays in `tests/fakes/`**, where the spec puts it: only tests use it in M3. The runtime fake behind `LLM__FAKE=true` (the offline app) is built in M5. With `LLM__FAKE=true` the tool_calls eval prints that it was skipped, since it measures real models.
+
+**Deferred to the milestone that first needs them:** mapping LiteLLM's all-deployments-failed error to `LLMUnavailableError` (M4, with its graph test), history trimming and `turn.tokens_used` (M4, coordinator), `retrieved_snippets` (M4, feeds `turn.retrieved_contexts`), `tool.call` stream events (M5, `EventTranslator`), and the LiteLLM cost/fallback callback (M7, metrics).
+
+**The tool_calls eval stops at the worker's first reply.** It runs the compiled production worker and closes the stream after the first `worker_llm` update, so no tool runs and the eval needs no Postgres or Qdrant. `tool_accuracy` = the first tool call is the expected tool. `argument_match` = that, and the calls to the expected tool together contain every expected argument (a list may be split over parallel calls). Free-text arguments such as the query are never checked. Because it needs only the gateway, `build_dependencies` arrives in M5 with the app wiring, not now (this updates the M2 note above). `run --suite-filter retrieval|tool_calls` picks one suite; without it, both run.
+
+**Live router check (2026-12-05, before the first eval run).**
+- `reasoning_effort` reaches GPT-6 Luna: on the same prompt, `router-fast` (low) used 34 reasoning tokens, `agent-default` (medium) 59, and medium overridden to high 82.
+- With an invalid OpenAI key, `agent-default` fell back to Claude Haiku 5.5 and returned a correct `WorkerResult` tool call. Only `tool_choice: auto` was sent (no `temperature`, no `thinking`).
+- Sonnet 5.5 accepts `reasoning_effort` (litellm turns it into adaptive thinking plus an `output_config` effort). `low` gave a shorter answer than the default (84 vs 117 output tokens). `router.yaml` keeps the spec's setting (no effort on Claude deployments) because no agent uses `agent-smart` in v1; set `reasoning_effort` on `agent-smart-claude` if an agent is ever escalated.
+
+**First tool_calls results** (`python -m evals.cli run --suite full --suite-filter tool_calls`, 41 hand-written qna tasks, `agent-default` = GPT-6 Luna at medium effort, 42 s):
+
+| agent | rows | tool_accuracy | argument_match |
+|---|---|---|---|
+| qna | 41 | 1.000 | 0.951 |
+
+The two misses both ask for a number of results ("give 8 options", "find 2"): the model searched with `top_k` 10 and 5, which is a reasonable choice when the worker picks the best few afterwards. qna is above the 0.90 gate, so it stays on Tier 1. The set is small and hand-written (`evals/datasets/tool_calls.md`); traced tasks (M7) will make it harder.

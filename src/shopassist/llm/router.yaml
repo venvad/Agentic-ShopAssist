@@ -1,0 +1,25 @@
+# Tier 1 "fast" (every live call starts here): GPT-6 Luna → Claude Haiku 5.5
+# Tier 2 "smart" (only for an agent that fails its eval on Tier 1): GPT-6 Sol → Claude Sonnet 5.5
+# Tier 3 "premium" (offline only, never in the chat path): Claude Opus 5.5 (judge); GPT-6 Sol at high reasoning (seed data)
+# API keys are added from Settings when the router is built; never put them here.
+model_list:
+  - model_name: router-fast            # coordinator (Tier 1)
+    litellm_params: { model: openai/gpt-6-luna, reasoning_effort: low, timeout: 15 }
+  - model_name: router-fast-claude
+    litellm_params: { model: anthropic/claude-haiku-5-5, timeout: 15 }
+  - model_name: agent-default          # workers (Tier 1)
+    litellm_params: { model: openai/gpt-6-luna, reasoning_effort: medium, timeout: 20 }
+  - model_name: agent-default-claude
+    litellm_params: { model: anthropic/claude-haiku-5-5, timeout: 20 }
+  - model_name: agent-smart            # escalation target (Tier 2)
+    litellm_params: { model: openai/gpt-6-sol, reasoning_effort: medium, timeout: 30 }
+  - model_name: agent-smart-claude
+    litellm_params: { model: anthropic/claude-sonnet-5-5, timeout: 30 }
+router_settings:
+  num_retries: 2                        # exponential backoff with jitter
+  allowed_fails: 3                      # circuit breaker:
+  cooldown_time: 30                     #   remove a failing deployment for 30 s
+  fallbacks:
+    - { router-fast: [router-fast-claude] }
+    - { agent-default: [agent-default-claude] }
+    - { agent-smart: [agent-smart-claude] }

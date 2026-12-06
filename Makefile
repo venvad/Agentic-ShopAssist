@@ -20,10 +20,10 @@ seed: migrate  ## Load the synthetic fixtures offline and seed inventory (stack 
 ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION (real embeddings unless LLM__FAKE=true)
 	uv run shopassist ingest --version $(VERSION)
 
-evals-smoke:  ## Retrieval eval on the first 50 queries (real providers unless LLM__FAKE=true)
+evals-smoke:  ## Every eval suite on its first rows (real providers unless LLM__FAKE=true)
 	uv run python -m evals.cli run --suite smoke
 
-evals-full:  ## Retrieval eval on every query; prints the dense/hybrid/hybrid_rerank table
+evals-full:  ## Every eval suite on all rows: retrieval modes table, then tool choice per agent
 	uv run python -m evals.cli run --suite full
 
 lint:  ## Ruff lint + format check + import contracts

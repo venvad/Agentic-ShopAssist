@@ -27,3 +27,12 @@ async def test_generate_seed_needs_an_openai_key_even_offline() -> None:
 
     with pytest.raises(MissingApiKeyError, match="OPENAI_API_KEY"):
         await generate_seed(settings, rows=5)
+
+
+def test_tool_calls_is_skipped_offline(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM__FAKE", "true")
+
+    assert main(["run", "--suite-filter", "tool_calls"]) == 0
+    assert capsys.readouterr().out.startswith("tool_calls: skipped")
