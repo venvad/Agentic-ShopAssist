@@ -38,7 +38,7 @@ async def check_availability(asins: list[str], config: RunnableConfig) -> tuple[
             continue
         counts = ", ".join(f"{w} {units}" for w, units in sorted(by_warehouse.items()))
         lines.append(f"[{asin}] {counts} (total {sum(by_warehouse.values())})")
-    return "\n".join(lines), {"asins": list(dict.fromkeys(asins))}
+    return "\n".join(lines), {"asins": [asin for asin in dict.fromkeys(asins) if asin in stock]}
 
 
 @tool(args_schema=ReserveItemsArgs, response_format="content_and_artifact")

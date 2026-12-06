@@ -18,6 +18,7 @@ MODEL_GROUP = "router-fast"
 PROMPT = "coordinator.v1"
 MAX_STEPS = 6  # the last step must answer: it gets no tools
 FALLBACK_ANSWER = "Sorry, I couldn't complete that request. Please try again."
+REFUSAL_ANSWER = "Sorry, I can't help with that request."
 
 
 class Coordinator:
@@ -47,20 +48,28 @@ class Coordinator:
             strategy="last",
             start_on="human",
         )
-        messages = [self._system, SystemMessage(render_turn_context(state)), *history]
+        messages = [self._system, SystemMessage(_render_turn_context(state)), *history]
         model = self._model if must_answer else self._model_with_delegate
         reply = await call_model(model, messages)
-        delegate = None if must_answer else first_delegate(reply)
+        # A provider safety refusal is a final answer, not an error to retry (spec §9).
+        refused = reply.response_metadata.get("finish_reason") == "content_filter"
+        delegate = None if (must_answer or refused) else _first_delegate(reply)
+        if delegate:
+            answer = None
+        elif refused:
+            answer = REFUSAL_ANSWER
+        else:
+            answer = reply.text or FALLBACK_ANSWER
         update = {
             "coordinator_steps": steps,
             "tokens_used": turn.tokens_used + _total_tokens(reply),
             "pending": delegate,
-            "answer": None if delegate else (reply.text or FALLBACK_ANSWER),
+            "answer": answer,
         }
         return {"turn": turn.model_copy(update=update)}
 
 
-def first_delegate(reply: AIMessage) -> Delegate | None:
+def _first_delegate(reply: AIMessage) -> Delegate | None:
     """The delegation the reply asks for. A tool call wins over text; only the first one runs,
     so the coordinator sees each result before it routes again.
     """
@@ -76,7 +85,7 @@ def first_delegate(reply: AIMessage) -> Delegate | None:
         return None
 
 
-def render_turn_context(state: ParentState) -> str:
+def _render_turn_context(state: ParentState) -> str:
     """What the coordinator knows beyond the conversation: products shown so far and the
     results its agents reported for the current request.
     """

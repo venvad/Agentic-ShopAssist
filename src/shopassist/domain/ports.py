@@ -67,7 +67,7 @@ class CartStore(Protocol):
 
 
 class InventoryStore(Protocol):
-    async def availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
         """Units available per warehouse for each stocked ASIN; unstocked ASINs are omitted."""
         ...
 

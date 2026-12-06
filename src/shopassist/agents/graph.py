@@ -48,13 +48,13 @@ def build_graph(
         "coordinator", Coordinator(gateway, settings.history_tokens, settings.turn_token_budget)
     )
     for spec in SPECS.values():
-        node = worker_node(spec.name)
-        graph.add_node(node, partial(run_worker, spec.name, build_worker(spec, gateway)))
+        node = _worker_node(spec.name)
+        graph.add_node(node, partial(_run_worker, spec.name, build_worker(spec, gateway)))
         graph.add_edge(node, "coordinator")
-    graph.add_node("finish_turn", finish_turn)
+    graph.add_node("finish_turn", _finish_turn)
     graph.add_edge(START, "coordinator")
     graph.add_conditional_edges(
-        "coordinator", _next_step, [*(worker_node(name) for name in SPECS), "finish_turn"]
+        "coordinator", _next_step, [*(_worker_node(name) for name in SPECS), "finish_turn"]
     )
     graph.add_edge("finish_turn", END)
     return graph.compile(checkpointer=checkpointer)
@@ -68,27 +68,27 @@ def checkpoint_serializer() -> JsonPlusSerializer:
     return JsonPlusSerializer(allowed_msgpack_modules=[TurnContext, WorkerResult])
 
 
-def worker_node(agent: AgentName) -> str:
+def _worker_node(agent: AgentName) -> str:
     return f"{agent}_worker"
 
 
-def finish_turn(state: ParentState) -> dict[str, object]:
+def _finish_turn(state: ParentState) -> dict[str, object]:
     """Store the turn's answer as the conversation's next assistant message."""
     return {"messages": [AIMessage(state.turn.answer or FALLBACK_ANSWER)]}
 
 
 def _next_step(state: ParentState) -> str:
     pending = state.turn.pending
-    return worker_node(pending.agent) if pending else "finish_turn"
+    return _worker_node(pending.agent) if pending else "finish_turn"
 
 
-async def run_worker(
+async def _run_worker(
     agent: AgentName, worker: WorkerGraph, state: ParentState, config: RunnableConfig
 ) -> dict[str, object]:
     """Run the delegated task on a worker and fold its result into the turn."""
     turn = state.turn
     if turn.pending is None:
-        msg = f"{worker_node(agent)} ran without a pending delegation"
+        msg = f"{_worker_node(agent)} ran without a pending delegation"
         raise RuntimeError(msg)
     task = turn.pending.task
     # When an approval resumes the run, this node starts again from the top. Everything before

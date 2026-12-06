@@ -41,7 +41,9 @@ class CartService:
             if in_cart.get(asin, 0) + quantity > MAX_QUANTITY:
                 msg = f"the cart can hold at most {MAX_QUANTITY} of {product.title}"
                 raise Conflict(msg)
-        prices = {asin: product.price for asin, product in products.items() if product.price}
+        prices = {
+            asin: product.price for asin, product in products.items() if product.price is not None
+        }
         lines = [LineItem(asin, quantity) for asin, quantity in requested.items()]
         await self._carts.add(user_id, lines, prices)
         return await self._carts.get(user_id)

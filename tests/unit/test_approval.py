@@ -35,7 +35,7 @@ def test_description_names_each_product_with_its_catalog_price() -> None:
     )
 
 
-def test_every_proposed_action_needs_a_decision() -> None:
+def test_decisions_must_match_proposed_actions_exactly() -> None:
     request = ApprovalRequest(
         actions=[
             ProposedAction(action_id=i, tool="add_to_cart", args={}, description="")
@@ -45,6 +45,11 @@ def test_every_proposed_action_needs_a_decision() -> None:
 
     with pytest.raises(ValueError, match=r"no decision for actions \['a2'\]"):
         read_decisions({"a1": {"approved": True}}, request)
+    with pytest.raises(ValueError, match=r"unexpected decision for actions \['a3'\]"):
+        read_decisions(
+            {"a1": {"approved": True}, "a2": {"approved": False}, "a3": {"approved": True}},
+            request,
+        )
 
 
 async def test_invalid_gated_call_is_answered_with_an_error_instead_of_asking() -> None:

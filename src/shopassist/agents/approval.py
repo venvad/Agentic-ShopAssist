@@ -20,7 +20,7 @@ from shopassist.agents.tools.registry import (
 )
 from shopassist.domain.models import Product
 
-ACTION_VERBS = {"add_to_cart": "Add to cart", "reserve_items": "Reserve"}
+_ACTION_VERBS = {"add_to_cart": "Add to cart", "reserve_items": "Reserve"}
 
 
 class ProposedAction(BaseModel):
@@ -105,18 +105,23 @@ def describe_action(tool: str, args: ItemsArgs, products: Mapping[str, Product])
             parts.append(f"{item.quantity} × {product.title} (price unavailable)")
         else:
             parts.append(f"{item.quantity} × {product.title} (${product.price:.2f} each)")
-    return f"{ACTION_VERBS.get(tool, tool)}: {'; '.join(parts)}"
+    return f"{_ACTION_VERBS.get(tool, tool)}: {'; '.join(parts)}"
 
 
 def read_decisions(raw: object, request: ApprovalRequest) -> dict[str, Decision]:
-    """Validate the resume value: one decision for every proposed action.
+    """Validate the resume value: an exact match for the proposed action IDs.
 
     The API validates decisions before it resumes a run; this protects the graph from any other
     caller.
     """
     decisions = _DECISIONS.validate_python(raw)
-    missing = {a.action_id for a in request.actions} - decisions.keys()
+    expected = {a.action_id for a in request.actions}
+    missing = expected - decisions.keys()
     if missing:
         msg = f"no decision for actions {sorted(missing)}"
+        raise ValueError(msg)
+    extra = decisions.keys() - expected
+    if extra:
+        msg = f"unexpected decision for actions {sorted(extra)}"
         raise ValueError(msg)
     return decisions

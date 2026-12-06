@@ -38,6 +38,10 @@ def test_unstocked_product_has_nothing_available() -> None:
         allocate([LineItem("B0NOP00001", 1)], STOCK)
 
 
-def test_repeated_lines_draw_on_the_same_remaining_stock() -> None:
-    with pytest.raises(InsufficientStock):
+def test_repeated_lines_merge_before_allocating() -> None:
+    assert allocate([LineItem("B0EAR00001", 2), LineItem("B0EAR00001", 3)], STOCK) == [
+        Allocation("wh-east", "B0EAR00001", 5)
+    ]
+    with pytest.raises(InsufficientStock) as raised:
         allocate([LineItem("B0EAR00001", 10), LineItem("B0EAR00001", 9)], STOCK)
+    assert (raised.value.requested, raised.value.available) == (19, 18)

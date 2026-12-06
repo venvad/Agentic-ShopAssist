@@ -3,6 +3,9 @@
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
+import psycopg.errors
+
+from shopassist.domain.errors import Conflict
 from shopassist.domain.models import Cart, CartItem, LineItem
 from shopassist.infra.db import Pool
 
@@ -51,12 +54,16 @@ class CartRepository:
     async def add(
         self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
     ) -> None:
-        async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute(_CREATE_CART, (user_id,))
-            await cur.executemany(
-                _ADD_ITEM,
-                [(item.asin, item.quantity, unit_prices[item.asin], user_id) for item in items],
-            )
+        try:
+            async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+                await cur.execute(_CREATE_CART, (user_id,))
+                await cur.executemany(
+                    _ADD_ITEM,
+                    [(item.asin, item.quantity, unit_prices[item.asin], user_id) for item in items],
+                )
+        except psycopg.errors.CheckViolation as exc:
+            msg = "cart item quantity must be between 1 and 20"
+            raise Conflict(msg) from exc
 
     async def remove(self, user_id: str, asin: str) -> bool:
         async with self._pool.connection() as conn:
