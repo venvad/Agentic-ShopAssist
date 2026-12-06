@@ -1,0 +1,59 @@
+"""Request and response bodies of the HTTP API (spec §11)."""
+
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import AfterValidator, BaseModel, Field
+
+from shopassist.agents.approval import Decision
+from shopassist.agents.events import PendingApproval
+
+
+class TokenRequest(BaseModel):
+    username: str = Field(pattern=r"^[a-z0-9_-]{3,32}$")
+    password: str = Field(min_length=8, max_length=128)
+    access_code: str = Field(max_length=256)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    expires_in: int  # seconds
+
+
+class ThreadCreated(BaseModel):
+    thread_id: UUID
+
+
+class ThreadView(BaseModel):
+    thread_id: UUID
+    pending_approval: PendingApproval | None
+    last_active_at: datetime
+
+
+class MessageRequest(BaseModel):
+    text: str = Field(min_length=1)  # the upper bound is LIMITS__MAX_MESSAGE_CHARS
+
+
+class ActionDecision(BaseModel):
+    action_id: str
+    approved: bool
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+def _unique_actions(decisions: list[ActionDecision]) -> list[ActionDecision]:
+    if len({d.action_id for d in decisions}) != len(decisions):
+        msg = "each action_id may appear only once"
+        raise ValueError(msg)
+    return decisions
+
+
+class DecisionsRequest(BaseModel):
+    decisions: Annotated[list[ActionDecision], AfterValidator(_unique_actions)] = Field(
+        min_length=1
+    )
+
+    def by_action_id(self) -> dict[str, Decision]:
+        return {
+            d.action_id: Decision(approved=d.approved, comment=d.comment) for d in self.decisions
+        }

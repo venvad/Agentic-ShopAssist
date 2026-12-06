@@ -2,7 +2,7 @@ import psycopg
 import pytest
 from alembic import command
 
-from tests.integration.conftest import DSNs, alembic_config
+from tests.conftest import DSNs, alembic_config
 
 TABLES = {
     "app.users", "app.threads", "app.rate_limits", "catalog.products", "commerce.carts",

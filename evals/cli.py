@@ -8,12 +8,10 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 
-import cohere
 from openai import AsyncOpenAI
 from pydantic import SecretStr
 
@@ -34,15 +32,14 @@ from shopassist.agents.graph import build_graph
 from shopassist.agents.specs import SPECS
 from shopassist.agents.worker import build_worker
 from shopassist.config import MissingAPIKeyError, Settings
-from shopassist.domain.ports import Embedder, Reranker, SparseEncoder
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.llm.gateway import create_gateway
+from shopassist.main import search_providers
 from shopassist.observability.logging import configure_logging
-from shopassist.retrieval.embedder import CachedEmbedder, FakeEmbedder, OpenAIEmbedder
+from shopassist.retrieval.embedder import CachedEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
-from shopassist.retrieval.rerank import CohereReranker, NoopReranker
-from shopassist.retrieval.sparse import BM25Encoder, FakeSparseEncoder
+from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.catalog_service import CatalogService
 
 DATASETS = Path(__file__).parent / "datasets"
@@ -163,7 +160,7 @@ async def run_retrieval(
         products = qdrant.versioned_collection(products, collection_version)
         reviews = qdrant.versioned_collection(reviews, collection_version)
     async with (
-        _search_providers(settings) as (embedder, sparse, reranker),
+        search_providers(settings) as (embedder, sparse, reranker),
         db.create_pool(settings.db) as pool,
         qdrant.create_client(settings.qdrant) as client,
     ):
@@ -207,28 +204,6 @@ def _product_search(service: CatalogService) -> SearchFn:
         return [p.asin for p in await service.search_products(query, top_k=TOP_K)]
 
     return search
-
-
-@asynccontextmanager
-async def _search_providers(
-    settings: Settings,
-) -> AsyncIterator[tuple[Embedder, SparseEncoder, Reranker]]:
-    if settings.llm.fake:
-        yield FakeEmbedder(), FakeSparseEncoder(), NoopReranker()
-        return
-    settings.require_api_keys("OPENAI_API_KEY", "COHERE_API_KEY")
-    async with (
-        AsyncOpenAI(
-            api_key=_secret_value(settings.openai_api_key), max_retries=OPENAI_RETRIES
-        ) as openai_client,
-        cohere.AsyncClientV2(api_key=_secret_value(settings.cohere_api_key)) as cohere_client,
-    ):
-        timeout_s = settings.retrieval.rerank_timeout_ms / 1000
-        yield (
-            OpenAIEmbedder(openai_client),
-            await BM25Encoder.load(),
-            CohereReranker(cohere_client, timeout_s),
-        )
 
 
 def _secret_value(secret: SecretStr | None) -> str | None:

@@ -1,0 +1,226 @@
+"""Runs a turn of the chat graph and streams it as client events (spec §10.9)."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Mapping
+from typing import Any, cast
+from uuid import uuid4
+
+import anyio
+import structlog
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command, Interrupt
+
+from shopassist.agents.approval import ApprovalRequest, Decision
+from shopassist.agents.context import RequestContext
+from shopassist.agents.events import (
+    AgentStep,
+    AnswerCompleted,
+    ApprovalRequired,
+    CartView,
+    ErrorCode,
+    ErrorEvent,
+    Heartbeat,
+    PendingApproval,
+    ProductCard,
+    StepStatus,
+    StreamEvent,
+    ToolCalled,
+    TurnStarted,
+)
+from shopassist.agents.graph import ParentGraph
+from shopassist.agents.state import AgentName, ParentState, TurnContext
+from shopassist.domain.errors import LLMUnavailableError
+
+log = structlog.get_logger()
+
+HEARTBEAT_S = 15.0  # sent after this long without another event; it also renews the run lease
+WORKER_SUFFIX = "_worker"
+TOOL_SUMMARIES = {
+    "search_products": "Searching the catalog",
+    "search_reviews": "Reading reviews",
+    "get_cart": "Checking the cart",
+    "add_to_cart": "Adding to the cart",
+    "remove_from_cart": "Removing from the cart",
+    "check_availability": "Checking warehouse stock",
+    "reserve_items": "Reserving stock",
+}
+
+# What `graph.astream(..., stream_mode=[...], subgraphs=True)` yields: (namespace, mode, data).
+# `data` is a node-to-update mapping for "updates" and the writer's payload for "custom".
+type Chunk = tuple[tuple[str, ...], str, Any]
+type GraphInput = ParentState | Command[str]  # a new turn, or the answer to an approval
+
+
+class EventTranslator:
+    """Turns LangGraph stream chunks into client events; the only code that knows that format.
+
+    It also numbers the events of one stream, including those the runner builds itself.
+    """
+
+    def __init__(self, turn_id: str) -> None:
+        self.turn_id = turn_id
+        self.awaiting_approval = False
+        self._seq = 0
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def error(self, code: ErrorCode, message: str, *, retryable: bool) -> ErrorEvent:
+        """The event that ends a failed turn."""
+        return ErrorEvent(
+            seq=self.next_seq(),
+            turn_id=self.turn_id,
+            code=code,
+            message=message,
+            retryable=retryable,
+        )
+
+    def translate(self, chunk: Chunk) -> list[StreamEvent]:
+        namespace, mode, data = chunk
+        if mode == "custom":  # written by a worker's execute_tools as each tool starts
+            tool = data["tool"]
+            called = ToolCalled(
+                seq=self.next_seq(),
+                turn_id=self.turn_id,
+                agent=data["agent"],
+                tool=tool,
+                summary=TOOL_SUMMARIES.get(tool, tool),
+            )
+            return [called]
+        if namespace:  # a worker's own steps; the client only sees its tool calls
+            return []
+        events: list[StreamEvent] = []
+        for node, update in data.items():
+            if node == "__interrupt__":
+                events.append(self._approval_required(update[0]))
+            elif node == "coordinator" and (pending := update["turn"].pending):
+                events.append(self._agent_step(pending.agent, "started"))
+            elif node.endswith(WORKER_SUFFIX):
+                # graph.py names each worker node after its agent
+                agent = cast("AgentName", node.removesuffix(WORKER_SUFFIX))
+                events.append(self._agent_step(agent, "finished"))
+        return events
+
+    def _approval_required(self, interrupt: Interrupt) -> ApprovalRequired:
+        self.awaiting_approval = True
+        request = ApprovalRequest.model_validate(interrupt.value)
+        return ApprovalRequired(
+            seq=self.next_seq(),
+            turn_id=self.turn_id,
+            interrupt_id=interrupt.id,
+            actions=request.actions,
+        )
+
+    def _agent_step(self, agent: AgentName, status: StepStatus) -> AgentStep:
+        return AgentStep(seq=self.next_seq(), turn_id=self.turn_id, agent=agent, status=status)
+
+
+class AgentRunner:
+    """Streams turns of the chat graph: progress, approval requests and the final answer.
+
+    The graph runs in its own task. The stream waits on its output with a timeout, so it can
+    send heartbeats while the graph is busy; closing the stream cancels the run.
+    """
+
+    def __init__(self, graph: ParentGraph, turn_timeout_s: float) -> None:
+        self._graph = graph
+        self._turn_timeout_s = turn_timeout_s
+
+    def run_turn(self, ctx: RequestContext, text: str) -> AsyncGenerator[StreamEvent]:
+        """Answer a new user message on the context's thread."""
+        turn = TurnContext(turn_id=str(uuid4()))
+        # A fresh `turn` resets every per-turn field; `product_context` keeps the thread's entries.
+        graph_input = ParentState(messages=[HumanMessage(text)], turn=turn)
+        return self._stream(ctx, graph_input, EventTranslator(turn.turn_id))
+
+    def resume(
+        self, ctx: RequestContext, pending: PendingApproval, decisions: Mapping[str, Decision]
+    ) -> AsyncGenerator[StreamEvent]:
+        """Continue the paused turn with the shopper's decisions, keyed by action ID.
+
+        The caller has read `pending` from `pending_approval` and checked the decisions against it.
+        """
+        command: Command[str] = Command(
+            resume={key: d.model_dump() for key, d in decisions.items()}
+        )
+        return self._stream(ctx, command, EventTranslator(pending.turn_id))
+
+    async def pending_approval(self, ctx: RequestContext) -> PendingApproval | None:
+        """The approval the thread's turn is paused on, if any."""
+        state = await self._graph.aget_state(ctx.to_config())
+        if not state.interrupts:
+            return None
+        interrupt = state.interrupts[0]
+        turn: TurnContext = state.values["turn"]
+        request = ApprovalRequest.model_validate(interrupt.value)
+        return PendingApproval(
+            interrupt_id=interrupt.id, turn_id=turn.turn_id, actions=request.actions
+        )
+
+    async def _stream(
+        self, ctx: RequestContext, graph_input: GraphInput, events: EventTranslator
+    ) -> AsyncGenerator[StreamEvent]:
+        trace_id = uuid4()
+        config: RunnableConfig = {**ctx.to_config(), "run_id": trace_id}  # the trace's root run
+        yield TurnStarted(seq=events.next_seq(), turn_id=events.turn_id, trace_id=str(trace_id))
+        chunks: asyncio.Queue[Chunk | None] = asyncio.Queue()
+        run = asyncio.create_task(self._run_graph(graph_input, config, chunks))
+        run.add_done_callback(lambda _: chunks.put_nowait(None))  # wakes the loop at the end
+        try:
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(chunks.get(), HEARTBEAT_S)
+                except TimeoutError:
+                    yield Heartbeat(seq=events.next_seq(), turn_id=events.turn_id)
+                    continue
+                if chunk is None:
+                    break
+                for event in events.translate(chunk):
+                    yield event
+            run.result()  # raises whatever ended the run
+            if not events.awaiting_approval:
+                yield await self._answer(ctx, config, events)
+        except LLMUnavailableError:
+            message = "The assistant's models are unavailable. Please try again."
+            yield events.error("llm_unavailable", message, retryable=True)
+        except TimeoutError:
+            yield events.error(
+                "turn_timeout", "That took too long. Please try again.", retryable=True
+            )
+        # The stream must end with an event the client understands, whatever went wrong.
+        except Exception:
+            log.exception("turn.failed", turn_id=events.turn_id)
+            yield events.error("internal", "Something went wrong.", retryable=False)
+        finally:
+            # Stop the graph before the caller releases the lease, so a checkpoint still being
+            # written can't land in the next turn. Shielded, because after a client disconnect
+            # Starlette cancels every await in this task; gather also collects any error the
+            # client didn't stay to hear about.
+            run.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(run, return_exceptions=True)
+
+    async def _run_graph(
+        self, graph_input: GraphInput, config: RunnableConfig, chunks: asyncio.Queue[Chunk | None]
+    ) -> None:
+        async with asyncio.timeout(self._turn_timeout_s):
+            async for chunk in self._graph.astream(
+                graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
+            ):
+                chunks.put_nowait(cast("Chunk", chunk))  # the stubs don't know this shape
+
+    async def _answer(
+        self, ctx: RequestContext, config: RunnableConfig, events: EventTranslator
+    ) -> AnswerCompleted:
+        turn: TurnContext = (await self._graph.aget_state(config)).values["turn"]
+        products = await ctx.catalog.get_many(turn.references)
+        cart = await ctx.carts.get(ctx.user_id)
+        return AnswerCompleted(
+            seq=events.next_seq(),
+            turn_id=events.turn_id,
+            answer=turn.answer or "",
+            products=[ProductCard.from_product(p) for p in products.values()],
+            cart=CartView.from_cart(cart),
+        )

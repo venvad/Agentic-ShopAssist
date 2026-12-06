@@ -10,6 +10,8 @@ The build spec is in [`docs/spec.md`](docs/spec.md); it is implemented milestone
 - **M1 (data layer):** role bootstrap and migrations, catalog and inventory repositories, dense and sparse encoders (OpenAI and fastembed BM25, with offline fakes), the `shopassist` ingestion CLI, the deterministic inventory seed and synthetic fixtures.
 - **M2 (retrieval):** hybrid search in Qdrant (dense and BM25 combined with Reciprocal Rank Fusion), Cohere reranking that falls back to the fused order on timeout or error, a query-embedding cache, `CatalogService`, and the retrieval eval with its synthetic seed dataset.
 - **M3 (LLM gateway & worker):** LiteLLM router (`OpenAI → Anthropic` fallbacks per cost tier, prompt caching), `ScriptedChatModel`, tool registry, reusable worker subgraph builder, `qna` agent spec, and the `tool_calls` eval.
+- **M4 (coordinator & approvals):** the coordinator, `cart` and `inventory` agents, the approval gate, turn budgets, the Postgres checkpointer, transactional reservations, and the `routing` eval.
+- **M5 (API & UI):** sign-in with JWTs, threads with a one-run lease and per-user turn limits, problem+json errors, the SSE stream (progress, approvals, answer) from `AgentRunner`, and the Streamlit UI.
 
 ## Quick start
 
@@ -20,10 +22,12 @@ uv python install 3.14
 uv sync
 make check   # lint, type check, import contracts, tests (integration tests need Docker)
 make audit   # dependency vulnerability audit (advisory until M8)
-make dev     # Postgres, Qdrant and the API on http://localhost:8000
+make dev     # Postgres, Qdrant, the API on http://localhost:8000 and the UI on http://localhost:8501
 ```
 
 Then `curl localhost:8000/health/live` and `curl localhost:8000/health/ready`. With the stack running, `make seed` applies the migrations, loads the synthetic fixtures offline and seeds warehouse stock. If you ran the M0 stack before, recreate its database volume first (`docker compose down -v`): M1 changes how Postgres is bootstrapped. If those ports are taken, set `API_HOST_PORT`, `QDRANT_HOST_PORT` or `POSTGRES_HOST_PORT` (for example `API_HOST_PORT=8010 make dev`).
+
+Open http://localhost:8501 and sign in with any username (3–32 characters of `a-z`, `0-9`, `_`, `-`), a password of 8 or more characters and the access code (`AUTH__ACCESS_CODE`, `local-access` by default). The first sign-in registers the username. Offline (`LLM__FAKE=true`, the default) every message gets a fixed notice instead of an answer. To chat with the agents, set `LLM__FAKE=false` and the three API keys, and index the catalog with real embeddings (`make seed` uses fake ones). `make token USER=alice` prints a bearer token for calling the API directly.
 
 Configuration is read from environment variables (or `.env`); every variable is listed in [`.env.example`](.env.example). Local runs default to offline mode (`LLM__FAKE=true`), so no API keys are needed.
 

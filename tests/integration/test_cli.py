@@ -9,7 +9,7 @@ from shopassist.config import Settings
 from shopassist.infra.db import Pool
 from shopassist.ingestion import cli
 from shopassist.ingestion.cli import main
-from tests.integration.conftest import TEST_REVIEW_CAP
+from tests.conftest import TEST_REVIEW_CAP
 
 FIXTURE_ARGS = [
     "--products",

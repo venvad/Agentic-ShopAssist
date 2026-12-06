@@ -6,7 +6,13 @@ from pydantic import SecretStr
 
 from shopassist.config import LLMSettings, Settings
 from shopassist.domain.errors import LLMUnavailableError
-from shopassist.llm.gateway import call_model, create_gateway
+from shopassist.llm.gateway import (
+    MODEL_GROUPS,
+    OFFLINE_ANSWER,
+    call_model,
+    create_gateway,
+    offline_gateway,
+)
 
 SETTINGS = Settings(
     _env_file=None,
@@ -63,8 +69,18 @@ def test_claude_deployments_cache_the_system_prompt() -> None:
 
 
 def test_create_gateway_rejects_fake_mode() -> None:
-    with pytest.raises(ValueError, match="fake"):
+    with pytest.raises(ValueError, match="offline_gateway"):
         create_gateway(Settings(_env_file=None, llm=LLMSettings(fake=True)))
+
+
+async def test_offline_models_answer_every_group_with_the_offline_notice() -> None:
+    gateway = offline_gateway()
+
+    for group in MODEL_GROUPS:
+        model = gateway.chat(group).bind_tools([], tool_choice="auto")
+        reply = await call_model(model, [HumanMessage("Any earbuds?")])
+        assert reply.text == OFFLINE_ANSWER
+        assert reply.tool_calls == []
 
 
 async def test_router_failure_after_fallbacks_is_llm_unavailable(

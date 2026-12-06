@@ -94,3 +94,20 @@ class Reservation:
     asin: str
     quantity: int
     expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Thread:
+    """A conversation; its messages live in the agent checkpoints, keyed by `id`."""
+
+    id: UUID
+    user_id: str
+    last_active_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RateWindow:
+    """A rate-limit bucket after counting one more request."""
+
+    count: int
+    retry_after_s: int  # until the window resets

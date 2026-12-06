@@ -1,0 +1,190 @@
+"""The runner streams a turn of the real graph as client events, with scripted models."""
+
+from typing import Any
+
+import httpx
+import openai
+import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
+
+from shopassist.agents import runner as runner_module
+from shopassist.agents.approval import Decision
+from shopassist.agents.context import RequestContext
+from shopassist.agents.events import (
+    AgentStep,
+    AnswerCompleted,
+    ApprovalRequired,
+    ErrorEvent,
+    Heartbeat,
+    StreamEvent,
+    ToolCalled,
+    TurnStarted,
+)
+from shopassist.agents.graph import build_graph, checkpoint_serializer
+from shopassist.agents.runner import AgentRunner
+from shopassist.config import AgentSettings
+from shopassist.llm.gateway import LLMGateway
+from tests.fakes.context import fake_context
+from tests.fakes.llm import (
+    ScriptedChatModel,
+    SlowChatModel,
+    delegate_reply,
+    report_reply,
+    tool_call,
+    tool_call_reply,
+)
+from tests.fakes.ports import FakeCartStore, FakeCatalog, FakeIndex, make_product
+
+EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
+
+
+def _runner(
+    coordinator: ScriptedChatModel,
+    workers: list[AIMessage | Exception] | None = None,
+    timeout_s: float = 60,
+) -> tuple[AgentRunner, RequestContext]:
+    worker_model = ScriptedChatModel(replies=workers or [])
+    gateway = LLMGateway({"router-fast": coordinator, "agent-default": worker_model})
+    graph = build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
+    catalog = FakeCatalog([EARBUDS])
+    context = fake_context(FakeIndex([EARBUDS.asin]), catalog, carts=FakeCartStore([EARBUDS]))
+    return AgentRunner(graph, timeout_s), context
+
+
+async def _collect(events: Any) -> list[StreamEvent]:
+    return [event async for event in events]
+
+
+def _kinds(events: list[StreamEvent]) -> list[str]:
+    return [event.type for event in events]
+
+
+async def test_a_question_streams_progress_then_the_answer_with_product_cards() -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("qna", "Find earbuds"), AIMessage("The Voltix Buds Pro.")]
+    )
+    workers = [
+        tool_call_reply(tool_call("search_products", "s1", query="earbuds")),
+        report_reply("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin]),
+    ]
+    runner, context = _runner(coordinator, workers)
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert _kinds(events) == [
+        "turn.started",
+        "agent.step",
+        "tool.call",
+        "agent.step",
+        "answer.completed",
+    ]
+    assert [e.seq for e in events] == [1, 2, 3, 4, 5]
+    assert len({e.turn_id for e in events}) == 1
+    started, step, tool, finished, answer = events
+    assert isinstance(started, TurnStarted)
+    assert step == AgentStep(seq=2, turn_id=step.turn_id, agent="qna", status="started")
+    assert isinstance(tool, ToolCalled)
+    assert (tool.agent, tool.tool, tool.summary) == (
+        "qna",
+        "search_products",
+        "Searching the catalog",
+    )
+    assert isinstance(finished, AgentStep)
+    assert finished.status == "finished"
+    assert isinstance(answer, AnswerCompleted)
+    assert answer.answer == "The Voltix Buds Pro."
+    assert [p.asin for p in answer.products] == [EARBUDS.asin]
+    assert answer.cart.items == []
+
+
+async def test_an_approval_pauses_the_turn_and_resuming_finishes_it() -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Added.")]
+    )
+    workers = [
+        tool_call_reply(
+            tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}])
+        ),
+        report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin]),
+    ]
+    runner, context = _runner(coordinator, workers)
+
+    paused = await _collect(runner.run_turn(context, "Add the buds"))
+    pending = await runner.pending_approval(context)
+    assert pending is not None
+    resumed = await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
+
+    assert _kinds(paused) == ["turn.started", "agent.step", "approval.required"]
+    request = paused[-1]
+    assert isinstance(request, ApprovalRequired)
+    assert (request.interrupt_id, request.turn_id) == (pending.interrupt_id, pending.turn_id)
+    assert [a.description for a in request.actions] == [
+        "Add to cart: 1 × Voltix Buds Pro ($49.99 each)"
+    ]
+    assert _kinds(resumed) == ["turn.started", "tool.call", "agent.step", "answer.completed"]
+    assert {e.turn_id for e in resumed} == {request.turn_id}  # the same turn, continued
+    answer = resumed[-1]
+    assert isinstance(answer, AnswerCompleted)
+    assert [line.asin for line in answer.cart.items] == [EARBUDS.asin]
+    assert await runner.pending_approval(context) is None
+
+
+async def test_every_model_failing_ends_with_a_retryable_error_event() -> None:
+    failure = openai.APIConnectionError(request=httpx.Request("POST", "https://llm.invalid"))
+    runner, context = _runner(ScriptedChatModel(replies=[failure]))
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert _kinds(events) == ["turn.started", "error"]
+    error = events[-1]
+    assert isinstance(error, ErrorEvent)
+    assert (error.code, error.retryable) == ("llm_unavailable", True)
+
+
+async def test_an_unexpected_failure_ends_with_an_internal_error_event() -> None:
+    runner, context = _runner(ScriptedChatModel(replies=[ValueError("bug")]))
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    error = events[-1]
+    assert isinstance(error, ErrorEvent)
+    assert (error.code, error.retryable) == ("internal", False)
+
+
+async def test_a_turn_past_its_deadline_ends_with_a_timeout_error() -> None:
+    slow = SlowChatModel(replies=[AIMessage("Too late.")], delay_s=5)
+    runner, context = _runner(slow, timeout_s=0.05)
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    error = events[-1]
+    assert isinstance(error, ErrorEvent)
+    assert (error.code, error.retryable) == ("turn_timeout", True)
+
+
+async def test_heartbeats_are_sent_while_the_graph_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runner_module, "HEARTBEAT_S", 0.01)
+    slow = SlowChatModel(replies=[AIMessage("Here you go.")], delay_s=0.1)
+    runner, context = _runner(slow)
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert any(isinstance(e, Heartbeat) for e in events)
+    assert isinstance(events[-1], AnswerCompleted)
+
+
+async def test_closing_the_stream_stops_the_graph_before_returning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_module, "HEARTBEAT_S", 0.01)
+    slow = SlowChatModel(replies=[AIMessage("Too late.")], delay_s=30)
+    runner, context = _runner(slow)
+    events = runner.run_turn(context, "Any earbuds?")
+
+    async for event in events:
+        if isinstance(event, Heartbeat):  # the graph is busy in the model call
+            break
+    await events.aclose()
+
+    assert slow.stopped

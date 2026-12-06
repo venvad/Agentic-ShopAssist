@@ -1,9 +1,9 @@
-.PHONY: dev down migrate seed ingest evals-smoke evals-full lint format typecheck test test-integration audit image check
+.PHONY: dev down migrate seed ingest token evals-smoke evals-full lint format typecheck test test-integration audit image check
 
 VERSION ?= 1
 FIXTURES := tests/fixtures
 
-dev:  ## Start Postgres, Qdrant and the API locally (offline: LLM__FAKE defaults to true)
+dev:  ## Start Postgres, Qdrant, the API (:8000) and the UI (:8501); offline unless LLM__FAKE=false
 	docker compose up --build
 
 down:  ## Stop the local stack
@@ -19,6 +19,9 @@ seed: migrate  ## Load the synthetic fixtures offline and seed inventory (stack 
 
 ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION (real embeddings unless LLM__FAKE=true)
 	uv run shopassist ingest --version $(VERSION)
+
+token:  ## Print a bearer token for USER (default: your login name; e.g. make token USER=alice)
+	@uv run python -c "import sys; from shopassist.api.auth import issue_token; from shopassist.config import Settings; sys.stdout.write(issue_token(Settings().auth, '$(USER)') + '\n')"
 
 evals-smoke:  ## Every eval suite on its first rows (real providers unless LLM__FAKE=true)
 	uv run python -m evals.cli run --suite smoke

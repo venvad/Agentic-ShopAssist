@@ -1,20 +1,29 @@
 """The one place agents get chat models from (spec §9)."""
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import openai
 import yaml
+from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel
 
 from shopassist.config import Settings
 from shopassist.domain.errors import LLMUnavailableError
 
 ChatRunnable = Runnable[LanguageModelInput, BaseMessage]
+MODEL_GROUPS = ("router-fast", "agent-default", "agent-smart")
+OFFLINE_ANSWER = (
+    "Offline mode (LLM__FAKE=true): no model is connected. "
+    "Set LLM__FAKE=false and the provider API keys to chat."
+)
 
 
 class LLMGateway:
@@ -48,7 +57,7 @@ def create_gateway(settings: Settings) -> LLMGateway:
     router moves to the fallback deployment on its own.
     """
     if settings.llm.fake:
-        msg = "create_gateway builds real provider models; supply a fake LLMGateway offline"
+        msg = "create_gateway builds real provider models; use offline_gateway() offline"
         raise ValueError(msg)
     settings.require_api_keys("OPENAI_API_KEY", "ANTHROPIC_API_KEY")
     config = yaml.safe_load(Path(settings.llm.router_config).read_text(encoding="utf-8"))
@@ -70,3 +79,35 @@ def create_gateway(settings: Settings) -> LLMGateway:
 
     router = Router(model_list=config["model_list"], **router_settings)
     return LLMGateway({group: ChatLiteLLMRouter(router=router, model=group) for group in groups})
+
+
+def offline_gateway() -> LLMGateway:
+    """Models for `LLM__FAKE=true`: every turn ends with `OFFLINE_ANSWER`, and no agent runs."""
+    model = OfflineChatModel()
+    return LLMGateway(dict.fromkeys(MODEL_GROUPS, model))
+
+
+class OfflineChatModel(BaseChatModel):
+    """Answers every message with `OFFLINE_ANSWER`, so the app runs end to end without keys."""
+
+    @property
+    def _llm_type(self) -> str:
+        return "offline"
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,  # what a binding adds, such as `tools`
+    ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(OFFLINE_ANSWER))])
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type[BaseModel] | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        return self  # it never calls a tool, so it needs no tool definitions
