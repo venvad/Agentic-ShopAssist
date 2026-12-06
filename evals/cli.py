@@ -50,8 +50,20 @@ RETRIEVAL_DATASET = DATASETS / "retrieval.jsonl"
 TOOL_CALLS_DATASET = DATASETS / "tool_calls.jsonl"
 ROUTING_DATASET = DATASETS / "routing.jsonl"
 SUITES = ("retrieval", "routing", "tool_calls")
+# Frozen held-out sets for the routing and tool_calls suites. They run only when named with
+# --suite-filter, so a default run never scores them (docs/decisions.md, held-out evals).
+HOLDOUT_SUITES = {
+    "routing_holdout": DATASETS / "routing_holdout.jsonl",
+    "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
+}
 # The smoke suite runs the first N rows of each dataset.
-SMOKE_ROWS = {"retrieval": 50, "routing": 60, "tool_calls": 60}
+SMOKE_ROWS = {
+    "retrieval": 50,
+    "routing": 60,
+    "tool_calls": 60,
+    "routing_holdout": 60,
+    "tool_calls_holdout": 45,
+}
 SEED_ROWS = 150
 OPENAI_RETRIES = 3
 
@@ -89,7 +101,9 @@ def _build_parser() -> argparse.ArgumentParser:
     run_cmd.add_argument(
         "--suite", choices=["smoke", "full"], default="full", help="smoke = the first rows only"
     )
-    run_cmd.add_argument("--suite-filter", choices=SUITES, help="run only this suite")
+    run_cmd.add_argument(
+        "--suite-filter", choices=[*SUITES, *HOLDOUT_SUITES], help="run only this suite"
+    )
     run_cmd.add_argument(
         "--collection-version",
         type=_parse_positive_int,
@@ -117,13 +131,13 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
         return f"retrieval ({args.suite}, {len(queries)} queries)\n\n{report}"
     if settings.llm.fake:
         return f"{name}: skipped (it evaluates real models; LLM__FAKE=true)"
-    if name == "routing":
-        conversations = routing.load_rows(ROUTING_DATASET, limit)
+    if name in ("routing", "routing_holdout"):
+        conversations = routing.load_rows(HOLDOUT_SUITES.get(name, ROUTING_DATASET), limit)
         report = await run_routing(settings, conversations)
-        return f"routing ({args.suite}, {len(conversations)} conversations)\n\n{report}"
-    tasks = tool_calls.load_rows(TOOL_CALLS_DATASET, limit)
+        return f"{name} ({args.suite}, {len(conversations)} conversations)\n\n{report}"
+    tasks = tool_calls.load_rows(HOLDOUT_SUITES.get(name, TOOL_CALLS_DATASET), limit)
     report = await run_tool_calls(settings, tasks)
-    return f"tool_calls ({args.suite}, {len(tasks)} tasks)\n\n{report}"
+    return f"{name} ({args.suite}, {len(tasks)} tasks)\n\n{report}"
 
 
 async def run_routing(settings: Settings, rows: Sequence[routing.RoutingRow]) -> str:

@@ -30,7 +30,9 @@ async def test_generate_seed_requires_openai_key_even_offline() -> None:
         await generate_seed(settings, rows=5)
 
 
-@pytest.mark.parametrize("suite", ["routing", "tool_calls"])
+@pytest.mark.parametrize(
+    "suite", ["routing", "tool_calls", "routing_holdout", "tool_calls_holdout"]
+)
 def test_model_suites_are_skipped_offline(
     suite: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

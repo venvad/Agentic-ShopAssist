@@ -1,0 +1,45 @@
+{"agent": "cart", "task": "What's in my cart right now and what's the total?", "expected_tool": "get_cart", "expected_args_subset": {}}
+{"agent": "inventory", "task": "Reserve 1 B0BQ79PC5Q (4K vlogging camcorder).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BQ79PC5Q", "quantity": 1}]}}
+{"agent": "qna", "task": "Find gaming headphones under $80", "expected_tool": "search_products", "expected_args_subset": {"max_price": 80}}
+{"agent": "inventory", "task": "Check stock on B0C1P4CGX3 (battery powered touchpad jiggler) and B0C43BHMSF (slim USB hub).", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C1P4CGX3", "B0C43BHMSF"]}}
+{"agent": "qna", "task": "The shopper said: 'i need earbud cases, like protective ones'", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "inventory", "task": "Is B0C9ZWCZ99 (15.6 inch Ryzen 5 laptop) available?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C9ZWCZ99"]}}
+{"agent": "cart", "task": "Remove B0BGHBL86V (kids tablet) from the cart", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0BGHBL86V"}}
+{"agent": "inventory", "task": "Reserve 3 B0BK8WW5DH (waterproof workout earbuds).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BK8WW5DH", "quantity": 3}]}}
+{"agent": "cart", "task": "Add B0BK8WW5DH (workout earbuds), B0CCMPJYTZ (apple earbuds), and B0BVD25YW9 (earbud case) to cart", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0BK8WW5DH", "quantity": 1}, {"asin": "B0CCMPJYTZ", "quantity": 1}, {"asin": "B0BVD25YW9", "quantity": 1}]}}
+{"agent": "cart", "task": "Add B0BSD3QK7M (10 inch android tablet) to my cart, i need 2", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0BSD3QK7M", "quantity": 2}]}}
+{"agent": "cart", "task": "Show me what's currently in my cart", "expected_tool": "get_cart", "expected_args_subset": {}}
+{"agent": "inventory", "task": "Reserve 1 B0CCMPJYTZ (Apple Earbuds 3.5mm two pack) and 2 B0BRQ2XGH3 (Bluetooth speaker with lights).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0CCMPJYTZ", "quantity": 1}, {"asin": "B0BRQ2XGH3", "quantity": 2}]}}
+{"agent": "cart", "task": "Remove B0C43BHMSF (usb hub) from the cart", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0C43BHMSF"}}
+{"agent": "inventory", "task": "Check if B0B87L83J7 (4 camera PoE security system) is in stock.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0B87L83J7"]}}
+{"agent": "qna", "task": "Show top 5 results for USB hubs or adapters under $25", "expected_tool": "search_products", "expected_args_subset": {"max_price": 25, "top_k": 5}}
+{"agent": "cart", "task": "Remove the android tablet from the cart", "expected_tool": "get_cart", "expected_args_subset": {}}
+{"agent": "inventory", "task": "Check availability of B09Z3518KS (under cabinet mount), B0B2J5JHC8 (light bulb camera), and B09WVKFC9Z (hidden clock camera).", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09Z3518KS", "B0B2J5JHC8", "B09WVKFC9Z"]}}
+{"agent": "cart", "task": "Remove the security camera from my cart", "expected_tool": "get_cart", "expected_args_subset": {}}
+{"agent": "qna", "task": "Get reviews for B0BK8WW5DH (workout earbuds) and B09VBWBHBC (gaming earbuds) - customer wants to know which one has better reviews", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BK8WW5DH", "B09VBWBHBC"]}}
+{"agent": "inventory", "task": "The shopper wants to reserve B0828S2KMV (black leather earbud case) and B0BVD25YW9 (cucumber silicone case).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0828S2KMV", "quantity": 1}, {"asin": "B0BVD25YW9", "quantity": 1}]}}
+{"agent": "inventory", "task": "The shopper said: 'can you hold that one for me?' but no product was mentioned yet.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
+{"agent": "qna", "task": "The shopper said: 'whats a good camera for vlogging, something 4K'", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "cart", "task": "Remove B09Z3518KS (smart display mount) from my cart", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B09Z3518KS"}}
+{"agent": "qna", "task": "The shopper said: 'any good tablet options for kids'", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find security cameras under $120 that work with wifi", "expected_tool": "search_products", "expected_args_subset": {"max_price": 120}}
+{"agent": "cart", "task": "The shopper said: 'get rid of that one' but no product context available", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
+{"agent": "inventory", "task": "Stock check for B0BSD3QK7M (ZZB 10 inch tablet) and B0BGHBL86V (7 inch kids tablet).", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BSD3QK7M", "B0BGHBL86V"]}}
+{"agent": "qna", "task": "The shopper said: 'do you have any android tablets, maybe 10 inch'", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "The shopper said: 'i want that one' but didnt say which product theyre looking at. what should i help with?", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
+{"agent": "inventory", "task": "Reserve B0BXP47CVT (RGB mirror alarm clock).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BXP47CVT", "quantity": 1}]}}
+{"agent": "cart", "task": "Add 2 of B0BLBJFKNT (iphone lightning cables) and 1 B09QC795CM (wireless headphones) to cart", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0BLBJFKNT", "quantity": 2}, {"asin": "B09QC795CM", "quantity": 1}]}}
+{"agent": "qna", "task": "Get opinions on B0BKGCC145 (google nest camera) - customer wants to know if its reliable for outdoor use", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BKGCC145"]}}
+{"agent": "cart", "task": "Add B0BRQ2XGH3 (bluetooth speaker) to my cart", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0BRQ2XGH3", "quantity": 1}]}}
+{"agent": "qna", "task": "Show me 3 laptop stands or risers", "expected_tool": "search_products", "expected_args_subset": {"top_k": 3}}
+{"agent": "inventory", "task": "Reserve 2 of B0BKGCC145 (Google Nest Cam Battery) and 1 B0BGLBRT73 (TV antenna).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BKGCC145", "quantity": 2}, {"asin": "B0BGLBRT73", "quantity": 1}]}}
+{"agent": "qna", "task": "Look for TV antennas, budget around $50 max", "expected_tool": "search_products", "expected_args_subset": {"max_price": 50}}
+{"agent": "qna", "task": "Show me what people say about B0C9ZWCZ99 (ryzen laptop) - customer wants to know about performance and battery life", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0C9ZWCZ99"]}}
+{"agent": "inventory", "task": "Check stock on B0BZS5MJRP (Cat7 ethernet cable), B0BGMZKFP7 (Ethernet couplers), and B0BLBJFKNT (iPhone lightning cables).", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BZS5MJRP", "B0BGMZKFP7", "B0BLBJFKNT"]}}
+{"agent": "cart", "task": "Add B09J52P1TD (17.3 inch laptop), B0C1P4CGX3 (laptop jiggler), and B08XMNYYWR (ipad keyboard case) to my cart", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B09J52P1TD", "quantity": 1}, {"asin": "B0C1P4CGX3", "quantity": 1}, {"asin": "B08XMNYYWR", "quantity": 1}]}}
+{"agent": "cart", "task": "Add B0B51SZ6J9 (laptop riser) to the cart, quantity 1", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0B51SZ6J9", "quantity": 1}]}}
+{"agent": "inventory", "task": "Check if B0BMV2HK5M (Android TV box with keyboard) is available.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BMV2HK5M"]}}
+{"agent": "qna", "task": "The shopper said: 'do you have wireless earbuds for working out, need something waterproof'", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "inventory", "task": "Reserve B09PMG6KJ1 (earbud cleaning putty) — shopper didn't say how many.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09PMG6KJ1", "quantity": 1}]}}
+{"agent": "cart", "task": "Show me my cart", "expected_tool": "get_cart", "expected_args_subset": {}}
+{"agent": "qna", "task": "The shopper said: 'looking for a good bluetooth speaker, something portable and not too expensive'", "expected_tool": "search_products", "expected_args_subset": {}}
