@@ -4,12 +4,18 @@ from importlib.resources import files
 
 import structlog
 from jinja2 import Environment, StrictUndefined
-from langchain_core.messages import AIMessage, SystemMessage, trim_messages
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    SystemMessage,
+    ToolMessage,
+    trim_messages,
+)
 from langchain_core.messages.utils import count_tokens_approximately
 from pydantic import ValidationError
 
 from shopassist.agents.specs import SPECS
-from shopassist.agents.state import Delegate, ParentState
+from shopassist.agents.state import AgentReport, Delegate, ParentState
 from shopassist.llm.gateway import LLMGateway, call_model
 
 log = structlog.get_logger()
@@ -48,7 +54,12 @@ class Coordinator:
             strategy="last",
             start_on="human",
         )
-        messages = [self._system, SystemMessage(_render_turn_context(state)), *history]
+        messages = [
+            self._system,
+            SystemMessage(_render_products(state)),
+            *history,
+            *_delegations(turn.worker_results),
+        ]
         model = self._model if must_answer else self._model_with_delegate
         reply = await call_model(model, messages)
         # A provider safety refusal is a final answer, not an error to retry (spec §9).
@@ -85,22 +96,27 @@ def _first_delegate(reply: AIMessage) -> Delegate | None:
         return None
 
 
-def _render_turn_context(state: ParentState) -> str:
-    """What the coordinator knows beyond the conversation: products shown so far and the
-    results its agents reported for the current request.
-    """
+def _render_products(state: ParentState) -> str:
+    """The products shown so far, so the coordinator can hand their exact ASINs to agents."""
     products = [f"- {asin}: {label}" for asin, label in state.product_context.items()]
-    reports = [
-        f"{i}. {report.agent} was asked: {report.task}\n"
-        f"   {report.result.status}: {report.result.summary}"
-        for i, report in enumerate(state.turn.worker_results, start=1)
-    ]
-    return (
-        "Products shown so far (ASIN: title (price)):\n"
-        + ("\n".join(products) or "none")
-        + "\n\nAgent results for the current request:\n"
-        + ("\n".join(reports) or "none yet")
-    )
+    return "Products shown so far (ASIN: title (price)):\n" + ("\n".join(products) or "none")
+
+
+def _delegations(reports: list[AgentReport]) -> list[BaseMessage]:
+    """This turn's delegations replayed as the coordinator's own tool calls and their results.
+
+    Models read a tool result after the request as "this part is done". Reports written into a
+    system message above the conversation were not: the last thing the model saw was still the
+    shopper's request, so it delegated the same task again (an extra cart add per approval).
+    """
+    messages: list[BaseMessage] = []
+    for i, report in enumerate(reports, start=1):
+        call_id = f"delegate_{i}"
+        call = {"name": Delegate.__name__, "args": {"agent": report.agent, "task": report.task}}
+        messages.append(AIMessage("", tool_calls=[{**call, "id": call_id, "type": "tool_call"}]))
+        result = f"{report.result.status}: {report.result.summary}"
+        messages.append(ToolMessage(result, tool_call_id=call_id))
+    return messages
 
 
 def _total_tokens(reply: AIMessage) -> int:
