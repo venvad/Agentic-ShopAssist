@@ -186,6 +186,7 @@ The two misses both ask for a number of results ("give 8 options", "find 2"): th
 **Cart rules (`CartService`).**
 - Adding a product already in the cart increases its quantity; lines repeated in one call are merged first.
 - More than 20 of one product raises `Conflict` (the column's `CHECK` allows 1–20).
+- **The cart can't hold more units than the warehouses have available** (added 2026-12-06, not in the spec). `add` reads `InventoryStore.get_availability` (on hand minus other shoppers' active reservations, across all warehouses) and raises `InsufficientStock` when the cart's quantity plus the new units would exceed it; the error's `available` is how many more units fit, so the model can offer that. It's a plain read without locks: a cart isn't a promise of stock, so two shoppers may both add the last unit. Before this, a shopper could add 20 units of a product with 3 in stock, while `reserve_items` checked stock carefully for holds that never touched the cart.
 - `unit_price` is the catalog price at the time of adding.
 - Removing a product that isn't in the cart raises `NotFound`, so the model learns it.
 - Reading a cart never creates one: a user without a cart gets an empty one, and the first `add` creates the active row.

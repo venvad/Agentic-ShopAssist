@@ -2,17 +2,18 @@
 
 from collections.abc import Sequence
 
-from shopassist.domain.errors import Conflict, NotFound, NotPurchasable
+from shopassist.domain.errors import Conflict, InsufficientStock, NotFound, NotPurchasable
 from shopassist.domain.models import Cart, LineItem
-from shopassist.domain.ports import CartStore, CatalogReader
+from shopassist.domain.ports import CartStore, CatalogReader, InventoryStore
 
 MAX_QUANTITY = 20  # per product, as the cart_items CHECK constraint allows
 
 
 class CartService:
-    def __init__(self, carts: CartStore, catalog: CatalogReader) -> None:
+    def __init__(self, carts: CartStore, catalog: CatalogReader, inventory: InventoryStore) -> None:
         self._carts = carts
         self._catalog = catalog
+        self._inventory = inventory
 
     async def get(self, user_id: str) -> Cart:
         return await self._carts.get(user_id)
@@ -24,12 +25,14 @@ class CartService:
             NotFound: an ASIN isn't in the catalog.
             NotPurchasable: a product has no price.
             Conflict: a product would exceed 20 units in the cart.
+            InsufficientStock: the cart would hold more units than all warehouses have available.
         """
         requested: dict[str, int] = {}
         for item in items:
             requested[item.asin] = requested.get(item.asin, 0) + item.quantity
         products = await self._catalog.get_many(list(requested))
         in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
+        stock = await self._inventory.get_availability(list(requested))
         for asin, quantity in requested.items():
             product = products.get(asin)
             if product is None:
@@ -41,6 +44,11 @@ class CartService:
             if in_cart.get(asin, 0) + quantity > MAX_QUANTITY:
                 msg = f"the cart can hold at most {MAX_QUANTITY} of {product.title}"
                 raise Conflict(msg)
+            # A plain read, with no hold: a cart isn't a promise of stock, so two shoppers may
+            # both add the last unit. It stops carts that could never be filled.
+            available = sum(stock.get(asin, {}).values()) - in_cart.get(asin, 0)
+            if quantity > available:
+                raise InsufficientStock(asin, quantity, max(available, 0))
         prices = {
             asin: product.price for asin, product in products.items() if product.price is not None
         }
