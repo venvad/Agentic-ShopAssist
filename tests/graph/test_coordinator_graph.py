@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from shopassist.agents.coordinator import REFUSAL_ANSWER
+from shopassist.agents.coordinator import FALLBACK_ANSWER, REFUSAL_ANSWER
 from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
 from shopassist.agents.state import TurnContext
 from shopassist.config import AgentSettings
@@ -356,3 +356,46 @@ async def test_coordinator_safety_refusal_ends_with_polite_decline() -> None:
 
     assert state["turn"].answer == REFUSAL_ANSWER
     assert state["turn"].worker_results == []
+
+
+async def test_reused_tool_call_id_across_steps_still_runs_approved_call() -> None:
+    chat = _chat(
+        coordinator=[
+            delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"),
+            AIMessage("Added."),
+        ],
+        workers=[
+            tool_call_reply(tool_call("get_cart", "same-id")),
+            _add("same-id", EARBUDS.asin, quantity=1),
+            report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin]),
+        ],
+    )
+    await chat.send("Add the buds")
+
+    state = await chat.decide({"same-id": {"approved": True}})
+
+    chat.assert_script_used()
+    assert chat.carts.add_calls == 1
+    assert state["turn"].answer == "Added."
+
+
+async def test_history_trims_older_turns_but_keeps_latest_message_and_stored_state() -> None:
+    chat = _chat(
+        coordinator=[AIMessage("First answer."), AIMessage("Second answer.")],
+        settings=AgentSettings(history_tokens=10),
+    )
+    await chat.send("First question")
+    long_prompt = "x" * 200
+
+    state = await chat.send(long_prompt)
+
+    assert [m.content for m in chat.coordinator.sent[1][2:]] == [long_prompt]
+    assert len(state["messages"]) == 4
+
+
+async def test_whitespace_only_coordinator_reply_uses_fallback_answer() -> None:
+    chat = _chat(coordinator=[AIMessage("   \n  ")])
+
+    state = await chat.send("Hello")
+
+    assert state["turn"].answer == FALLBACK_ANSWER

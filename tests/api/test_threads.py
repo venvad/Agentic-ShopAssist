@@ -3,7 +3,7 @@
 import asyncio
 import json
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -144,6 +144,35 @@ async def test_a_lost_lease_ends_the_stream_with_an_error(
     assert (stream[-1]["seq"], stream[-1]["code"], stream[-1]["retryable"]) == (2, "internal", True)
     assert coordinator.stopped
     assert await api.lease_owner(thread_id) is None
+
+
+async def test_an_expired_run_does_not_clear_a_new_runs_lease(
+    make_api: MakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner_module, "HEARTBEAT_S", 0.02)
+    coordinator = SlowChatModel(replies=[AIMessage("Too late.")], delay_s=30)
+    api = await make_api(coordinator_model=coordinator)
+    thread_id = await api.new_thread()
+    run_b = uuid4()
+
+    async def take_over_expired_lease() -> None:
+        await coordinator.started.wait()
+        async with api.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE app.threads SET run_lease_until = now() - interval '1 second' "
+                "WHERE id = %s",
+                (thread_id,),
+            )
+        assert await ThreadRepository(api.pool).acquire_lease(
+            UUID(thread_id), "user:alice", run_b, LEASE_TTL
+        )
+
+    response, _ = await asyncio.gather(api.send(thread_id, "Hi"), take_over_expired_lease())
+
+    stream = events(response)
+    assert (stream[0]["type"], stream[-1]["type"]) == ("turn.started", "error")
+    assert coordinator.stopped
+    assert await api.lease_owner(thread_id) == run_b
 
 
 async def _post_then_disconnect(api: Api, thread_id: str, disconnected: asyncio.Event) -> None:

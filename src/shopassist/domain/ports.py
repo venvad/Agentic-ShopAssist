@@ -1,4 +1,4 @@
-"""Interfaces implemented by `retrieval` and `infra`, each with a real and an offline fake."""
+"""Ports implemented by `retrieval` and `infra` so `domain`, `services` and `api` stay decoupled."""
 
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta

@@ -40,13 +40,19 @@ async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AI
     """Ask a chat model (usually with tools bound) for its reply.
 
     Raises:
-        LLMUnavailableError: every deployment failed. The router has already retried and fallen
-            back by then, and litellm's errors all derive from `openai.OpenAIError`.
+        LLMUnavailableError: every deployment failed or is in cooldown. The router has already
+            retried and fallen back by then; litellm's provider errors derive from
+            `openai.OpenAIError`, and an all-in-cooldown group raises `RouterRateLimitError`
+            (a `ValueError`).
     """
     try:
         reply = await model.ainvoke(list(messages))
     except openai.OpenAIError as exc:
         raise LLMUnavailableError(str(exc)) from exc
+    except ValueError as exc:
+        if type(exc).__name__ == "RouterRateLimitError":
+            raise LLMUnavailableError(str(exc)) from exc
+        raise
     return cast("AIMessage", reply)  # chat models always reply with an AIMessage
 
 

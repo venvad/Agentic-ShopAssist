@@ -54,10 +54,11 @@ class Coordinator:
             strategy="last",
             start_on="human",
         )
+        # Keep the latest message even if it alone exceeds history_tokens (spec §10.2).
         messages = [
             self._system,
             SystemMessage(_render_products(state)),
-            *history,
+            *(history or state.messages[-1:]),
             *_delegations(turn.worker_results),
         ]
         model = self._model if must_answer else self._model_with_delegate
@@ -70,7 +71,7 @@ class Coordinator:
         elif refused:
             answer = REFUSAL_ANSWER
         else:
-            answer = reply.text or FALLBACK_ANSWER
+            answer = reply.text if reply.text.strip() else FALLBACK_ANSWER
         update = {
             "coordinator_steps": steps,
             "tokens_used": turn.tokens_used + _total_tokens(reply),

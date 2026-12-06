@@ -7,6 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from shopassist.agents.approval import ACTION_VERBS
+from shopassist.agents.runner import TOOL_SUMMARIES
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import ItemsArgs
 from shopassist.agents.worker import build_worker
@@ -133,3 +135,9 @@ def test_every_gated_tool_takes_items_the_shopper_can_review() -> None:
     for tool in gated:
         assert isinstance(tool.args_schema, type)
         assert issubclass(tool.args_schema, ItemsArgs), tool.name
+
+
+def test_every_tool_has_progress_and_approval_labels() -> None:
+    gated_names = {t.name for spec in SPECS.values() for t in spec.tools if t.requires_approval}
+    assert set(TOOL_SUMMARIES) == {tool.name for tool in TOOLS}
+    assert set(ACTION_VERBS) == gated_names

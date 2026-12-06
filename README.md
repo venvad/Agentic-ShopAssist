@@ -25,7 +25,7 @@ make audit   # dependency vulnerability audit (advisory until M8)
 make dev     # Postgres, Qdrant, the API on http://localhost:8000 and the UI on http://localhost:8501
 ```
 
-Then `curl localhost:8000/health/live` and `curl localhost:8000/health/ready`. With the stack running, `make seed` applies the migrations, loads the synthetic fixtures offline and seeds warehouse stock. If you ran the M0 stack before, recreate its database volume first (`docker compose down -v`): M1 changes how Postgres is bootstrapped. If those ports are taken, set `API_HOST_PORT`, `QDRANT_HOST_PORT` or `POSTGRES_HOST_PORT` (for example `API_HOST_PORT=8010 make dev`).
+Then `curl localhost:8000/health/live` and `curl localhost:8000/health/ready`. With the stack running, `make seed` applies the migrations, loads the synthetic fixtures offline and seeds warehouse stock. If you ran the M0 stack before, recreate its database volume first (`docker compose down -v`): M1 changes how Postgres is bootstrapped. If those ports are taken, set `API_HOST_PORT`, `UI_HOST_PORT`, `QDRANT_HOST_PORT` or `POSTGRES_HOST_PORT` (for example `API_HOST_PORT=8010 make dev`).
 
 Open http://localhost:8501 and sign in with any username (3–32 characters of `a-z`, `0-9`, `_`, `-`), a password of 8 or more characters and the access code (`AUTH__ACCESS_CODE`, `local-access` by default). The first sign-in registers the username. Offline (`LLM__FAKE=true`, the default) every message gets a fixed notice instead of an answer. To chat with the agents, set `LLM__FAKE=false` and the three API keys, and index the catalog with real embeddings (`make seed` uses fake ones). `make token USER=alice` prints a bearer token for calling the API directly.
 
@@ -46,14 +46,15 @@ Real ingestion needs only `OPENAI_API_KEY`; migrations, `alias` and `seed-invent
 
 ## Evals
 
-Datasets and cards live in [`evals/datasets/`](evals/datasets/) (`retrieval.jsonl`: 150 synthetic queries; `tool_calls.jsonl`: 41 `qna` tasks). With products ingested:
+Datasets and cards live in [`evals/datasets/`](evals/datasets/) (`retrieval.jsonl`: 150 synthetic queries; `routing.jsonl`: 60 conversations; `tool_calls.jsonl`: 81 tasks across `qna`, `cart` and `inventory`; plus frozen held-out sets for `routing` and `tool_calls`). With products ingested:
 
 ```bash
-make evals-full    # retrieval modes table + rerank latency, then tool_calls per agent
+make evals-full    # retrieval modes table + rerank latency, routing accuracy, and tool_calls per agent
 make evals-smoke   # smoke slice of every suite
 uv run python -m evals.cli run --suite-filter retrieval --collection-version 2   # score products_v2 before moving the alias
+uv run python -m evals.cli run --suite-filter routing                            # score coordinator routing only (no DB/Qdrant needed)
 uv run python -m evals.cli run --suite-filter tool_calls                         # score first-step tool choice only (no DB/Qdrant needed)
 uv run python -m evals.cli generate-seed --rows 150                              # redraft retrieval.jsonl with EVALS__SEED_MODEL
 ```
 
-Real runs need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `COHERE_API_KEY`. With `LLM__FAKE=true`, retrieval runs offline (`hybrid_rerank` equals `hybrid`) and `tool_calls` is skipped. Measured results are in [`docs/decisions.md`](docs/decisions.md) (M2, M3).
+Real runs need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `COHERE_API_KEY`. With `LLM__FAKE=true`, retrieval runs offline (`hybrid_rerank` equals `hybrid`) and `routing` and `tool_calls` are skipped. Measured results are in [`docs/decisions.md`](docs/decisions.md) (M2–M4).

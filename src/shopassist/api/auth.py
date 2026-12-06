@@ -49,6 +49,9 @@ async def login(users: UserStore, username: str, password: str) -> None:
 
 
 def issue_token(settings: AuthSettings, username: str) -> str:
+    if not username:
+        msg = "username must not be empty"
+        raise ValueError(msg)
     now = datetime.now(UTC)
     claims = {
         "sub": f"user:{username}",
@@ -75,6 +78,9 @@ def verify_token(settings: AuthSettings, token: str) -> str:
         msg = "invalid or expired token"
         raise unauthorized(msg) from exc
     user_id: str = claims["sub"]
+    if not user_id:
+        msg = "invalid or expired token"
+        raise unauthorized(msg)
     return user_id
 
 

@@ -1,10 +1,12 @@
 """The runner streams a turn of the real graph as client events, with scripted models."""
 
+import json
 from typing import Any
 
 import httpx
 import openai
 import pytest
+import structlog
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -25,6 +27,7 @@ from shopassist.agents.graph import build_graph, checkpoint_serializer
 from shopassist.agents.runner import AgentRunner
 from shopassist.config import AgentSettings
 from shopassist.llm.gateway import LLMGateway
+from shopassist.observability.logging import configure_logging
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -188,3 +191,42 @@ async def test_closing_the_stream_stops_the_graph_before_returning(
     await events.aclose()
 
     assert slow.stopped
+
+
+async def test_hallucinated_tool_name_emits_no_progress_event() -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("qna", "Find earbuds"), AIMessage("Sorry.")]
+    )
+    workers = [
+        tool_call_reply(tool_call("drop_database", "bad1")),
+        report_reply("failed", "No such tool.", []),
+    ]
+    runner, context = _runner(coordinator, workers)
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert not any(isinstance(e, ToolCalled) for e in events)
+    assert isinstance(events[-1], AnswerCompleted)
+
+
+async def test_turn_logs_carry_thread_turn_and_trace_ids(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("INFO", "test")
+    structlog.contextvars.clear_contextvars()
+    runner, context = _runner(ScriptedChatModel(replies=[ValueError("boom")]))
+
+    try:
+        events = await _collect(runner.run_turn(context, "Any earbuds?"))
+    finally:
+        structlog.contextvars.clear_contextvars()
+
+    started = events[0]
+    assert isinstance(started, TurnStarted)
+    logged = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if '"turn.failed"' in line
+    ]
+    assert len(logged) == 1
+    assert logged[0]["thread_id"] == context.thread_id
+    assert logged[0]["turn_id"] == started.turn_id
+    assert logged[0]["trace_id"] == started.trace_id

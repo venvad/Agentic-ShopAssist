@@ -6,6 +6,7 @@ as they stream in, and renders the answer with product cards next to the cart.
 Run with `streamlit run ui/app.py`; `UI__API_BASE_URL` says where the API is.
 """
 
+import re
 from collections.abc import Iterator
 
 import httpx
@@ -23,6 +24,7 @@ from shopassist.agents.events import (
     ProductCard,
     StreamEvent,
     ToolCalled,
+    TurnStarted,
 )
 from shopassist.config import Settings
 
@@ -30,6 +32,7 @@ EVENTS: TypeAdapter[StreamEvent] = TypeAdapter(Event)
 # A turn may run for 60 s, and heartbeats arrive every 15 s while it does.
 TIMEOUT = httpx.Timeout(10.0, read=90.0)
 CARDS_PER_ROW = 3
+_DOLLAR_OR_CODE = re.compile(r"(```[\s\S]*?```|`[^`\n]*`|\\\$)|\$")
 
 
 class SignedOutError(Exception):
@@ -91,20 +94,26 @@ def chat() -> None:
     st.title("Shopping assistant")
     for message in st.session_state.history:
         with st.chat_message(message["role"]):
-            st.markdown(message["text"])
+            st.markdown(escape_dollars(message["text"]))
             show_products(message.get("products", []))
     pending: PendingApproval | None = st.session_state.pending
     if pending:
         decisions = approval_form(pending)
-        if decisions is not None:  # kept until the turn ends, in case this request is refused
+        if decisions is not None:
             thread = st.session_state.thread_id
-            stream_turn(f"/v1/threads/{thread}/approvals/{pending.interrupt_id}", decisions)
+            try:
+                stream_turn(f"/v1/threads/{thread}/approvals/{pending.interrupt_id}", decisions)
+            except APIError:
+                # For example 409 approval_stale after another tab answered: sync with the server.
+                st.session_state.pending = pending_approval(thread)
+                raise
             st.rerun()
     elif text := st.chat_input("Ask about products, your cart or stock"):
-        st.session_state.history.append({"role": "user", "text": text})
         with st.chat_message("user"):
-            st.markdown(text)
-        stream_turn(f"/v1/threads/{st.session_state.thread_id}/messages", {"text": text})
+            st.markdown(escape_dollars(text))
+        stream_turn(
+            f"/v1/threads/{st.session_state.thread_id}/messages", {"text": text}, user_text=text
+        )
         st.rerun()
 
 
@@ -129,11 +138,13 @@ def pending_approval(thread_id: str) -> PendingApproval | None:
     return PendingApproval.model_validate(pending) if pending else None
 
 
-def stream_turn(path: str, body: dict[str, object]) -> None:
+def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = None) -> None:
     """Send a message or approval and follow the turn until it answers or needs approval."""
     with st.status("Working…") as status:
         for event in stream_events(path, body):
             match event:
+                case TurnStarted() if user_text is not None:
+                    st.session_state.history.append({"role": "user", "text": user_text})
                 case AgentStep(agent=agent, status="started"):
                     status.write(f"Asked the {agent} agent")
                 case ToolCalled(summary=summary):
@@ -173,7 +184,7 @@ def approval_form(pending: PendingApproval) -> dict[str, object] | None:
     with st.form("approval"):
         decisions = []
         for action in pending.actions:
-            st.markdown(f"**{action.description}**")
+            st.markdown(f"**{escape_dollars(action.description)}**")
             choice = st.radio(
                 "Decision", ["Approve", "Reject"], key=f"choice-{action.action_id}", horizontal=True
             )
@@ -197,12 +208,12 @@ def show_products(products: list[ProductCard]) -> None:
             with column.container(border=True):
                 if product.image_url:
                     st.image(product.image_url)
-                st.markdown(f"**{product.title}**")
+                st.markdown(f"**{escape_dollars(product.title)}**")
                 price = (
                     f"${product.price:.2f}" if product.price is not None else "price unavailable"
                 )
                 rating = f" · ★ {product.avg_rating:.1f}" if product.avg_rating is not None else ""
-                st.caption(price + rating)
+                st.caption(escape_dollars(price + rating))
 
 
 def show_cart(cart: CartView) -> None:
@@ -211,8 +222,9 @@ def show_cart(cart: CartView) -> None:
         st.caption("Empty")
         return
     for item in cart.items:
-        st.markdown(f"{item.quantity} × {item.title}  \n${item.unit_price:.2f} each")
-    st.markdown(f"**Total: ${cart.total:.2f}**")
+        title = escape_dollars(item.title)
+        st.markdown(f"{item.quantity} × {title}  \n\\${item.unit_price:.2f} each")
+    st.markdown(f"**Total: \\${cart.total:.2f}**")
 
 
 def call(method: str, path: str) -> httpx.Response:
@@ -240,4 +252,10 @@ def _problem_detail(response: httpx.Response) -> str:
     return detail
 
 
-main()
+def escape_dollars(text: str) -> str:
+    """Escape bare `$` so Streamlit's markdown renderer doesn't pair prices into KaTeX math."""
+    return _DOLLAR_OR_CODE.sub(lambda m: m.group(1) or r"\$", text)
+
+
+if __name__ == "__main__":
+    main()
