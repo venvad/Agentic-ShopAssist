@@ -1,7 +1,6 @@
 """Structured JSON logging to stdout."""
 
 import logging
-import sys
 
 import structlog
 
@@ -23,7 +22,7 @@ def configure_logging(level: str, version: str) -> None:
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(log_level),
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stdout),
+        logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=True,
     )
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from shopassist.config import MissingApiKeyError, Settings
+from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.domain.ports import Embedder, SparseEncoder
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
@@ -38,7 +38,7 @@ EMBEDDING_RETRIES = 3
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = _parser()
+    parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "ingest" and not args.catalog_only and args.version is None:
         parser.error("ingest needs --version N (or --catalog-only)")
@@ -46,7 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(settings.log.level, settings.app_version)
     try:
         report = asyncio.run(_run(args, settings))
-    except (CollectionNotFoundError, FileNotFoundError, MissingApiKeyError) as exc:
+    except (CollectionNotFoundError, FileNotFoundError, MissingAPIKeyError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
     # One line after the JSON log lines, so `tail -1 | jq` reads it.
@@ -54,13 +54,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="shopassist")
     commands = parser.add_subparsers(dest="command", required=True)
 
     ingest_cmd = commands.add_parser("ingest", help="load products and reviews")
     ingest_cmd.add_argument(
-        "--version", type=_version, help="index version N for products_vN/reviews_vN"
+        "--version", type=_parse_positive_int, help="index version N for products_vN/reviews_vN"
     )
     ingest_cmd.add_argument("--products", type=Path, help="defaults to DATA__PRODUCTS_PATH")
     ingest_cmd.add_argument("--reviews", type=Path, help="defaults to DATA__REVIEWS_PATH")
@@ -69,13 +69,13 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     alias_cmd = commands.add_parser("alias", help="point the aliases at version N")
-    alias_cmd.add_argument("--version", type=_version, required=True)
+    alias_cmd.add_argument("--version", type=_parse_positive_int, required=True)
 
     commands.add_parser("seed-inventory", help="seed warehouse stock for every catalog product")
     return parser
 
 
-def _version(value: str) -> int:
+def _parse_positive_int(value: str) -> int:
     version = int(value)
     if version < 1:
         msg = "must be 1 or more"
@@ -108,7 +108,7 @@ async def _run(args: argparse.Namespace, settings: Settings) -> object:
             args.version,
             products_path,
             reviews_path,
-            aliases=settings.qdrant,
+            qdrant_settings=settings.qdrant,
             review_cap=settings.ingest.max_reviews_per_product,
         )
         return asdict(report)

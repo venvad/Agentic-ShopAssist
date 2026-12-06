@@ -35,7 +35,7 @@ class RowResult:
 
 def load_rows(path: Path, limit: int | None = None) -> list[ToolCallRow]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [ToolCallRow.model_validate(json.loads(line)) for line in lines if line.strip()]
+    rows = [ToolCallRow.model_validate_json(line) for line in lines if line.strip()]
     return rows[:limit]
 
 
@@ -64,8 +64,8 @@ def args_match(calls: Sequence[ToolCall], tool: str, expected: Mapping[str, Json
     for key, want in expected.items():
         got = [args[key] for args in calls_args if key in args]
         if isinstance(want, list):
-            found = {item for value in got if isinstance(value, list) for item in value}
-            if not set(want) <= found:
+            found = [item for value in got if isinstance(value, list) for item in value]
+            if not all(item in found for item in want):
                 return False
         elif want not in got:
             return False

@@ -54,7 +54,7 @@ async def test_seed_flow_ingests_seeds_and_switches_aliases(
     assert report == {"aliases": {"products": "products_v1", "reviews": "reviews_v1"}}
 
 
-async def test_alias_to_a_missing_version_exits_with_an_error(
+async def test_alias_to_missing_version_exits_with_error(
     capsys: pytest.CaptureFixture[str], qdrant: AsyncQdrantClient
 ) -> None:
     code, _, err = await _cli(capsys, "alias", "--version", "9")
@@ -72,7 +72,7 @@ async def test_catalog_only(capsys: pytest.CaptureFixture[str], pool: Pool) -> N
     assert report["products"] == 32
 
 
-def test_ingest_without_a_version_is_a_usage_error() -> None:
+def test_ingest_without_version_is_usage_error() -> None:
     with pytest.raises(SystemExit) as exc:
         main(["ingest"])
 
@@ -96,7 +96,7 @@ async def test_alias_needs_no_database(
     assert report == {"aliases": {"products": "products_v1", "reviews": "reviews_v1"}}
 
 
-async def test_missing_input_file_exits_with_an_error(
+async def test_missing_input_file_exits_with_error(
     capsys: pytest.CaptureFixture[str], pool: Pool
 ) -> None:
     code, _, err = await _cli(capsys, "ingest", "--catalog-only", "--products", "nope.jsonl")
@@ -105,7 +105,7 @@ async def test_missing_input_file_exits_with_an_error(
     assert "nope.jsonl" in err
 
 
-async def test_real_ingest_without_an_openai_key_exits_with_an_error(
+async def test_real_ingest_without_openai_key_exits_with_error(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LLM__FAKE", "false")

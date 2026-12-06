@@ -23,7 +23,7 @@ REVIEWS_ROW = ToolCallRow(
 )
 
 
-def test_scalar_arguments_must_appear_in_a_call_to_the_expected_tool() -> None:
+def test_scalar_arguments_match_call_to_expected_tool() -> None:
     found = [tool_call("search_products", "c1", query="earbuds", max_price=25.0)]
 
     assert args_match(found, "search_products", {"max_price": 25})
@@ -41,14 +41,31 @@ def test_list_arguments_may_be_split_across_parallel_calls() -> None:
     assert score_row(split[:1], REVIEWS_ROW) == {"tool_accuracy": 1.0, "argument_match": 0.0}
 
 
-def test_a_list_argument_given_as_another_type_is_a_miss_not_a_crash() -> None:
+def test_list_of_dicts_matches_across_calls() -> None:
+    calls = [
+        tool_call("add_to_cart", "c1", items=[{"asin": "B0AAAAAAAA", "quantity": 2}]),
+        tool_call("add_to_cart", "c2", items=[{"asin": "B0BBBBBBBB", "quantity": 1}]),
+    ]
+    expected = {
+        "items": [
+            {"asin": "B0AAAAAAAA", "quantity": 2},
+            {"asin": "B0BBBBBBBB", "quantity": 1},
+        ]
+    }
+
+    assert args_match(calls, "add_to_cart", expected)
+    assert not args_match(calls[:1], "add_to_cart", expected)
+    assert not args_match(calls, "add_to_cart", {"items": ["B0AAAAAAAA"]})
+
+
+def test_non_list_value_for_list_argument_misses_without_crashing() -> None:
     for value in (None, 7, "B0AAAAAAAA"):
         found = [tool_call("search_reviews", "c1", query="q", asins=value)]
 
         assert not args_match(found, "search_reviews", {"asins": ["B0AAAAAAAA"]})
 
 
-def test_a_wrong_first_tool_scores_zero_on_both_metrics() -> None:
+def test_wrong_first_tool_scores_zero_on_both_metrics() -> None:
     wrong = [
         tool_call("search_products", "c1", query="q"),
         tool_call("search_reviews", "c2", query="q", asins=["B0AAAAAAAA", "B0BBBBBBBB"]),
@@ -58,7 +75,7 @@ def test_a_wrong_first_tool_scores_zero_on_both_metrics() -> None:
     assert score_row([], REVIEWS_ROW) == {"tool_accuracy": 0.0, "argument_match": 0.0}
 
 
-async def test_only_the_first_model_reply_is_used_and_no_tool_runs() -> None:
+async def test_evaluate_uses_first_reply_only_without_running_tools() -> None:
     first = tool_call_reply(tool_call("search_reviews", "c1", query="q", asins=["B0AAAAAAAA"]))
     model = ScriptedChatModel(replies=[first, AIMessage(content="never sent")])
     worker = build_worker(SPECS["qna"], LLMGateway({"agent-default": model}))

@@ -9,6 +9,7 @@ The build spec is in [`docs/spec.md`](docs/spec.md); it is implemented milestone
 - **M0 (skeleton):** settings, structured logging, app factory, health checks, local stack, CI lint and test jobs, plus an advisory security job.
 - **M1 (data layer):** role bootstrap and migrations, catalog and inventory repositories, dense and sparse encoders (OpenAI and fastembed BM25, with offline fakes), the `shopassist` ingestion CLI, the deterministic inventory seed and synthetic fixtures.
 - **M2 (retrieval):** hybrid search in Qdrant (dense and BM25 combined with Reciprocal Rank Fusion), Cohere reranking that falls back to the fused order on timeout or error, a query-embedding cache, `CatalogService`, and the retrieval eval with its synthetic seed dataset.
+- **M3 (LLM gateway & worker):** LiteLLM router (`OpenAI → Anthropic` fallbacks per cost tier, prompt caching), `ScriptedChatModel`, tool registry, reusable worker subgraph builder, `qna` agent spec, and the `tool_calls` eval.
 
 ## Quick start
 
@@ -39,15 +40,16 @@ uv run shopassist alias --version 2   # after ingesting and evaluating a new ver
 
 Real ingestion needs only `OPENAI_API_KEY`; migrations, `alias` and `seed-inventory` need no model keys. With `LLM__FAKE=true` the same commands run offline with deterministic fake embeddings. Each command prints a one-line JSON report.
 
-## Evaluating retrieval
+## Evals
 
-`evals/datasets/retrieval.jsonl` holds 150 synthetic queries, each labeled with the product it was written from (see its [dataset card](evals/datasets/retrieval.md)). With products ingested:
+Datasets and cards live in [`evals/datasets/`](evals/datasets/) (`retrieval.jsonl`: 150 synthetic queries; `tool_calls.jsonl`: 41 `qna` tasks). With products ingested:
 
 ```bash
-make evals-full    # dense / hybrid / hybrid_rerank table, plus Cohere latency p50/p95/p99
-make evals-smoke   # the first 50 queries
-uv run python -m evals.cli run --collection-version 2   # score products_v2 before moving the alias
-uv run python -m evals.cli generate-seed --rows 150     # redraft the dataset with EVALS__SEED_MODEL
+make evals-full    # retrieval modes table + rerank latency, then tool_calls per agent
+make evals-smoke   # smoke slice of every suite
+uv run python -m evals.cli run --suite-filter retrieval --collection-version 2   # score products_v2 before moving the alias
+uv run python -m evals.cli run --suite-filter tool_calls                         # score first-step tool choice only (no DB/Qdrant needed)
+uv run python -m evals.cli generate-seed --rows 150                              # redraft retrieval.jsonl with EVALS__SEED_MODEL
 ```
 
-Real runs need `OPENAI_API_KEY` and `COHERE_API_KEY`. With `LLM__FAKE=true` they run offline, and `hybrid_rerank` then equals `hybrid`. Measured results are in [`docs/decisions.md`](docs/decisions.md) (M2).
+Real runs need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `COHERE_API_KEY`. With `LLM__FAKE=true`, retrieval runs offline (`hybrid_rerank` equals `hybrid`) and `tool_calls` is skipped. Measured results are in [`docs/decisions.md`](docs/decisions.md) (M2, M3).

@@ -61,7 +61,7 @@ class CatalogRepository:
             return {}
         async with self._pool.connection() as conn:
             rows = await (await conn.execute(_SELECT_MANY, (list(asins),))).fetchall()
-        by_asin = {row["asin"]: _product(row) for row in rows}
+        by_asin = {row["asin"]: _to_product(row) for row in rows}
         return {asin: by_asin[asin] for asin in asins if asin in by_asin}
 
     async def list_asins(self) -> list[str]:
@@ -73,7 +73,7 @@ class CatalogRepository:
 
 
 # psycopg's dict_row factory types row values as dict[str, Any].
-def _product(row: dict[str, Any]) -> Product:
+def _to_product(row: dict[str, Any]) -> Product:
     return Product(
         asin=row["asin"],
         title=row["title"],

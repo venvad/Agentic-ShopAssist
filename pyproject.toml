@@ -100,6 +100,7 @@ source = ["shopassist"]
 
 [tool.importlinter]
 root_package = "shopassist"
+include_external_packages = true
 
 # Contracts grow with the codebase: each milestone adds the rules for the packages it creates
 # (see the import rules in docs/spec.md §3).
@@ -135,11 +136,12 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "api never imports infra, retrieval, ingestion or the composition root"
+name = "api never imports infra, retrieval, ingestion, llm or the composition root"
 type = "forbidden"
 source_modules = ["shopassist.api"]
 forbidden_modules = [
-    "shopassist.infra", "shopassist.retrieval", "shopassist.ingestion", "shopassist.main",
+    "shopassist.infra", "shopassist.retrieval", "shopassist.ingestion", "shopassist.llm",
+    "shopassist.main",
 ]
 
 [[tool.importlinter.contracts]]
@@ -201,3 +203,9 @@ forbidden_modules = [
     "shopassist.api", "shopassist.agents", "shopassist.services", "shopassist.infra",
     "shopassist.retrieval", "shopassist.ingestion", "shopassist.main",
 ]
+
+[[tool.importlinter.contracts]]
+name = "nothing in the app imports evals"
+type = "forbidden"
+source_modules = ["shopassist"]
+forbidden_modules = ["evals"]

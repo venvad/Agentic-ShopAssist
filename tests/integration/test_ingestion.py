@@ -36,7 +36,7 @@ async def _run(deps: IngestDeps, settings: Settings, version: int) -> IngestRepo
         version,
         PRODUCTS,
         REVIEWS,
-        aliases=settings.qdrant,
+        qdrant_settings=settings.qdrant,
         review_cap=settings.ingest.max_reviews_per_product,
     )
 
@@ -69,7 +69,7 @@ async def test_first_run_loads_the_review_based_product_set(
     assert await deps.catalog.get_many(["B0FIX00031", "B0FIX00032"]) == {}
 
 
-async def test_rerunning_a_version_creates_no_duplicate_points(
+async def test_rerunning_version_creates_no_duplicate_points(
     deps: IngestDeps, settings: Settings
 ) -> None:
     await _run(deps, settings, 1)
@@ -107,7 +107,7 @@ async def test_alias_switch_moves_both_aliases(
     assert (await qdrant.count("products", exact=True)).count == 30
 
 
-async def test_alias_switch_to_a_missing_version_fails(
+async def test_alias_switch_to_missing_version_fails(
     settings: Settings, qdrant: AsyncQdrantClient
 ) -> None:
     with pytest.raises(CollectionNotFoundError, match="products_v7"):
@@ -170,7 +170,7 @@ async def test_catalog_only_upserts_every_valid_product(pool: Pool) -> None:
     assert sum(report.rejected["products"].values()) == 5
 
 
-async def test_rerun_restores_a_missing_payload_index(
+async def test_rerun_restores_missing_payload_index(
     deps: IngestDeps, settings: Settings, qdrant: AsyncQdrantClient
 ) -> None:
     await _run(deps, settings, 1)

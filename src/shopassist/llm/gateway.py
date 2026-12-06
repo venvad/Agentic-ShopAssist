@@ -26,6 +26,9 @@ def create_gateway(settings: Settings) -> LLMGateway:
     Those are the groups that have fallbacks (`agent-default`, not `agent-default-claude`); the
     router moves to the fallback deployment on its own.
     """
+    if settings.llm.fake:
+        msg = "create_gateway builds real provider models; supply a fake LLMGateway offline"
+        raise ValueError(msg)
     settings.require_api_keys("OPENAI_API_KEY", "ANTHROPIC_API_KEY")
     config = yaml.safe_load(Path(settings.llm.router_config).read_text(encoding="utf-8"))
     api_keys = {"openai": settings.openai_api_key, "anthropic": settings.anthropic_api_key}

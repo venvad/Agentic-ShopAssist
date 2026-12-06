@@ -99,14 +99,33 @@ def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult 
             try:
                 reported = WorkerResult.model_validate(call["args"])
             except ValidationError:
-                # Keep the model's summary when another field (usually status) is invalid: a
-                # reply with a tool call almost never has text of its own.
-                summary = call["args"].get("summary")
-                return _text_result(summary if isinstance(summary, str) else reply.text, retrieved)
+                return _salvage_worker_result(call["args"], reply.text, retrieved)
             return _with_verified_references(reported, retrieved)
     if reply.tool_calls:
         return None
     return _text_result(reply.text, retrieved)
+
+
+def _salvage_worker_result(
+    args: dict[str, object], fallback_text: str, retrieved: list[str]
+) -> WorkerResult:
+    """Salvage a `WorkerResult` call when a field failed validation (a reply with a tool call
+    rarely carries plain text of its own).
+    """
+    raw_summary = args.get("summary")
+    summary = raw_summary if isinstance(raw_summary, str) else fallback_text
+    if not summary.strip():
+        return WorkerResult(status="failed", summary="The worker gave no answer.")
+    match args.get("status"):
+        case "done" | "needs_user_input" | "failed" as status:
+            pass
+        case _:
+            status = "done"
+    raw_refs = args.get("references")
+    refs = [r for r in raw_refs if isinstance(r, str)] if isinstance(raw_refs, list) else []
+    return _with_verified_references(
+        WorkerResult(status=status, summary=summary, references=refs), retrieved
+    )
 
 
 def _with_verified_references(result: WorkerResult, retrieved: list[str]) -> WorkerResult:

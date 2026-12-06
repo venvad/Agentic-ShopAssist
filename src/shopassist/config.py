@@ -9,14 +9,14 @@ DEFAULT_JWT_SECRET = "change-me-local-only"  # noqa: S105 - local-only default, 
 MIN_PROD_JWT_SECRET_BYTES = 32
 
 
-ApiKeyName = Literal["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COHERE_API_KEY"]
+APIKeyName = Literal["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COHERE_API_KEY"]
 
 
-class MissingApiKeyError(Exception):
+class MissingAPIKeyError(Exception):
     """A command that calls a model provider was started without that provider's key."""
 
 
-class DbSettings(BaseModel):
+class DBSettings(BaseModel):
     dsn: str = "postgresql://app:app@localhost:5432/shopassist"
     migrator_dsn: str = "postgresql://migrator:migrator@localhost:5432/shopassist"
     pool_min: int = 1
@@ -30,7 +30,7 @@ class QdrantSettings(BaseModel):
     reviews_alias: str = "reviews"
 
 
-class LlmSettings(BaseModel):
+class LLMSettings(BaseModel):
     router_config: str = "src/shopassist/llm/router.yaml"
     fake: bool = False
 
@@ -49,11 +49,11 @@ class AuthSettings(BaseModel):
     access_code: SecretStr = SecretStr("local-access")
 
 
-class UiSettings(BaseModel):
+class UISettings(BaseModel):
     api_base_url: str = "http://localhost:8000"
 
 
-class CorsSettings(BaseModel):
+class CORSSettings(BaseModel):
     allowed_origins: list[str] = ["http://localhost:8501"]
 
 
@@ -110,13 +110,13 @@ class Settings(BaseSettings):
     langsmith_project: str = "shopassist"
     langsmith_tracing: bool = False
 
-    db: DbSettings = DbSettings()
+    db: DBSettings = DBSettings()
     qdrant: QdrantSettings = QdrantSettings()
-    llm: LlmSettings = LlmSettings()
+    llm: LLMSettings = LLMSettings()
     retrieval: RetrievalSettings = RetrievalSettings()
     auth: AuthSettings = AuthSettings()
-    ui: UiSettings = UiSettings()
-    cors: CorsSettings = CorsSettings()
+    ui: UISettings = UISettings()
+    cors: CORSSettings = CORSSettings()
     limits: LimitsSettings = LimitsSettings()
     agent: AgentSettings = AgentSettings()
     ingest: IngestSettings = IngestSettings()
@@ -124,8 +124,8 @@ class Settings(BaseSettings):
     log: LogSettings = LogSettings()
     data: DataSettings = DataSettings()
 
-    def require_api_keys(self, *names: ApiKeyName) -> None:
-        """Raise `MissingApiKeyError` unless every named key (for example `OPENAI_API_KEY`) is set.
+    def require_api_keys(self, *names: APIKeyName) -> None:
+        """Raise `MissingAPIKeyError` unless every named key (for example `OPENAI_API_KEY`) is set.
 
         Called by the code that uses the providers, so migrations and Postgres- or Qdrant-only
         commands run without model keys. Nothing is required when `LLM__FAKE=true`.
@@ -140,7 +140,7 @@ class Settings(BaseSettings):
         missing = [name for name in names if not (key := keys[name]) or not key.get_secret_value()]
         if missing:
             msg = f"missing API keys (set them or LLM__FAKE=true): {', '.join(missing)}"
-            raise MissingApiKeyError(msg)
+            raise MissingAPIKeyError(msg)
 
     @model_validator(mode="after")
     def _check_prod_secrets(self) -> Self:

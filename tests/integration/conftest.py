@@ -12,7 +12,7 @@ from qdrant_client import AsyncQdrantClient
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.qdrant import QdrantContainer
 
-from shopassist.config import DbSettings, IngestSettings, LlmSettings, QdrantSettings, Settings
+from shopassist.config import DBSettings, IngestSettings, LLMSettings, QdrantSettings, Settings
 from shopassist.infra.db import Pool, create_pool
 from shopassist.infra.qdrant import create_client
 from shopassist.infra.repositories.catalog import CatalogRepository
@@ -34,14 +34,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 @dataclass(frozen=True, slots=True)
-class Dsns:
+class DSNs:
     superuser: str
     migrator: str
     app: str
 
 
 @pytest.fixture(scope="session")
-def postgres_dsns() -> Iterator[Dsns]:
+def postgres_dsns() -> Iterator[DSNs]:
     with PostgresContainer(
         POSTGRES_IMAGE,
         username="postgres",
@@ -51,7 +51,7 @@ def postgres_dsns() -> Iterator[Dsns]:
     ) as container:
         host = container.get_container_host_ip()
         port = container.get_exposed_port(5432)
-        dsns = Dsns(
+        dsns = DSNs(
             superuser=container.get_connection_url(),
             migrator=f"postgresql://migrator:migrator@{host}:{port}/shopassist",
             app=f"postgresql://app:app@{host}:{port}/shopassist",
@@ -75,18 +75,18 @@ def qdrant_url() -> Iterator[str]:
 
 
 @pytest.fixture
-def settings(postgres_dsns: Dsns, qdrant_url: str) -> Settings:
+def settings(postgres_dsns: DSNs, qdrant_url: str) -> Settings:
     return Settings(
         _env_file=None,
-        llm=LlmSettings(fake=True),
-        db=DbSettings(dsn=postgres_dsns.app, migrator_dsn=postgres_dsns.migrator),
+        llm=LLMSettings(fake=True),
+        db=DBSettings(dsn=postgres_dsns.app, migrator_dsn=postgres_dsns.migrator),
         qdrant=QdrantSettings(url=qdrant_url),
         ingest=IngestSettings(max_reviews_per_product=TEST_REVIEW_CAP),
     )
 
 
 @pytest.fixture
-async def pool(settings: Settings, postgres_dsns: Dsns) -> AsyncIterator[Pool]:
+async def pool(settings: Settings, postgres_dsns: DSNs) -> AsyncIterator[Pool]:
     async with create_pool(settings.db) as pool:
         yield pool
     # The table owner truncates; the app role may only delete.
@@ -115,6 +115,6 @@ async def indexed_fixtures(pool: Pool, qdrant: AsyncQdrantClient, settings: Sett
         1,
         FIXTURES / "products.jsonl",
         FIXTURES / "reviews.jsonl",
-        aliases=settings.qdrant,
+        qdrant_settings=settings.qdrant,
         review_cap=settings.ingest.max_reviews_per_product,
     )

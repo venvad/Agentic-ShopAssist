@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from shopassist.config import LlmSettings, Settings
+from shopassist.config import LLMSettings, Settings
 from shopassist.main import create_app
 
 
@@ -24,7 +24,7 @@ async def _hang() -> None:
 @pytest.fixture
 def app() -> FastAPI:
     # The lifespan isn't run here (no real database or Qdrant); tests set the checks directly.
-    return create_app(Settings(_env_file=None, llm=LlmSettings(fake=True)))
+    return create_app(Settings(_env_file=None, llm=LLMSettings(fake=True)))
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ async def test_ready_when_all_checks_pass(app: FastAPI, client: httpx.AsyncClien
     assert response.json() == {"status": "ok", "checks": {"postgres": "ok", "qdrant": "ok"}}
 
 
-async def test_not_ready_when_a_check_fails(app: FastAPI, client: httpx.AsyncClient) -> None:
+async def test_not_ready_when_check_fails(app: FastAPI, client: httpx.AsyncClient) -> None:
     app.state.readiness_checks = {"postgres": _fail, "qdrant": _ok}
 
     response = await client.get("/health/ready")
@@ -59,7 +59,7 @@ async def test_not_ready_when_a_check_fails(app: FastAPI, client: httpx.AsyncCli
     assert response.json()["checks"] == {"postgres": "error", "qdrant": "ok"}
 
 
-async def test_not_ready_when_a_check_times_out(app: FastAPI, client: httpx.AsyncClient) -> None:
+async def test_not_ready_when_check_times_out(app: FastAPI, client: httpx.AsyncClient) -> None:
     app.state.readiness_checks = {"postgres": _ok, "qdrant": _hang}
 
     response = await client.get("/health/ready")

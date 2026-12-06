@@ -54,5 +54,4 @@ def tool_call(name: str, call_id: str, **args: Any) -> ToolCall:
 
 
 def tool_call_reply(*tool_calls: ToolCall) -> AIMessage:
-    """A reply that asks for these tool calls."""
     return AIMessage(content="", tool_calls=list(tool_calls))

@@ -59,16 +59,17 @@ class CachedEmbedder:
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         keys = [_normalize_query(text) for text in texts]
-        missing = list(dict.fromkeys(key for key in keys if key not in self._cache))
+        resolved = {key: self._cache[key] for key in keys if key in self._cache}
+        missing = list(dict.fromkeys(key for key in keys if key not in resolved))
         if missing:
             vectors = await self._embedder.embed(missing)
-            self._cache.update(zip(missing, vectors, strict=True))
+            resolved.update(zip(missing, vectors, strict=True))
         for key in keys:
+            self._cache[key] = resolved[key]
             self._cache.move_to_end(key)
-        result = [self._cache[key] for key in keys]
         while len(self._cache) > self._max_entries:
             self._cache.popitem(last=False)
-        return result
+        return [resolved[key] for key in keys]
 
 
 class FakeEmbedder:
@@ -87,7 +88,6 @@ class FakeEmbedder:
 
 
 def hashed_vector(text: str) -> list[float]:
-    """The vector `FakeEmbedder` returns for an unscripted text."""
     vector = [0.0] * EMBEDDING_DIM
     for token in tokenize(text):
         vector[token_hash(token) % EMBEDDING_DIM] += 1.0

@@ -112,7 +112,7 @@ async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
     assert state["result"].references == [HEADPHONES.asin, EARBUDS.asin]
 
 
-async def test_step_cap_forces_a_result_with_only_worker_result_bound() -> None:
+async def test_step_cap_forces_result_with_only_worker_result_bound() -> None:
     searches = [
         tool_call_reply(tool_call("search_products", f"c{i}", query=f"earbuds {i}"))
         for i in range(QNA.max_steps)
@@ -154,7 +154,7 @@ async def test_provider_refusal_fails_the_task_as_declined() -> None:
     assert state["result"] == WorkerResult(status="failed", summary="declined", references=[])
 
 
-async def test_a_malformed_worker_result_keeps_the_reported_summary() -> None:
+async def test_malformed_worker_result_keeps_summary_and_valid_references() -> None:
     # As from a real model: the tool call carries the answer and the message has no text.
     malformed = _report("finished", "Voltix Buds Pro, $49.99.", [EARBUDS.asin])
 
@@ -165,11 +165,29 @@ async def test_a_malformed_worker_result_keeps_the_reported_summary() -> None:
     assert state["result"] == WorkerResult(
         status="done",
         summary="Voltix Buds Pro, $49.99.",
-        references=[EARBUDS.asin, HEADPHONES.asin],
+        references=[EARBUDS.asin],
     )
 
 
-async def test_a_reply_with_no_answer_at_all_fails_the_task() -> None:
+async def test_malformed_worker_result_preserves_needs_user_input_status() -> None:
+    malformed = tool_call_reply(
+        tool_call(
+            "WorkerResult",
+            "result",
+            status="needs_user_input",
+            summary="Which size?",
+            references=None,
+        )
+    )
+
+    state, _ = await _run([malformed])
+
+    assert state["result"] == WorkerResult(
+        status="needs_user_input", summary="Which size?", references=[]
+    )
+
+
+async def test_empty_reply_fails_task() -> None:
     state, _ = await _run([AIMessage(content="")])
 
     assert state["result"] == WorkerResult(

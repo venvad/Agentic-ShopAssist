@@ -42,7 +42,7 @@ def _retriever(
     )
 
 
-async def test_finds_a_product_by_exact_model_number(
+async def test_finds_product_by_exact_model_number(
     qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
     asins = await _retriever(qdrant, settings).search_products("PD-65")
@@ -50,7 +50,7 @@ async def test_finds_a_product_by_exact_model_number(
     assert asins[0] == CHARGER
 
 
-async def test_finds_a_product_by_a_paraphrase_that_shares_words(
+async def test_finds_product_by_paraphrase_with_shared_words(
     qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
     asins = await _retriever(qdrant, settings).search_products("gigabit switch with 8 ports")
@@ -58,7 +58,7 @@ async def test_finds_a_product_by_a_paraphrase_that_shares_words(
     assert asins[0] == SWITCH
 
 
-async def test_finds_a_product_by_a_paraphrase_with_no_shared_words(
+async def test_finds_product_by_paraphrase_without_shared_words(
     qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
     query = "quieter flights, calmer commute"  # no word appears in any fixture product
@@ -72,7 +72,7 @@ async def test_finds_a_product_by_a_paraphrase_with_no_shared_words(
     assert asins[0] == HEADPHONES
 
 
-async def test_finds_unpriced_products_only_without_a_price_limit(
+async def test_finds_unpriced_products_only_without_price_limit(
     qdrant: AsyncQdrantClient, settings: Settings
 ) -> None:
     retriever = _retriever(qdrant, settings)

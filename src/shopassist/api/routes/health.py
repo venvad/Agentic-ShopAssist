@@ -17,7 +17,6 @@ log = structlog.get_logger()
 
 @router.get("/live")
 async def live() -> dict[str, str]:
-    """The process is up and serving requests."""
     return {"status": "ok"}
 
 
