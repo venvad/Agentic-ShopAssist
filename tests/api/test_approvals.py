@@ -39,6 +39,8 @@ async def test_approving_finishes_the_turn_and_adds_to_the_cart(make_api: MakeAp
     response = await api.decide(thread_id, request["interrupt_id"], APPROVE)
 
     assert thread.json()["pending_approval"]["interrupt_id"] == request["interrupt_id"]
+    # The paused turn has no answer yet; the reports and tool calls never join the conversation.
+    assert thread.json()["messages"] == [{"role": "user", "text": "Add the Voltix Buds Pro"}]
     stream = events(response)
     assert [e["type"] for e in stream] == [
         "turn.started",

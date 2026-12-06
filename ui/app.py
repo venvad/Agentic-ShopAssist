@@ -18,6 +18,7 @@ from shopassist.agents.events import (
     AnswerCompleted,
     ApprovalRequired,
     CartView,
+    ChatMessage,
     ErrorEvent,
     Event,
     PendingApproval,
@@ -86,8 +87,11 @@ def sign_in() -> None:
 def chat() -> None:
     if "thread_id" not in st.session_state:
         open_thread(st.query_params.get("thread"))
+    # Every widget click reruns this script, but only a turn changes the cart (stream_turn).
+    if "cart" not in st.session_state:
+        st.session_state.cart = CartView.model_validate(call("GET", "/v1/cart").json())
     with st.sidebar:
-        show_cart(CartView.model_validate(call("GET", "/v1/cart").json()))
+        show_cart(st.session_state.cart)
         if st.button("New conversation"):
             open_thread(None)
             st.rerun()
@@ -119,27 +123,41 @@ def chat() -> None:
 
 def open_thread(thread_id: str | None) -> None:
     """Continue a thread (after a page reload, from the URL), or start a new one."""
+    history: list[dict[str, object]] = []
     pending = None
     if thread_id:
         try:
-            pending = pending_approval(thread_id)
+            history, pending = thread_state(thread_id)
         except APIError:
             thread_id = None  # gone, or someone else's: start afresh
     if not thread_id:
         thread_id = call("POST", "/v1/threads").json()["thread_id"]
     st.session_state.thread_id = thread_id
-    st.session_state.history = []
+    st.session_state.history = history
     st.session_state.pending = pending
     st.query_params["thread"] = thread_id
 
 
+def thread_state(thread_id: str) -> tuple[list[dict[str, object]], PendingApproval | None]:
+    """The thread's messages as chat history, and the approval its turn waits on, if any.
+
+    Past answers come back without their product cards, which the server doesn't keep.
+    """
+    body = call("GET", f"/v1/threads/{thread_id}").json()
+    history = [ChatMessage.model_validate(m).model_dump() for m in body["messages"]]
+    pending = body["pending_approval"]
+    return history, PendingApproval.model_validate(pending) if pending else None
+
+
 def pending_approval(thread_id: str) -> PendingApproval | None:
-    pending = call("GET", f"/v1/threads/{thread_id}").json()["pending_approval"]
-    return PendingApproval.model_validate(pending) if pending else None
+    return thread_state(thread_id)[1]
 
 
 def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = None) -> None:
     """Send a message or approval and follow the turn until it answers or needs approval."""
+    # However the turn ends (an error, a dropped connection), the next run fetches the cart
+    # again, unless `answer.completed` brings it.
+    st.session_state.pop("cart", None)
     with st.status("Working…") as status:
         for event in stream_events(path, body):
             match event:
@@ -154,8 +172,9 @@ def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = N
                         interrupt_id=interrupt_id, turn_id=turn_id, actions=actions
                     )
                     status.update(label="Waiting for your approval", state="complete")
-                case AnswerCompleted(answer=answer, products=products):
+                case AnswerCompleted(answer=answer, products=products, cart=cart):
                     st.session_state.pending = None
+                    st.session_state.cart = cart
                     st.session_state.history.append(
                         {"role": "assistant", "text": answer, "products": products}
                     )

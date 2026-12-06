@@ -9,7 +9,7 @@ import anyio
 import structlog
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
-from langgraph.types import Command, Interrupt
+from langgraph.types import Command, Interrupt, StateSnapshot
 
 from shopassist.agents.approval import ApprovalRequest, Decision
 from shopassist.agents.context import RequestContext
@@ -18,6 +18,7 @@ from shopassist.agents.events import (
     AnswerCompleted,
     ApprovalRequired,
     CartView,
+    ChatMessage,
     ErrorCode,
     ErrorEvent,
     Heartbeat,
@@ -149,15 +150,19 @@ class AgentRunner:
 
     async def pending_approval(self, ctx: RequestContext) -> PendingApproval | None:
         """The approval the thread's turn is paused on, if any."""
+        return _pending_approval(await self._graph.aget_state(ctx.to_config()))
+
+    async def thread_state(
+        self, ctx: RequestContext
+    ) -> tuple[list[ChatMessage], PendingApproval | None]:
+        """The conversation so far and the approval its turn is paused on, from one state read."""
         state = await self._graph.aget_state(ctx.to_config())
-        if not state.interrupts:
-            return None
-        interrupt = state.interrupts[0]
-        turn: TurnContext = state.values["turn"]
-        request = ApprovalRequest.model_validate(interrupt.value)
-        return PendingApproval(
-            interrupt_id=interrupt.id, turn_id=turn.turn_id, actions=request.actions
-        )
+        # The parent graph stores only the shopper's messages and final answers (state.py).
+        messages = [
+            ChatMessage(role="user" if isinstance(m, HumanMessage) else "assistant", text=m.text)
+            for m in state.values.get("messages", [])
+        ]
+        return messages, _pending_approval(state)
 
     async def _stream(
         self, ctx: RequestContext, graph_input: GraphInput, events: EventTranslator
@@ -227,3 +232,12 @@ class AgentRunner:
             products=[ProductCard.from_product(p) for p in products.values()],
             cart=CartView.from_cart(cart),
         )
+
+
+def _pending_approval(state: StateSnapshot) -> PendingApproval | None:
+    if not state.interrupts:
+        return None
+    interrupt = state.interrupts[0]
+    turn: TurnContext = state.values["turn"]
+    request = ApprovalRequest.model_validate(interrupt.value)
+    return PendingApproval(interrupt_id=interrupt.id, turn_id=turn.turn_id, actions=request.actions)
