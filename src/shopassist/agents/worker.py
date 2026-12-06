@@ -61,7 +61,7 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         result = _result_if_finished(reply, state.retrieved_asins)
         return {
             "scratchpad": [reply],
-            "result": result or _text_result(reply, state.retrieved_asins),
+            "result": result or _text_result(reply.text, state.retrieved_asins),
         }
 
     def after_llm(state: WorkerState) -> str:
@@ -97,26 +97,29 @@ def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult 
             try:
                 reported = WorkerResult.model_validate(call["args"])
             except ValidationError:
-                return _text_result(reply, retrieved)
+                # Keep the model's summary when another field (usually status) is invalid: a
+                # reply with a tool call almost never has text of its own.
+                summary = call["args"].get("summary")
+                return _text_result(summary if isinstance(summary, str) else reply.text, retrieved)
             return _with_verified_references(reported, retrieved)
     if reply.tool_calls:
         return None
-    return _text_result(reply, retrieved)
+    return _text_result(reply.text, retrieved)
 
 
 def _with_verified_references(result: WorkerResult, retrieved: list[str]) -> WorkerResult:
     """Keep only references a tool actually returned, so the model can't cite made-up ASINs."""
-    references = [asin for asin in result.references if asin in retrieved]
+    references = list(dict.fromkeys(asin for asin in result.references if asin in retrieved))
     if not references and result.status == "done":
         references = retrieved[:FALLBACK_REFERENCES]
     return result.model_copy(update={"references": references})
 
 
-def _text_result(reply: AIMessage, retrieved: list[str]) -> WorkerResult:
-    """Treat a plain-text reply as the answer, citing the products the tools returned."""
-    return WorkerResult(
-        status="done", summary=reply.text, references=retrieved[:FALLBACK_REFERENCES]
-    )
+def _text_result(summary: str, retrieved: list[str]) -> WorkerResult:
+    """Treat text as the answer, citing the products the tools returned. No text is a failure."""
+    if not summary.strip():
+        return WorkerResult(status="failed", summary="The worker gave no answer.")
+    return WorkerResult(status="done", summary=summary, references=retrieved[:FALLBACK_REFERENCES])
 
 
 def _latest_ai_message(messages: list[AnyMessage]) -> AIMessage:

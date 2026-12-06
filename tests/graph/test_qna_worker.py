@@ -43,11 +43,11 @@ def _report(status: str, summary: str, references: list[str]) -> AIMessage:
     return calls(tool_call("WorkerResult", "result", **args))
 
 
-async def test_reported_references_are_limited_to_retrieved_products() -> None:
+async def test_reported_references_are_limited_to_retrieved_products_once_each() -> None:
     state, model = await _run(
         [
             calls(tool_call("search_products", "c1", query="wireless earbuds")),
-            _report("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin, "B0MADEUP01"]),
+            _report("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin, "B0MADEUP01", EARBUDS.asin]),
         ]
     )
 
@@ -154,9 +154,9 @@ async def test_provider_refusal_fails_the_task_as_declined() -> None:
     assert state["result"] == WorkerResult(status="failed", summary="declined", references=[])
 
 
-async def test_a_malformed_worker_result_is_read_as_a_plain_text_answer() -> None:
-    malformed = _report("finished", "Voltix Buds Pro", [])
-    malformed.content = "Voltix Buds Pro, $49.99."
+async def test_a_malformed_worker_result_keeps_the_reported_summary() -> None:
+    # As from a real model: the tool call carries the answer and the message has no text.
+    malformed = _report("finished", "Voltix Buds Pro, $49.99.", [EARBUDS.asin])
 
     state, _ = await _run([calls(tool_call("search_products", "c1", query="buds")), malformed])
 
@@ -164,4 +164,12 @@ async def test_a_malformed_worker_result_is_read_as_a_plain_text_answer() -> Non
         status="done",
         summary="Voltix Buds Pro, $49.99.",
         references=[EARBUDS.asin, HEADPHONES.asin],
+    )
+
+
+async def test_a_reply_with_no_answer_at_all_fails_the_task() -> None:
+    state, _ = await _run([AIMessage(content="")])
+
+    assert state["result"] == WorkerResult(
+        status="failed", summary="The worker gave no answer.", references=[]
     )

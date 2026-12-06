@@ -41,6 +41,13 @@ def test_list_arguments_may_be_split_across_parallel_calls() -> None:
     assert score_row(split[:1], REVIEWS_ROW) == {"tool_accuracy": 1.0, "argument_match": 0.0}
 
 
+def test_a_list_argument_given_as_another_type_is_a_miss_not_a_crash() -> None:
+    for value in (None, 7, "B0AAAAAAAA"):
+        found = [tool_call("search_reviews", "c1", query="q", asins=value)]
+
+        assert not args_match(found, "search_reviews", {"asins": ["B0AAAAAAAA"]})
+
+
 def test_a_wrong_first_tool_scores_zero_on_both_metrics() -> None:
     wrong = [
         tool_call("search_products", "c1", query="q"),

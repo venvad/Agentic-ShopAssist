@@ -57,13 +57,15 @@ def args_match(calls: Sequence[ToolCall], tool: str, expected: Mapping[str, Json
     """Whether the calls to `tool` contain every expected argument.
 
     A list argument may be split over parallel calls (two `search_reviews` calls with one ASIN
-    each match `asins: [a, b]`), so lists are compared as sets across the calls.
+    each match `asins: [a, b]`), so lists are compared as sets across the calls. The arguments
+    are the model's raw output, not yet validated, so a non-list value simply doesn't match.
     """
     calls_args = [call["args"] for call in calls if call["name"] == tool]
     for key, want in expected.items():
         got = [args[key] for args in calls_args if key in args]
         if isinstance(want, list):
-            if not set(want) <= {item for value in got for item in value}:
+            found = {item for value in got if isinstance(value, list) for item in value}
+            if not set(want) <= found:
                 return False
         elif want not in got:
             return False

@@ -49,3 +49,11 @@ def test_no_sampling_or_thinking_parameters_reach_claude() -> None:
     assert len(claude) == 3
     assert all(not {"temperature", "thinking", "reasoning_effort"} & p.keys() for p in claude)
     assert create_gateway(SETTINGS).chat("agent-default")._default_params["temperature"] is None
+
+
+def test_claude_deployments_cache_the_system_prompt() -> None:
+    claude = [d["litellm_params"] for d in _deployments() if "claude" in d["model_name"]]
+
+    assert {str(p.get("cache_control_injection_points")) for p in claude} == {
+        "[{'location': 'message', 'role': 'system'}]"
+    }
