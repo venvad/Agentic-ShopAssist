@@ -32,7 +32,7 @@ class ThreadService:
         return thread
 
     async def count_turn(self, user_id: str) -> None:
-        """Count a message or an approval against the user's per-minute and per-day limits.
+        """Count a message against the user's per-minute and per-day limits.
 
         Raises:
             RateLimited: a limit is exceeded; `retry_after_s` says when its window resets.
