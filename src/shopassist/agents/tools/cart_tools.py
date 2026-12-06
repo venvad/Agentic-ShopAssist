@@ -11,6 +11,12 @@ from shopassist.domain.models import Cart, LineItem
 
 class RemoveFromCartArgs(BaseModel):
     asin: str = Field(min_length=1, description="ASIN of the product to remove.")
+    quantity: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description="How many units to remove; omit it to remove the product entirely.",
+    )
 
 
 @tool(response_format="content_and_artifact")
@@ -37,13 +43,17 @@ async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[st
 
 
 @tool(args_schema=RemoveFromCartArgs, response_format="content_and_artifact")
-async def remove_from_cart(asin: str, config: RunnableConfig) -> tuple[str, ToolArtifact]:
-    """Remove a product from the shopper's cart, whatever its quantity.
+async def remove_from_cart(
+    asin: str, config: RunnableConfig, quantity: int | None = None
+) -> tuple[str, ToolArtifact]:
+    """Remove some units of a product from the shopper's cart, or the product entirely.
 
-    Example: remove_from_cart(asin="B0EXAMPLE1")
+    Removing as many units as the cart holds, or more, removes the product.
+
+    Example: remove_from_cart(asin="B0EXAMPLE1", quantity=1)
     """
     context = RequestContext.from_config(config)
-    return _format_cart(await context.carts.remove(context.user_id, asin))
+    return _format_cart(await context.carts.remove(context.user_id, asin, quantity))
 
 
 def _format_cart(cart: Cart) -> tuple[str, ToolArtifact]:

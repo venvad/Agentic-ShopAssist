@@ -48,9 +48,11 @@ class CartService:
         await self._carts.add(user_id, lines, prices)
         return await self._carts.get(user_id)
 
-    async def remove(self, user_id: str, asin: str) -> Cart:
-        """Remove a product's line from the cart. Raises `NotFound` if it isn't in the cart."""
-        if not await self._carts.remove(user_id, asin):
+    async def remove(self, user_id: str, asin: str, quantity: int | None = None) -> Cart:
+        """Remove some units of a product, or all of them when `quantity` is None or covers
+        what the cart holds. Raises `NotFound` if the product isn't in the cart.
+        """
+        if not await self._carts.remove(user_id, asin, quantity):
             msg = f"{asin} is not in the cart"
             raise NotFound(msg)
         return await self._carts.get(user_id)

@@ -64,8 +64,10 @@ class CartStore(Protocol):
         """Add items to the active cart (creating it), increasing the quantity of existing lines."""
         ...
 
-    async def remove(self, user_id: str, asin: str) -> bool:
-        """Remove a product's line from the active cart; False if it wasn't there."""
+    async def remove(self, user_id: str, asin: str, quantity: int | None) -> bool:
+        """Remove `quantity` units of a product from the active cart, or its whole line when
+        `quantity` is None or at least what the cart holds. False if it wasn't in the cart.
+        """
         ...
 
 

@@ -64,10 +64,39 @@ async def test_removing_a_line_reports_whether_it_was_there(pool: Pool) -> None:
     carts = CartRepository(pool)
     await carts.add("user:alice", [LineItem(EARBUDS.asin, 1)], PRICES)
 
-    assert await carts.remove("user:alice", EARBUDS.asin) is True
-    assert await carts.remove("user:alice", EARBUDS.asin) is False
+    assert await carts.remove("user:alice", EARBUDS.asin, None) is True
+    assert await carts.remove("user:alice", EARBUDS.asin, None) is False
+    assert await carts.remove("user:alice", EARBUDS.asin, 1) is False
     assert (await carts.get("user:alice")).items == ()
     assert (await carts.get("user:nobody")).items == ()
+
+
+@pytest.mark.parametrize(
+    ("quantity", "left"),
+    [(2, [(EARBUDS.asin, 1)]), (3, []), (5, []), (None, [])],
+    ids=["some", "exactly-all", "more-than-held", "unspecified"],
+)
+async def test_removing_units_reduces_the_line_until_none_are_left(
+    pool: Pool, quantity: int | None, left: list[tuple[str, int]]
+) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 3)], PRICES)
+
+    assert await carts.remove("user:alice", EARBUDS.asin, quantity) is True
+    assert [(i.asin, i.quantity) for i in (await carts.get("user:alice")).items] == left
+
+
+async def test_the_remove_tool_takes_a_quantity(pool: Pool) -> None:
+    await _seed(pool)
+    config = _context(pool).to_config()
+    add = tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 3}])
+    await run_tool(CART_TOOLS, add, config)
+
+    remove = tool_call("remove_from_cart", "r1", asin=EARBUDS.asin, quantity=2)
+    message = await run_tool(CART_TOOLS, remove, config)
+
+    assert message.content == f"[{EARBUDS.asin}] Voltix Buds Pro × 1 @ $49.99\nTotal: $49.99"
 
 
 async def test_cart_tool_lines_carry_the_asins_in_their_artifact(pool: Pool) -> None:

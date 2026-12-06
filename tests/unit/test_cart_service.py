@@ -53,6 +53,18 @@ async def test_unknown_and_unpriced_products_are_refused() -> None:
     assert (await service.get(USER)).items == ()
 
 
+async def test_removing_some_units_keeps_the_rest_and_too_many_removes_the_product() -> None:
+    service = _service()
+    await service.add(USER, [LineItem(EARBUDS.asin, 3)])
+
+    reduced = await service.remove(USER, EARBUDS.asin, quantity=2)
+    emptied = await service.remove(USER, EARBUDS.asin, quantity=5)
+
+    assert [(i.asin, i.quantity) for i in reduced.items] == [(EARBUDS.asin, 1)]
+    assert reduced.total == Decimal("49.99")
+    assert emptied.items == ()
+
+
 async def test_removing_a_product_not_in_the_cart_is_not_found() -> None:
     service = _service()
     await service.add(USER, [LineItem(EARBUDS.asin, 1)])

@@ -72,8 +72,16 @@ class FakeCartStore:
             quantity = lines.get(item.asin, (0, Decimal(0)))[0] + item.quantity
             lines[item.asin] = (quantity, unit_prices[item.asin])
 
-    async def remove(self, user_id: str, asin: str) -> bool:
-        return self.lines.get(user_id, {}).pop(asin, None) is not None
+    async def remove(self, user_id: str, asin: str, quantity: int | None) -> bool:
+        lines = self.lines.get(user_id, {})
+        if asin not in lines:
+            return False
+        held, price = lines[asin]
+        if quantity is not None and quantity < held:
+            lines[asin] = (held - quantity, price)
+        else:
+            del lines[asin]
+        return True
 
 
 class FakeInventoryStore:
