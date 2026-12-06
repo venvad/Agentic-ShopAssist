@@ -25,6 +25,10 @@ PROMPT = "coordinator.v1"
 MAX_STEPS = 6  # the last step must answer: it gets no tools
 FALLBACK_ANSWER = "Sorry, I couldn't complete that request. Please try again."
 REFUSAL_ANSWER = "Sorry, I can't help with that request."
+EVIDENCE_HEADER = (
+    "Search results behind this report, for exact prices, ratings, specs and review details. "
+    "Recommend only the products the report names:"
+)
 
 
 class Coordinator:
@@ -116,6 +120,10 @@ def _delegations(reports: list[AgentReport]) -> list[BaseMessage]:
         call = {"name": Delegate.__name__, "args": {"agent": report.agent, "task": report.task}}
         messages.append(AIMessage("", tool_calls=[{**call, "id": call_id, "type": "tool_call"}]))
         result = f"{report.result.status}: {report.result.summary}"
+        if report.evidence:
+            # In the tool result, not a system message: it stays paired with the delegation that
+            # found it, and the cached prefix (system prompt, products, history) doesn't change.
+            result += "\n\n" + "\n".join([EVIDENCE_HEADER, *report.evidence])
         messages.append(ToolMessage(result, tool_call_id=call_id))
     return messages
 

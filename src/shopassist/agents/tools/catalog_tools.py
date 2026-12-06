@@ -1,5 +1,8 @@
 """Product and review search tools (spec §10.5). Docstrings and field descriptions are prompts."""
 
+import re
+from collections.abc import Collection, Sequence
+
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
@@ -10,6 +13,7 @@ from shopassist.domain.models import Product, ReviewSnippet
 
 SNIPPET_CHARS = 200
 REVIEW_CHARS = 300
+_ENTRY_START = re.compile(r"\n(?=\[)")  # each product or review line begins with `[asin]`
 
 
 class SearchProductsArgs(BaseModel):
@@ -72,12 +76,24 @@ def format_product(product: Product) -> str:
     )
     # Many products have no description; their feature list says what they are instead.
     about = product.description or "; ".join(product.features)
-    header = f"[{product.asin}] {product.title} | {price} | {rating}"
+    header = f"[{product.asin}] {_one_line(product.title)} | {price} | {rating}"
     return f"{header}\n  {_one_line(about)[:SNIPPET_CHARS]}" if about else header
 
 
 def format_review(review: ReviewSnippet) -> str:
     return f"[{review.asin}] ★{review.rating:g}: {_one_line(review.text)[:REVIEW_CHARS]}"
+
+
+def entries_about(outputs: Sequence[str], asins: Collection[str]) -> list[str]:
+    """The products and reviews in search tool outputs that are about `asins`, each once.
+
+    Reads what `format_product` and `format_review` write: an entry starts with `[asin]`, and a
+    product's indented description line belongs to it.
+    """
+    entries = (entry for output in outputs for entry in _ENTRY_START.split(output))
+    return list(
+        dict.fromkeys(e for e in entries if e.startswith("[") and e[1 : e.find("]")] in asins)
+    )
 
 
 def _one_line(text: str) -> str:

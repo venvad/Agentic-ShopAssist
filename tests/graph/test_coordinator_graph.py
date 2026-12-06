@@ -12,9 +12,15 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from shopassist.agents.coordinator import FALLBACK_ANSWER, REFUSAL_ANSWER
-from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
-from shopassist.agents.state import TurnContext
+from shopassist.agents.coordinator import EVIDENCE_HEADER, FALLBACK_ANSWER, REFUSAL_ANSWER
+from shopassist.agents.graph import (
+    EVIDENCE_CHARS,
+    ParentGraph,
+    _evidence,
+    build_graph,
+    checkpoint_serializer,
+)
+from shopassist.agents.state import TurnContext, WorkerResult
 from shopassist.config import AgentSettings
 from shopassist.domain.errors import LLMUnavailableError
 from shopassist.llm.gateway import LLMGateway
@@ -121,7 +127,36 @@ async def test_question_is_delegated_to_qna_and_answered_from_its_result() -> No
     ]
     assert isinstance(report, ToolMessage)
     assert report.tool_call_id == delegation.tool_calls[0]["id"]
-    assert report.content == "done: Voltix Buds Pro, $49.99"
+    # The search also found the headphones, but qna didn't pick them: the coordinator only
+    # gets the raw results for the products the report names.
+    assert report.content == (
+        f"done: Voltix Buds Pro, $49.99\n\n{EVIDENCE_HEADER}\n"
+        "[B0EAR00001] Voltix Buds Pro | $49.99 | ★4.5 (120)\n  Bluetooth 5.3; 30 hour battery"
+    )
+
+
+async def test_a_report_that_needs_the_shoppers_input_carries_no_search_results() -> None:
+    question = "Do you want in-ear or over-ear?"
+    chat = _chat(
+        coordinator=[delegate_reply("qna", "Find headphones"), AIMessage(question)],
+        workers=[_search(), report_reply("needs_user_input", question, [EARBUDS.asin])],
+    )
+
+    await chat.send("Headphones?")
+
+    report = chat.coordinator.sent[1][-1]
+    assert isinstance(report, ToolMessage)
+    assert report.content == f"needs_user_input: {question}"
+
+
+def test_search_results_for_the_coordinator_are_capped() -> None:
+    entry = "[B0EAR00001] " + "x" * 1000
+    many = [f"{entry}{i}" for i in range(8)]
+    done = WorkerResult(status="done", summary="Buds", references=[EARBUDS.asin])
+
+    kept = _evidence(done, ["\n".join(many)])
+
+    assert kept == many[: EVIDENCE_CHARS // 1014]
 
 
 async def test_plain_text_worker_finish_cites_retrieved_products_only() -> None:
