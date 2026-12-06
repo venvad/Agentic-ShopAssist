@@ -33,3 +33,23 @@ class LLMUnavailableError(DomainError):
     """Every model deployment failed, fallbacks included."""
 
     code = "llm_unavailable"
+
+
+class ApprovalStale(DomainError):  # noqa: N818
+    """The approval answers an interrupt the thread is no longer waiting on."""
+
+    code = "approval_stale"
+
+
+class ThreadBusy(DomainError):  # noqa: N818
+    """Another run holds the thread's lease."""
+
+    code = "thread_busy"
+
+
+class RateLimited(DomainError):  # noqa: N818
+    code = "rate_limited"
+
+    def __init__(self, retry_after_s: int) -> None:
+        super().__init__(f"too many requests; retry in {retry_after_s} s")
+        self.retry_after_s = retry_after_s

@@ -1,0 +1,243 @@
+"""Streamlit chat client for the shopping assistant API (spec §16).
+
+A thin client: it signs in, sends messages, shows the turn's progress and approval requests
+as they stream in, and renders the answer with product cards next to the cart.
+
+Run with `streamlit run ui/app.py`; `UI__API_BASE_URL` says where the API is.
+"""
+
+from collections.abc import Iterator
+
+import httpx
+import streamlit as st
+from pydantic import TypeAdapter
+
+from shopassist.agents.events import (
+    AgentStep,
+    AnswerCompleted,
+    ApprovalRequired,
+    CartView,
+    ErrorEvent,
+    Event,
+    PendingApproval,
+    ProductCard,
+    StreamEvent,
+    ToolCalled,
+)
+from shopassist.config import Settings
+
+EVENTS: TypeAdapter[StreamEvent] = TypeAdapter(Event)
+# A turn may run for 60 s, and heartbeats arrive every 15 s while it does.
+TIMEOUT = httpx.Timeout(10.0, read=90.0)
+CARDS_PER_ROW = 3
+
+
+class SignedOutError(Exception):
+    """The API rejected the token (expired, or the server's key changed)."""
+
+
+class APIError(Exception):
+    """The API answered with a problem+json error; the message is its `detail`."""
+
+
+@st.cache_resource
+def api() -> httpx.Client:
+    return httpx.Client(base_url=Settings().ui.api_base_url, timeout=TIMEOUT)
+
+
+def main() -> None:
+    st.set_page_config(page_title="Shopping assistant", page_icon="🛒")
+    try:
+        if "token" in st.session_state:
+            chat()
+        else:
+            sign_in()
+    except SignedOutError:
+        # Forget everything, as the next sign-in may be someone else. The thread stays in the
+        # URL, so the same shopper gets it back; anyone else gets a 404 and a new thread.
+        st.session_state.clear()
+        st.rerun()
+    except APIError as exc:
+        st.error(str(exc))
+    except httpx.HTTPError:  # the API is down, or the connection dropped mid-turn
+        st.error("Can't reach the shopping assistant right now. Please try again.")
+
+
+def sign_in() -> None:
+    st.title("Shopping assistant")
+    with st.form("sign_in"):
+        username = st.text_input("Username", help="3-32 characters: a-z, 0-9, _ or -")
+        password = st.text_input("Password", type="password", help="8 characters or more")
+        access_code = st.text_input("Access code", type="password")
+        if not st.form_submit_button("Sign in"):
+            return
+    body = {"username": username, "password": password, "access_code": access_code}
+    response = api().post("/v1/auth/token", json=body)
+    if response.is_error:
+        st.error(_problem_detail(response))
+        return
+    st.session_state.token = response.json()["access_token"]
+    st.rerun()
+
+
+def chat() -> None:
+    if "thread_id" not in st.session_state:
+        open_thread(st.query_params.get("thread"))
+    with st.sidebar:
+        show_cart(CartView.model_validate(call("GET", "/v1/cart").json()))
+        if st.button("New conversation"):
+            open_thread(None)
+            st.rerun()
+    st.title("Shopping assistant")
+    for message in st.session_state.history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["text"])
+            show_products(message.get("products", []))
+    pending: PendingApproval | None = st.session_state.pending
+    if pending:
+        decisions = approval_form(pending)
+        if decisions is not None:  # kept until the turn ends, in case this request is refused
+            thread = st.session_state.thread_id
+            stream_turn(f"/v1/threads/{thread}/approvals/{pending.interrupt_id}", decisions)
+            st.rerun()
+    elif text := st.chat_input("Ask about products, your cart or stock"):
+        st.session_state.history.append({"role": "user", "text": text})
+        with st.chat_message("user"):
+            st.markdown(text)
+        stream_turn(f"/v1/threads/{st.session_state.thread_id}/messages", {"text": text})
+        st.rerun()
+
+
+def open_thread(thread_id: str | None) -> None:
+    """Continue a thread (after a page reload, from the URL), or start a new one."""
+    pending = None
+    if thread_id:
+        try:
+            pending = pending_approval(thread_id)
+        except APIError:
+            thread_id = None  # gone, or someone else's: start afresh
+    if not thread_id:
+        thread_id = call("POST", "/v1/threads").json()["thread_id"]
+    st.session_state.thread_id = thread_id
+    st.session_state.history = []
+    st.session_state.pending = pending
+    st.query_params["thread"] = thread_id
+
+
+def pending_approval(thread_id: str) -> PendingApproval | None:
+    pending = call("GET", f"/v1/threads/{thread_id}").json()["pending_approval"]
+    return PendingApproval.model_validate(pending) if pending else None
+
+
+def stream_turn(path: str, body: dict[str, object]) -> None:
+    """Send a message or approval and follow the turn until it answers or needs approval."""
+    with st.status("Working…") as status:
+        for event in stream_events(path, body):
+            match event:
+                case AgentStep(agent=agent, status="started"):
+                    status.write(f"Asked the {agent} agent")
+                case ToolCalled(summary=summary):
+                    status.write(f"{summary}…")
+                case ApprovalRequired(interrupt_id=interrupt_id, turn_id=turn_id, actions=actions):
+                    st.session_state.pending = PendingApproval(
+                        interrupt_id=interrupt_id, turn_id=turn_id, actions=actions
+                    )
+                    status.update(label="Waiting for your approval", state="complete")
+                case AnswerCompleted(answer=answer, products=products):
+                    st.session_state.pending = None
+                    st.session_state.history.append(
+                        {"role": "assistant", "text": answer, "products": products}
+                    )
+                    status.update(label="Done", state="complete")
+                case ErrorEvent(message=message):
+                    # The turn may have failed before or after it used the approval; ask.
+                    st.session_state.pending = pending_approval(st.session_state.thread_id)
+                    st.session_state.history.append({"role": "assistant", "text": message})
+                    status.update(label="Failed", state="error")
+
+
+def stream_events(path: str, body: dict[str, object]) -> Iterator[StreamEvent]:
+    """Parse the server-sent events of a turn; each `data:` line holds one whole event."""
+    with api().stream("POST", path, json=body, headers=_auth()) as response:
+        if response.is_error:
+            response.read()
+            _raise_for_problem(response)
+        for line in response.iter_lines():
+            if line.startswith("data: "):
+                yield EVENTS.validate_json(line.removeprefix("data: "))
+
+
+def approval_form(pending: PendingApproval) -> dict[str, object] | None:
+    """Ask for a decision on every proposed action; the request body once submitted."""
+    st.info("The assistant needs your approval to continue.")
+    with st.form("approval"):
+        decisions = []
+        for action in pending.actions:
+            st.markdown(f"**{action.description}**")
+            choice = st.radio(
+                "Decision", ["Approve", "Reject"], key=f"choice-{action.action_id}", horizontal=True
+            )
+            comment = st.text_input("Comment (optional)", key=f"comment-{action.action_id}")
+            decisions.append(
+                {
+                    "action_id": action.action_id,
+                    "approved": choice == "Approve",
+                    "comment": comment or None,
+                }
+            )
+        if not st.form_submit_button("Send"):
+            return None
+    return {"decisions": decisions}
+
+
+def show_products(products: list[ProductCard]) -> None:
+    for start in range(0, len(products), CARDS_PER_ROW):
+        row = products[start : start + CARDS_PER_ROW]
+        for column, product in zip(st.columns(CARDS_PER_ROW), row, strict=False):
+            with column.container(border=True):
+                if product.image_url:
+                    st.image(product.image_url)
+                st.markdown(f"**{product.title}**")
+                price = (
+                    f"${product.price:.2f}" if product.price is not None else "price unavailable"
+                )
+                rating = f" · ★ {product.avg_rating:.1f}" if product.avg_rating is not None else ""
+                st.caption(price + rating)
+
+
+def show_cart(cart: CartView) -> None:
+    st.header("Your cart")
+    if not cart.items:
+        st.caption("Empty")
+        return
+    for item in cart.items:
+        st.markdown(f"{item.quantity} × {item.title}  \n${item.unit_price:.2f} each")
+    st.markdown(f"**Total: ${cart.total:.2f}**")
+
+
+def call(method: str, path: str) -> httpx.Response:
+    response = api().request(method, path, headers=_auth())
+    _raise_for_problem(response)
+    return response
+
+
+def _auth() -> dict[str, str]:
+    return {"Authorization": f"Bearer {st.session_state.token}"}
+
+
+def _raise_for_problem(response: httpx.Response) -> None:
+    if response.status_code == httpx.codes.UNAUTHORIZED:
+        raise SignedOutError
+    if response.is_error:
+        raise APIError(_problem_detail(response))
+
+
+def _problem_detail(response: httpx.Response) -> str:
+    try:
+        detail: str = response.json()["detail"]
+    except ValueError, KeyError:
+        return f"The assistant's server answered {response.status_code}."
+    return detail
+
+
+main()

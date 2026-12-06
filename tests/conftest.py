@@ -1,4 +1,7 @@
-"""Postgres and Qdrant in testcontainers, bootstrapped and migrated exactly as in compose."""
+"""Postgres and Qdrant in testcontainers, bootstrapped and migrated exactly as in compose.
+
+The containers start only for tests that use them, which are marked `integration`.
+"""
 
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
@@ -20,16 +23,19 @@ from shopassist.ingestion.pipeline import IngestDeps, ingest
 from shopassist.retrieval.embedder import FakeEmbedder
 from shopassist.retrieval.sparse import FakeSparseEncoder
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 POSTGRES_IMAGE = "postgres:16-alpine"  # same images as compose.yaml
 QDRANT_IMAGE = "qdrant/qdrant:v1.20.0"
 TEST_REVIEW_CAP = 8  # below the 12 reviews fixture product B0FIX00001 has
 FIXTURES = ROOT / "tests" / "fixtures"
 
 
+CONTAINER_FIXTURES = {"postgres_dsns", "qdrant_url"}
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
-        if Path(item.fspath).is_relative_to(Path(__file__).parent):
+        if CONTAINER_FIXTURES & set(getattr(item, "fixturenames", ())):
             item.add_marker(pytest.mark.integration)
 
 
@@ -93,7 +99,8 @@ async def pool(settings: Settings, postgres_dsns: DSNs) -> AsyncIterator[Pool]:
     with psycopg.connect(postgres_dsns.migrator, autocommit=True) as conn:
         conn.execute(
             "TRUNCATE catalog.products, inventory.warehouses, inventory.stock, "
-            "inventory.reservations, commerce.carts, commerce.cart_items CASCADE"
+            "inventory.reservations, commerce.carts, commerce.cart_items, app.users, "
+            "app.threads, app.rate_limits CASCADE"
         )
 
 

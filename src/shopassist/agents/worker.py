@@ -10,6 +10,7 @@ from importlib.resources import files
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
@@ -59,6 +60,9 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
             for call in _latest_ai_message(state.scratchpad).tool_calls
             if call["id"] not in answered
         ]
+        write = get_stream_writer()
+        for call in calls:
+            write({"agent": spec.name, "tool": call["name"]})  # progress for the client
         observations = await asyncio.gather(*(run_tool(tools, call, config) for call in calls))
         found = [asin for message in observations for asin in message.artifact["asins"]]
         snippets = [m.text for m in observations if m.name in SEARCH_TOOLS and m.status != "error"]

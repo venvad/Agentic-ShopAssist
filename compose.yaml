@@ -47,6 +47,17 @@ services:
       qdrant:
         condition: service_started
 
+  ui:
+    build:
+      context: .
+      dockerfile: docker/ui.Dockerfile
+    environment:
+      UI__API_BASE_URL: http://api:8000
+    ports:
+      - "${UI_HOST_PORT:-8501}:8501"
+    depends_on:
+      - api
+
 volumes:
   postgres-data:
   qdrant-data:

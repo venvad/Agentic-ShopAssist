@@ -250,3 +250,66 @@ The first-run scores (routing 0.900, cart 0.300, inventory 0.700) are the least 
 - `inventory.v1.jinja` now states "If only the quantity is missing, reserve 1 unit", matching `cart.v1.jinja` and the labeling rule.
 - Per the freeze rule, **`routing_holdout.jsonl` and `tool_calls_holdout.jsonl` are now spent**: they are not re-quoted as fresh held-out numbers after these prompt edits. Real traces collected in M5 and exported via `pull-traces` in M7 will become the next clean reference set.
 - `evals/evaluators/routing.py` now checks an optional `expected_asins` field against `Delegate.task` (requiring every expected ASIN and forbidding other ASINs from `product_context`) and reports `asin_handoff`, populated on the 12 follow-up `cart`/`inventory` rows in `routing.jsonl`.
+
+## M5
+
+**The event models live in `agents/events.py`, not `api/events.py`.** The runner (in `agents`) yields them, and `agents` may not import `api` (§3). The API encodes them and the UI validates against them, so one set of models defines the stream. `PendingApproval`, `ProductCard` and `CartView` live there too: `GET /v1/threads/{id}` and `GET /v1/cart` return the same shapes the stream carries.
+
+**SSE is written by hand on a plain `StreamingResponse`**, not FastAPI's `EventSourceResponse`. The pre-stream checks (404, 409, 422, 429) must fail with a real status before any byte is streamed, so each route runs them and only then returns the response. Heartbeats are typed events with `seq` and `turn_id` that also renew the lease, not SSE comments. `api/sse.py` holds the encoder (`event: <type>\ndata: <json>\n\n`) and the wrapper that renews the lease on each heartbeat and releases it in `finally`. If a renewal fails (the lease was taken, or the database didn't answer), that heartbeat is replaced by `error{internal, retryable}` with the same `seq`, and the stream ends: another request may own the thread now.
+
+**The graph runs in its own task.** `AgentRunner` starts `graph.astream(...)` in a task that puts chunks on a queue, and reads the queue with a 15 s timeout. A timeout sends a `heartbeat`, so the heartbeat comes after 15 s without another event rather than on a fixed clock. That is enough for the lease: a turn ends within 60 s, and the lease lasts 90 s. The 60 s `asyncio.timeout` wraps the stream inside that task, so it never spans a `yield` of the async generator. Closing the stream (the client went away, or the lease was lost) cancels the task, and the graph with it. The runner waits for the task to finish before it returns, so the lease is released only after the graph has stopped, and a checkpoint still being written can't land in the next turn. Uvicorn reports ASGI spec 2.3, so Starlette watches for `http.disconnect` and cancels the response through an anyio cancel scope. That scope cancels every later `await` in the task, which `asyncio.shield` doesn't prevent, so both the wait for the graph and the lease release run under `anyio.CancelScope(shield=True)`. An API test drives the app over raw ASGI, hangs up mid-turn, and checks both are done when the response ends.
+
+**What the stream shows** (pinned by `tests/graph/test_runner.py`):
+- `agent.step{started}` comes from the coordinator's update that sets `turn.pending`, and `finished` from the worker node's update.
+- `tool.call` comes from `execute_tools`, which writes `{agent, tool}` to LangGraph's stream writer. The summary is a fixed phrase per tool (`Searching the catalog`); arguments never reach the client.
+- `approval.required` comes from the `__interrupt__` update at the root namespace. The same update also arrives from the worker's namespace, and the translator ignores everything from a worker's namespace except custom chunks.
+- A resumed turn keeps its `turn_id`. It starts with `turn.started` (a new run, with its own `trace_id`) but sends no second `agent.step{started}`.
+- `trace_id` is a fresh UUID passed as the run's `run_id`; it becomes the LangSmith root run ID once tracing arrives in M7.
+- `error.code` has no `search_unavailable`, and `SearchUnavailable` doesn't exist: a failed search already reaches the model as an `ERROR[internal]` tool observation, so nothing would raise it.
+
+**Approval checks happen in the route, in the spec's order**: thread ownership (404), then the pending interrupt from `AgentRunner.pending_approval` (409 `approval_stale`), the action set (422), the turn limit (429) and the lease (409 `thread_busy`). A duplicate approval can slip between the interrupt check and the lease once the first one has finished. LangGraph then treats `Command(resume=...)` on a thread with no interrupt as a no-op (checked with the scripted graph: no node or model runs), so the late request only repeats the last answer. That race isn't worth a second check under the lease.
+
+**`GET /v1/threads/{id}` returns `pending_approval` with its `interrupt_id`** (`{interrupt_id, turn_id, actions}`). Without the ID, a client that reloads mid-approval couldn't answer it. `turn_id` names the paused turn; the approval route passes it to `AgentRunner.resume`, so resuming needs no second state read before the stream starts.
+
+**A new turn's graph input is `ParentState(messages=[...], turn=...)`, not a dict.** LangGraph's stubs accept only the state type or a `Command`. The model's default `product_context={}` goes through the `merge_cap_20` reducer, which keeps the thread's entries, so it behaves like the spec's two-key dict.
+
+**Auth.**
+- `api/auth.py` holds plain functions: `login`, `issue_token`, `verify_token`, and the `current_user` dependency. There is no `TokenVerifier` Protocol, because there is one implementation (HS256); an external identity provider would add the second.
+- Argon2 hashing and verification run in `asyncio.to_thread`.
+- An insert that loses a registration race is re-verified against the winner's hash.
+- `iss`, `aud`, `exp` and `sub` are required claims.
+- `LoginRateLimiter` takes a clock so its window can be tested without waiting.
+- The local default `AUTH__JWT_SECRET` is shorter than PyJWT recommends, so the tests filter its `InsecureKeyLengthWarning`; prod already refuses that key at startup.
+
+**Turn limits.** The bucket key is `{user_id}:{minute|day}` (for example `user:alice:minute`). The window start and `Retry-After` both come from the database clock in the same upsert. Messages and approvals both count.
+
+**Errors.** `api/errors.py` maps domain error codes to statuses. A `DomainError` with any other code (for example `llm_unavailable`, which normally ends a stream as an event) is re-raised, and like any other unexpected exception it becomes a 500 `internal` with no detail, so provider messages never reach the client. Starlette sends that 500 from outside every middleware, so it carries no request ID or CORS headers, and then re-raises it for the server to log. `HTTPException` and request validation errors become problem+json too, with codes such as `unauthorized` and `invalid_request`. The upper bound on message text is `LIMITS__MAX_MESSAGE_CHARS`, checked in the route so the setting is the only source; the 16 KB body limit is FastAPI's `max_body_size` (hence `fastapi>=0.165`). A body that grows past the limit while being read gets a problem+json 413. A request whose `Content-Length` is already over the limit gets Starlette's plain-text 413 instead, because that check runs before our handlers and its response is fixed. Making it problem+json would mean writing our own limiter, which isn't worth it for a request no legitimate client sends; both cases are pinned by tests.
+
+**Offline mode runs the whole app.** With `LLM__FAKE=true`, `offline_gateway()` serves `OfflineChatModel`, which answers every turn with a fixed notice to set real keys. Sign-in, threads, SSE and the UI then work with no keys, but no agent runs. `ScriptedChatModel` stays a test fake: queued replies make no sense for an interactive app.
+
+**Wiring.**
+- The lifespan opens the pool, Qdrant and the search providers, creates `AsyncPostgresSaver(pool, serde=checkpoint_serializer())` and calls `setup()`. Startup therefore needs Postgres (compose waits for it to be healthy).
+- It then calls `build_dependencies(settings, pool, qdrant, providers, graph)`.
+- `create_app(settings, gateway=None)` takes scripted models in tests.
+- `search_providers` moved from `evals/cli.py` to `main.py`, because the app needed a third copy; the eval CLI now uses it.
+- `api/deps.py` defines `AppDeps`, because `api` may not import `main`.
+- The API's import contract is split. `api` still may not reach `infra`, `retrieval` or `main` even indirectly, but it may reach `llm` indirectly through `agents`.
+
+**Tests.**
+- The container fixtures moved to `tests/conftest.py`. The `integration` marker now goes on every test that uses them, not on a directory.
+- API tests run the real app, lifespan included, on the containers through `app.router.lifespan_context`, so `asgi-lifespan` isn't needed. They script the models and seed one product.
+- `SlowChatModel` (a `ScriptedChatModel` that waits before replying) drives the timeout, heartbeat and disconnect tests.
+
+**UI.**
+- `ui/app.py` is one Streamlit file, type-checked with the rest. Its client code (sign-in, re-sign-in on 401, SSE parsing) sits next to the views.
+- The thread ID is kept in the URL (`?thread=`), so a reload signs in again and restores a pending approval from `GET /v1/threads/{id}`. Chat history lives only in the browser session; the API has no endpoint to list messages.
+- Thumbs and comments arrive with `/v1/feedback` in M7.
+- `docker/ui.Dockerfile` and a compose `ui` service ship now; M8 hardens both images.
+- Streamlit is in its own `ui` dependency group. `[tool.uv] default-groups = ["dev", "ui"]` keeps local and CI syncs complete, and the images use `--no-default-groups` (plus `--group ui` for the UI), so the API image carries no Streamlit.
+- `make token USER=alice` prints a bearer token for curl.
+
+**New dependencies.**
+- `pyjwt`: HS256 tokens.
+- `argon2-cffi`: password hashes. Both are named by the spec.
+- `streamlit` (`ui` group): the UI.
+- `anyio`: already installed with Starlette; declared because the runner and `api/sse.py` use its shielded cancel scope.

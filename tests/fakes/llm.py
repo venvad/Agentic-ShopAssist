@@ -1,5 +1,6 @@
-"""A chat model that replies from a script, for offline graph tests."""
+"""Chat models that reply from a script, for offline graph and API tests."""
 
+import asyncio
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -53,6 +54,24 @@ class ScriptedChatModel(BaseChatModel):
     ) -> Runnable[LanguageModelInput, AIMessage]:
         formatted = [convert_to_openai_tool(tool) for tool in tools]
         return self.bind(tools=formatted, tool_choice=tool_choice, **kwargs)
+
+
+class SlowChatModel(ScriptedChatModel):
+    """Waits `delay_s` before each scripted reply; a cancelled call uses up no reply."""
+
+    delay_s: float
+    stopped: bool = False  # set once a cancelled call has finished unwinding
+
+    async def _agenerate(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> ChatResult:
+        try:
+            await asyncio.sleep(self.delay_s)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)  # like a real client closing its connection
+            self.stopped = True
+            raise
+        return self._generate(messages, *args, **kwargs)
 
 
 def tool_call(name: str, call_id: str, **args: Any) -> ToolCall:

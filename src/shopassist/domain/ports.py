@@ -3,16 +3,19 @@
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Literal, Protocol
+from uuid import UUID
 
 from shopassist.domain.models import (
     Allocation,
     Cart,
     LineItem,
     Product,
+    RateWindow,
     Reservation,
     ReviewSnippet,
     SparseVector,
+    Thread,
 )
 
 
@@ -80,4 +83,41 @@ class InventoryStore(Protocol):
         ttl: timedelta,
     ) -> list[Reservation]:
         """Reserve every line or nothing; a repeated key returns the original reservations."""
+        ...
+
+
+class ThreadStore(Protocol):
+    async def create(self, thread_id: UUID, user_id: str) -> Thread: ...
+
+    async def get(self, thread_id: UUID) -> Thread | None: ...
+
+    async def acquire_lease(
+        self, thread_id: UUID, user_id: str, owner: UUID, ttl: timedelta
+    ) -> bool:
+        """Take the run lease unless an unexpired one is held; False if it is."""
+        ...
+
+    async def renew_lease(self, thread_id: UUID, owner: UUID, ttl: timedelta) -> bool:
+        """Extend the lease if `owner` still holds it; False if it was lost."""
+        ...
+
+    async def release_lease(self, thread_id: UUID, owner: UUID) -> None:
+        """Clear the lease only if `owner` still holds it."""
+        ...
+
+
+class UserStore(Protocol):
+    async def get_password_hash(self, username: str) -> str | None: ...
+
+    async def create(self, username: str, password_hash: str) -> bool:
+        """Register a user; False if the username was already taken."""
+        ...
+
+
+type RateUnit = Literal["minute", "day"]  # the length of a rate-limit window
+
+
+class RateLimitStore(Protocol):
+    async def hit(self, bucket_key: str, unit: RateUnit) -> RateWindow:
+        """Count one request in the bucket's current window."""
         ...
