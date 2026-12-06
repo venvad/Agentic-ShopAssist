@@ -1,6 +1,9 @@
+from pathlib import Path
+
+import pytest
 from langchain_core.messages import AIMessage
 
-from evals.cli import TOOL_CALLS_DATASET
+from evals.cli import HOLDOUT_SUITES, TOOL_CALLS_DATASET
 from evals.evaluators.tool_calls import (
     ToolCallRow,
     args_match,
@@ -89,8 +92,9 @@ async def test_evaluate_uses_first_reply_only_without_running_tools() -> None:
     assert 'expected search_reviews {"asins": ["B0AAAAAAAA", "B0BBBBBBBB"]}' in report
 
 
-def test_every_dataset_row_names_a_real_tool_and_real_arguments() -> None:
-    rows = load_rows(TOOL_CALLS_DATASET)
+@pytest.mark.parametrize("dataset", [TOOL_CALLS_DATASET, HOLDOUT_SUITES["tool_calls_holdout"]])
+def test_every_dataset_row_names_a_real_tool_and_real_arguments(dataset: Path) -> None:
+    rows = load_rows(dataset)
 
     for row in rows:
         schemas = {t.name: t.tool.tool_call_schema for t in SPECS[row.agent].tools}

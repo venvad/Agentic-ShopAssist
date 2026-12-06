@@ -1,7 +1,9 @@
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage
 
+from evals.cli import HOLDOUT_SUITES, ROUTING_DATASET
 from evals.evaluators.routing import (
     ChatMessage,
     ExpectedRoute,
@@ -16,8 +18,6 @@ from shopassist.config import AgentSettings
 from shopassist.llm.gateway import LLMGateway
 from tests.fakes.llm import ScriptedChatModel, delegate_reply
 
-DATASET = Path(__file__).resolve().parents[2] / "evals" / "datasets" / "routing.jsonl"
-
 
 def _row(text: str, action: str, agent: str | None = None) -> RoutingRow:
     expected = ExpectedRoute.model_validate({"action": action, "agent": agent})
@@ -26,7 +26,7 @@ def _row(text: str, action: str, agent: str | None = None) -> RoutingRow:
 
 async def test_first_decision_reads_the_coordinators_choice_and_runs_nothing_else() -> None:
     coordinator = ScriptedChatModel(
-        replies=[delegate_reply("cart", "Show the cart"), AIMessage("Hi!")]
+        replies=[delegate_reply("cart", "Add 1 of B0CHRG0001 to the cart"), AIMessage("Hi!")]
     )
     # An empty script fails the test if any worker runs.
     workers = ScriptedChatModel(replies=[])
@@ -40,13 +40,40 @@ async def test_first_decision_reads_the_coordinators_choice_and_runs_nothing_els
         ],
         product_context={"B0CHRG0001": "Anker PowerCore ($21.99)"},
         expected=ExpectedRoute(action="delegate", agent="cart"),
+        expected_asins=["B0CHRG0001"],
     )
 
-    assert await first_decision(graph, follow_up) == "delegate:cart"
-    assert await first_decision(graph, _row("Hi", "answer")) == "answer"
+    assert await first_decision(graph, follow_up) == (
+        "delegate:cart",
+        "Add 1 of B0CHRG0001 to the cart",
+    )
+    assert await first_decision(graph, _row("Hi", "answer")) == ("answer", None)
     sent = coordinator.sent[0]
     assert "B0CHRG0001: Anker PowerCore ($21.99)" in str(sent[1].content)
     assert [m.content for m in sent[2:]] == [m.content for m in follow_up.messages]
+
+
+def test_asin_handoff_checks_resolved_asins_and_reports_misses() -> None:
+    row = RoutingRow(
+        messages=[ChatMessage(role="user", content="Reserve the cheaper one")],
+        product_context={"B0MICE0001": "Logitech ($39.99)", "B0MICE0002": "Microsoft ($24.99)"},
+        expected=ExpectedRoute(action="delegate", agent="inventory"),
+        expected_asins=["B0MICE0002"],
+    )
+    matched = RowResult(row, "delegate:inventory", "Reserve 1 of B0MICE0002")
+    missing_asin = RowResult(row, "delegate:inventory", "Reserve the Microsoft mouse")
+    extra_asin = RowResult(row, "delegate:inventory", "Reserve B0MICE0002 or B0MICE0001")
+    wrong_route = RowResult(row, "delegate:qna", "Check B0MICE0002")
+
+    assert matched.asins_matched is True
+    assert missing_asin.asins_matched is False
+    assert extra_asin.asins_matched is False
+    assert wrong_route.asins_matched is False
+    assert RowResult(_row("hi", "answer"), "answer").asins_matched is None
+
+    report = format_report([matched, missing_asin])
+    assert "asin_handoff: 0.500 (2 rows)" in report
+    assert "expected ASINs ['B0MICE0002'] in task, got 'Reserve the Microsoft mouse'" in report
 
 
 def test_report_has_accuracy_per_label_scores_confusion_and_misses() -> None:
@@ -66,9 +93,18 @@ def test_report_has_accuracy_per_label_scores_confusion_and_misses() -> None:
     assert "- my cart\n  expected delegate:cart, got delegate:qna" in report
 
 
-def test_dataset_rows_load_and_end_with_the_shopper() -> None:
-    rows = load_rows(DATASET)
+@pytest.mark.parametrize("dataset", [ROUTING_DATASET, HOLDOUT_SUITES["routing_holdout"]])
+def test_dataset_rows_load_and_end_with_the_shopper(dataset: Path) -> None:
+    rows = load_rows(dataset)
 
     assert len(rows) >= 60
     assert all(row.messages[-1].role == "user" for row in rows)
     assert all((row.expected.agent is None) == (row.expected.action == "answer") for row in rows)
+    assert all(
+        not row.expected_asins
+        or (
+            row.expected.action == "delegate"
+            and set(row.expected_asins) <= row.product_context.keys()
+        )
+        for row in rows
+    )
