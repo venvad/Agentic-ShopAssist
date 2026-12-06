@@ -85,8 +85,8 @@ def _add(call_id: str, asin: str, quantity: int = 1) -> AIMessage:
     )
 
 
-def _turn_context(sent: list[Any]) -> str:
-    """The per-turn context block the coordinator was sent (its second system message)."""
+def _products(sent: list[Any]) -> str:
+    """The products-shown block the coordinator was sent (its second system message)."""
     return str(sent[1].content)
 
 
@@ -111,10 +111,17 @@ async def test_question_is_delegated_to_qna_and_answered_from_its_result() -> No
     assert turn.references == [EARBUDS.asin]
     assert turn.retrieved_contexts[0].startswith("[B0EAR00001] Voltix Buds Pro")
     assert state["product_context"] == {EARBUDS.asin: "Voltix Buds Pro ($49.99)"}
-    # The coordinator's second call sees what it asked and what qna reported.
-    context = _turn_context(chat.coordinator.sent[1])
-    assert "qna was asked: Find wireless earbuds" in context
-    assert "done: Voltix Buds Pro, $49.99" in context
+    # The coordinator's second call ends with its delegation and qna's report, after the
+    # question, so the model reads the question as handled rather than delegating it again.
+    *_, question, delegation, report = chat.coordinator.sent[1]
+    assert question.content == "Any good wireless earbuds?"
+    assert isinstance(delegation, AIMessage)
+    assert [(c["name"], c["args"]) for c in delegation.tool_calls] == [
+        ("Delegate", {"agent": "qna", "task": "Find wireless earbuds"})
+    ]
+    assert isinstance(report, ToolMessage)
+    assert report.tool_call_id == delegation.tool_calls[0]["id"]
+    assert report.content == "done: Voltix Buds Pro, $49.99"
 
 
 async def test_plain_text_worker_finish_cites_retrieved_products_only() -> None:
@@ -161,7 +168,7 @@ async def test_coordinator_chains_qna_then_cart() -> None:
     chat.assert_script_used()
     assert [r.agent for r in state["turn"].worker_results] == ["qna", "cart"]
     # Routing to cart, the coordinator already knows the product qna found.
-    assert f"- {EARBUDS.asin}: Voltix Buds Pro ($49.99)" in _turn_context(chat.coordinator.sent[1])
+    assert f"- {EARBUDS.asin}: Voltix Buds Pro ($49.99)" in _products(chat.coordinator.sent[1])
     assert state["turn"].coordinator_steps == 3
 
 
@@ -187,7 +194,7 @@ async def test_follow_up_turn_resolves_product_from_context_without_qna() -> Non
     state = (await chat.graph.aget_state(chat.config)).values
 
     chat.assert_script_used()
-    assert "Voltix Buds Pro ($49.99)" in _turn_context(chat.coordinator.sent[2])
+    assert "Voltix Buds Pro ($49.99)" in _products(chat.coordinator.sent[2])
     turn = state["turn"]
     assert turn.turn_id != first["turn"].turn_id
     assert [r.agent for r in turn.worker_results] == ["cart"]  # per-turn data was reset
