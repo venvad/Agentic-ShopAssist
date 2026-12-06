@@ -23,7 +23,7 @@ class SparseEncoder(Protocol):
 
 
 class SearchIndex(Protocol):
-    async def search_products(self, query: str, max_price: float | None) -> list[str]:
+    async def search_products(self, query: str, max_price: float | None = None) -> list[str]:
         """Return the ASINs of the best-matching products, best first."""
         ...
 
@@ -33,8 +33,8 @@ class SearchIndex(Protocol):
 
 
 class Reranker(Protocol):
-    async def rerank(self, query: str, documents: Sequence[str], top_n: int) -> list[int]:
-        """Return the indices of the `top_n` documents most relevant to `query`, best first."""
+    async def rerank(self, query: str, documents: Sequence[str], top_k: int) -> list[int]:
+        """Return the indices of the `top_k` documents most relevant to `query`, best first."""
         ...
 
 

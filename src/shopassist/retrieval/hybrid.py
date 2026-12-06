@@ -28,17 +28,18 @@ class QdrantHybridRetriever:
         client: AsyncQdrantClient,
         embedder: Embedder,
         sparse: SparseEncoder,
-        collections: tuple[str, str],
+        products_collection: str,
+        reviews_collection: str,
         candidates: int,
     ) -> None:
-        """`collections` is `(products, reviews)`: alias or collection names."""
         self._client = client
         self._embedder = embedder
         self._sparse = sparse
-        self._products, self._reviews = collections
+        self._products = products_collection
+        self._reviews = reviews_collection
         self._candidates = candidates
 
-    async def search_products(self, query: str, max_price: float | None) -> list[str]:
+    async def search_products(self, query: str, max_price: float | None = None) -> list[str]:
         # Unpriced products have no `price` field, so a price filter excludes them.
         price_filter = (
             None

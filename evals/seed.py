@@ -46,14 +46,14 @@ async def draft_retrieval_rows(
     """
     asins = random.Random(SAMPLE_SEED).sample(await catalog.list_asins(), count)  # noqa: S311 - sampling, not security
     products = await catalog.get_many(asins)
-    limit = asyncio.Semaphore(CONCURRENCY)
+    semaphore = asyncio.Semaphore(CONCURRENCY)
 
     async def draft(product: Product, style: str) -> RetrievalRow:
-        async with limit:
+        async with semaphore:
             response = await client.responses.parse(
                 model=model.removeprefix("openai/"),  # the OpenAI SDK wants the bare model name
                 instructions=INSTRUCTIONS,
-                input=_describe(product, style),
+                input=_format_prompt(product, style),
                 text_format=_DraftedQuery,
                 reasoning={"effort": "high"},
             )
@@ -70,7 +70,7 @@ async def draft_retrieval_rows(
     )
 
 
-def _describe(product: Product, style: str) -> str:
+def _format_prompt(product: Product, style: str) -> str:
     return (
         f"Title: {product.title}\n"
         f"Category: {product.category or 'unknown'}\n"

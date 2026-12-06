@@ -27,5 +27,6 @@ async def test_retrieval_eval_prints_a_row_per_search_mode(
     ]
     # Both queries name their product exactly, so every mode ranks it first.
     assert all(" | 1.000 | 1.000 | 0.200 | 1.000 | 1.000 |" in line for line in table[1:])
-    assert "collection: products" in report
+    expected_collection = f"products_v{collection_version}" if collection_version else "products"
+    assert f"collection: {expected_collection}\n" in report
     assert '"calls": 2' in report

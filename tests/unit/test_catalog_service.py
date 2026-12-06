@@ -35,7 +35,7 @@ class FakeIndex:
         self.asins = asins
         self.product_queries: list[tuple[str, float | None]] = []
 
-    async def search_products(self, query: str, max_price: float | None) -> list[str]:
+    async def search_products(self, query: str, max_price: float | None = None) -> list[str]:
         self.product_queries.append((query, max_price))
         return self.asins
 
@@ -57,9 +57,9 @@ class ReversingReranker:
     def __init__(self) -> None:
         self.documents: list[str] = []
 
-    async def rerank(self, query: str, documents: Sequence[str], top_n: int) -> list[int]:
+    async def rerank(self, query: str, documents: Sequence[str], top_k: int) -> list[int]:
         self.documents = list(documents)
-        return list(reversed(range(len(documents))))[:top_n]
+        return list(reversed(range(len(documents))))[:top_k]
 
 
 def _service(

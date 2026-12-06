@@ -23,22 +23,22 @@ class CohereReranker:
         self._client = client
         self._timeout_s = timeout_s
 
-    async def rerank(self, query: str, documents: Sequence[str], top_n: int) -> list[int]:
+    async def rerank(self, query: str, documents: Sequence[str], top_k: int) -> list[int]:
         if not documents:  # the API rejects an empty document list
             return []
         try:
             async with asyncio.timeout(self._timeout_s):
                 response = await self._client.rerank(
-                    model=RERANK_MODEL, query=query, documents=list(documents), top_n=top_n
+                    model=RERANK_MODEL, query=query, documents=list(documents), top_n=top_k
                 )
         except (TimeoutError, cohere.core.ApiError, httpx.HTTPError) as exc:
             log.warning("rerank.degraded", error=type(exc).__name__)
-            return list(range(min(top_n, len(documents))))
+            return list(range(min(top_k, len(documents))))
         return [result.index for result in response.results]
 
 
 class NoopReranker:
     """Keeps the fused order; used offline (`LLM__FAKE=true`)."""
 
-    async def rerank(self, query: str, documents: Sequence[str], top_n: int) -> list[int]:
-        return list(range(min(top_n, len(documents))))
+    async def rerank(self, query: str, documents: Sequence[str], top_k: int) -> list[int]:
+        return list(range(min(top_k, len(documents))))

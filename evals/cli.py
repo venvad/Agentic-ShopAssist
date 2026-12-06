@@ -15,11 +15,12 @@ from pathlib import Path
 
 import cohere
 from openai import AsyncOpenAI
+from pydantic import SecretStr
 
 from evals.evaluators.retrieval import (
     TOP_K,
     RetrievalRow,
-    Search,
+    SearchFn,
     TimedReranker,
     dense_search,
     evaluate,
@@ -98,12 +99,11 @@ async def run_retrieval(
     settings: Settings, rows: Sequence[RetrievalRow], collection_version: int | None
 ) -> str:
     """Score `dense`, `hybrid` and `hybrid_rerank`, and report the reranker's latency."""
-    aliases = (settings.qdrant.products_alias, settings.qdrant.reviews_alias)
-    products, reviews = (
-        tuple(qdrant.versioned_collection(alias, collection_version) for alias in aliases)
-        if collection_version is not None
-        else aliases
-    )
+    products = settings.qdrant.products_alias
+    reviews = settings.qdrant.reviews_alias
+    if collection_version is not None:
+        products = qdrant.versioned_collection(products, collection_version)
+        reviews = qdrant.versioned_collection(reviews, collection_version)
     async with (
         _search_providers(settings) as (embedder, sparse, reranker),
         db.create_pool(settings.db) as pool,
@@ -111,18 +111,14 @@ async def run_retrieval(
     ):
         cached = CachedEmbedder(embedder)
         retriever = QdrantHybridRetriever(
-            client, cached, sparse, (products, reviews), settings.retrieval.candidates
+            client, cached, sparse, products, reviews, settings.retrieval.candidates
         )
         catalog = CatalogRepository(pool)
         timed = TimedReranker(reranker)
-        modes: dict[str, Search] = {
+        modes: dict[str, SearchFn] = {
             "dense": partial(dense_search, client, cached, products),
-            "hybrid": _product_search(
-                CatalogService(retriever, catalog, NoopReranker(), rerank_reviews=False)
-            ),
-            "hybrid_rerank": _product_search(
-                CatalogService(retriever, catalog, timed, rerank_reviews=False)
-            ),
+            "hybrid": _product_search(CatalogService(retriever, catalog, NoopReranker())),
+            "hybrid_rerank": _product_search(CatalogService(retriever, catalog, timed)),
         }
         results = {mode: await evaluate(rows, search) for mode, search in modes.items()}
     latency = latency_summary(timed.latencies_ms)
@@ -135,7 +131,7 @@ async def run_retrieval(
 async def generate_seed(settings: Settings, rows: int) -> list[RetrievalRow]:
     # There's no offline seed model, so `LLM__FAKE=true` doesn't waive the key. Without one,
     # the SDK would read OPENAI_API_KEY from the environment itself, bypassing `Settings`.
-    api_key = _openai_key(settings)
+    api_key = _secret_value(settings.openai_api_key)
     if not api_key:
         msg = "generate-seed calls the real seed model: set OPENAI_API_KEY"
         raise MissingApiKeyError(msg)
@@ -148,7 +144,7 @@ async def generate_seed(settings: Settings, rows: int) -> list[RetrievalRow]:
         )
 
 
-def _product_search(service: CatalogService) -> Search:
+def _product_search(service: CatalogService) -> SearchFn:
     async def search(query: str) -> list[str]:
         return [p.asin for p in await service.search_products(query, top_k=TOP_K)]
 
@@ -163,10 +159,11 @@ async def _search_providers(
         yield FakeEmbedder(), FakeSparseEncoder(), NoopReranker()
         return
     settings.require_api_keys("OPENAI_API_KEY", "COHERE_API_KEY")
-    cohere_key = settings.cohere_api_key.get_secret_value() if settings.cohere_api_key else None
     async with (
-        AsyncOpenAI(api_key=_openai_key(settings), max_retries=OPENAI_RETRIES) as openai_client,
-        cohere.AsyncClientV2(api_key=cohere_key) as cohere_client,
+        AsyncOpenAI(
+            api_key=_secret_value(settings.openai_api_key), max_retries=OPENAI_RETRIES
+        ) as openai_client,
+        cohere.AsyncClientV2(api_key=_secret_value(settings.cohere_api_key)) as cohere_client,
     ):
         timeout_s = settings.retrieval.rerank_timeout_ms / 1000
         yield (
@@ -176,8 +173,8 @@ async def _search_providers(
         )
 
 
-def _openai_key(settings: Settings) -> str | None:
-    return settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
+def _secret_value(secret: SecretStr | None) -> str | None:
+    return secret.get_secret_value() if secret else None
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ def token_hash(token: str) -> int:
     return int.from_bytes(hashlib.sha256(token.encode()).digest()[:4], "big")
 
 
-def normalize_query(text: str) -> str:
+def _normalize_query(text: str) -> str:
     """Lowercase and collapse whitespace, so `Sony  Headphones` and `sony headphones` match."""
     return " ".join(text.lower().split())
 
@@ -52,16 +52,16 @@ class CachedEmbedder:
     so a vector never depends on which spelling of a query was seen first.
     """
 
-    def __init__(self, inner: Embedder, max_entries: int = QUERY_CACHE_SIZE) -> None:
-        self._inner = inner
+    def __init__(self, embedder: Embedder, max_entries: int = QUERY_CACHE_SIZE) -> None:
+        self._embedder = embedder
         self._max_entries = max_entries
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        keys = [normalize_query(text) for text in texts]
+        keys = [_normalize_query(text) for text in texts]
         missing = list(dict.fromkeys(key for key in keys if key not in self._cache))
         if missing:
-            vectors = await self._inner.embed(missing)
+            vectors = await self._embedder.embed(missing)
             self._cache.update(zip(missing, vectors, strict=True))
         for key in keys:
             self._cache.move_to_end(key)

@@ -17,7 +17,7 @@ from shopassist.retrieval.hybrid import DENSE_VECTOR
 TOP_K = 10  # every mode returns this many results; the metrics look at the top 5 and 10
 METRICS = ("recall_at_5", "recall_at_10", "precision_at_5", "mrr", "ndcg_at_10")
 
-Search = Callable[[str], Awaitable[list[str]]]
+SearchFn = Callable[[str], Awaitable[list[str]]]
 """Returns the ASINs found for a query, best first."""
 
 
@@ -63,7 +63,7 @@ def _discounted_gain(gains: Sequence[int]) -> float:
     return sum(gain / math.log2(rank + 1) for rank, gain in enumerate(gains, start=1))
 
 
-def score(ranked: Sequence[str], relevant: Mapping[str, int]) -> dict[str, float]:
+def score_query(ranked: Sequence[str], relevant: Mapping[str, int]) -> dict[str, float]:
     return {
         "recall_at_5": recall_at(ranked, relevant, 5),
         "recall_at_10": recall_at(ranked, relevant, 10),
@@ -84,9 +84,9 @@ async def dense_search(
     return [(point.payload or {})["asin"] for point in response.points]
 
 
-async def evaluate(rows: Sequence[RetrievalRow], search: Search) -> dict[str, float]:
+async def evaluate(rows: Sequence[RetrievalRow], search: SearchFn) -> dict[str, float]:
     """Mean of each metric over the rows, searching one query at a time."""
-    scores = [score(await search(row.query), row.relevant) for row in rows]
+    scores = [score_query(await search(row.query), row.relevant) for row in rows]
     return {metric: statistics.fmean(s[metric] for s in scores) for metric in METRICS}
 
 
@@ -106,19 +106,24 @@ def format_table(results: Mapping[str, Mapping[str, float]]) -> str:
 class TimedReranker:
     """Records how long each rerank call takes, to calibrate `RETRIEVAL__RERANK_TIMEOUT_MS`."""
 
-    def __init__(self, inner: Reranker) -> None:
-        self._inner = inner
+    def __init__(self, reranker: Reranker) -> None:
+        self._reranker = reranker
         self.latencies_ms: list[float] = []
 
-    async def rerank(self, query: str, documents: Sequence[str], top_n: int) -> list[int]:
+    async def rerank(self, query: str, documents: Sequence[str], top_k: int) -> list[int]:
         started = time.perf_counter()
         try:
-            return await self._inner.rerank(query, documents, top_n)
+            return await self._reranker.rerank(query, documents, top_k)
         finally:
             self.latencies_ms.append((time.perf_counter() - started) * 1000)
 
 
 def latency_summary(latencies_ms: Sequence[float]) -> dict[str, float]:
     """p50, p95 and p99 in milliseconds (needs at least two calls)."""
-    cuts = statistics.quantiles(latencies_ms, n=100, method="inclusive")
-    return {"calls": len(latencies_ms), "p50": cuts[49], "p95": cuts[94], "p99": cuts[98]}
+    percentiles = statistics.quantiles(latencies_ms, n=100, method="inclusive")
+    return {
+        "calls": len(latencies_ms),
+        "p50": percentiles[49],
+        "p95": percentiles[94],
+        "p99": percentiles[98],
+    }
