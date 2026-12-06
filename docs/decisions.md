@@ -317,7 +317,7 @@ The first-run scores (routing 0.900, cart 0.300, inventory 0.700) are the least 
 
 **UI.**
 - `ui/app.py` is one Streamlit file, type-checked with the rest. Its client code (sign-in, re-sign-in on 401, SSE parsing) sits next to the views.
-- The thread ID is kept in the URL (`?thread=`), so a reload signs in again and restores the chat history and any pending approval from `GET /v1/threads/{id}`.
+- The thread ID is kept in the URL (`?thread=`), so a reload signs in again (staying signed in is spec L9) and restores the chat history and any pending approval from `GET /v1/threads/{id}`.
 - **`GET /v1/threads/{id}` also returns `messages: [{role, text}]`**, which spec §11 doesn't list. Without it a reload showed an empty chat while the agent still remembered the conversation. The messages come from the parent graph's `messages`, which holds only the shopper's messages and final answers, so worker scratchpads and coordinator delegations never leak. `AgentRunner.thread_state` reads them and the pending approval from one `aget_state` call. Restored answers have no product cards: the server doesn't keep the cards each answer showed, and storing them for display alone wasn't worth a state change.
 - **The sidebar cart is kept in `st.session_state`**, not fetched on every rerun (every widget click reruns the script). `stream_turn` drops it when a turn starts and `answer.completed` puts the turn's cart back, so `GET /v1/cart` runs only after sign-in or a turn that ended any other way (approval pending, error, dropped connection). A cart changed from another tab shows here after this tab's next turn.
 - Thumbs and comments arrive with `/v1/feedback` in M7.
