@@ -1,3 +1,4 @@
+import asyncio
 import json
 import math
 from collections.abc import Sequence
@@ -123,6 +124,29 @@ async def test_cached_embedder_evicts_the_least_recently_used_query() -> None:
     await cached.embed(["a", "b"])
 
     assert inner.calls == [["a", "b"], ["c"], ["b"]]
+
+
+async def test_cached_embedder_handles_eviction_across_concurrent_await() -> None:
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+
+    class _PausingEmbedder:
+        async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+            if "miss" in texts:
+                entered.set()
+                await proceed.wait()
+            return [[float(len(t))] for t in texts]
+
+    cached = CachedEmbedder(_PausingEmbedder(), max_entries=2)
+    await cached.embed(["hit", "old"])
+
+    task = asyncio.create_task(cached.embed(["hit", "miss"]))
+    await entered.wait()
+    # Evict both "hit" and "old" while `task` is suspended inside _embedder.embed(["miss"]).
+    await cached.embed(["x", "y"])
+    proceed.set()
+
+    assert await task == [[3.0], [4.0]]
 
 
 async def test_fake_embedder_returns_scripted_vectors_for_exact_texts() -> None:

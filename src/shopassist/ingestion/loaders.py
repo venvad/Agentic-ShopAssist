@@ -148,7 +148,8 @@ def load_reviews(path: Path, max_per_product: int) -> ReviewSet:
             continue
         review = _to_review(row)
         bucket = reviews[review.asin]
-        result.duplicates += review.review_id in bucket
+        if review.review_id in bucket:
+            result.duplicates += 1
         bucket[review.review_id] = review
 
     for asin, bucket in reviews.items():

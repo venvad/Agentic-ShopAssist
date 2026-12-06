@@ -1,6 +1,5 @@
 """Product retrieval metrics, computed per search mode over `retrieval.jsonl`."""
 
-import json
 import math
 import statistics
 import time
@@ -18,7 +17,6 @@ TOP_K = 10  # every mode returns this many results; the metrics look at the top 
 METRICS = ("recall_at_5", "recall_at_10", "precision_at_5", "mrr", "ndcg_at_10")
 
 SearchFn = Callable[[str], Awaitable[list[str]]]
-"""Returns the ASINs found for a query, best first."""
 
 
 Grade = Annotated[int, Field(ge=1, le=3)]
@@ -33,7 +31,7 @@ class RetrievalRow(BaseModel):
 
 def load_rows(path: Path, limit: int | None = None) -> list[RetrievalRow]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [RetrievalRow.model_validate(json.loads(line)) for line in lines if line.strip()]
+    rows = [RetrievalRow.model_validate_json(line) for line in lines if line.strip()]
     return rows[:limit]
 
 
@@ -91,7 +89,6 @@ async def evaluate(rows: Sequence[RetrievalRow], search: SearchFn) -> dict[str, 
 
 
 def format_table(results: Mapping[str, Mapping[str, float]]) -> str:
-    """A Markdown table with one row per search mode."""
     lines = [
         "| mode | " + " | ".join(METRICS) + " |",
         "|---" * (len(METRICS) + 1) + "|",

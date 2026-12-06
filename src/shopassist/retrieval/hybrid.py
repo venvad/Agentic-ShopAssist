@@ -35,8 +35,8 @@ class QdrantHybridRetriever:
         self._client = client
         self._embedder = embedder
         self._sparse = sparse
-        self._products = products_collection
-        self._reviews = reviews_collection
+        self._products_collection = products_collection
+        self._reviews_collection = reviews_collection
         self._candidates = candidates
 
     async def search_products(self, query: str, max_price: float | None = None) -> list[str]:
@@ -48,14 +48,16 @@ class QdrantHybridRetriever:
                 must=[models.FieldCondition(key="price", range=models.Range(lte=max_price))]
             )
         )
-        points = await self._search(self._products, query, price_filter, ["asin"])
+        points = await self._search(self._products_collection, query, price_filter, ["asin"])
         return [_payload(point)["asin"] for point in points]
 
     async def search_reviews(self, query: str, asins: Sequence[str]) -> list[ReviewSnippet]:
         asin_filter = models.Filter(
             must=[models.FieldCondition(key="asin", match=models.MatchAny(any=list(asins)))]
         )
-        points = await self._search(self._reviews, query, asin_filter, ["asin", "rating", "text"])
+        points = await self._search(
+            self._reviews_collection, query, asin_filter, ["asin", "rating", "text"]
+        )
         return [
             ReviewSnippet(payload["asin"], payload["rating"], payload["text"])
             for payload in map(_payload, points)

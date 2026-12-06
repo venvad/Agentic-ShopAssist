@@ -2,7 +2,7 @@ import psycopg
 import pytest
 from alembic import command
 
-from tests.integration.conftest import Dsns, alembic_config
+from tests.integration.conftest import DSNs, alembic_config
 
 TABLES = {
     "app.users", "app.threads", "app.rate_limits", "catalog.products", "commerce.carts",
@@ -19,11 +19,11 @@ def _tables(dsn: str) -> set[str]:
     return {row[0] for row in rows}
 
 
-def test_migrations_create_every_table_and_version_lives_in_app(postgres_dsns: Dsns) -> None:
+def test_migrations_create_every_table_and_version_lives_in_app(postgres_dsns: DSNs) -> None:
     assert _tables(postgres_dsns.migrator) == TABLES | {"app.alembic_version"}
 
 
-def test_downgrade_and_upgrade_round_trip(postgres_dsns: Dsns) -> None:
+def test_downgrade_and_upgrade_round_trip(postgres_dsns: DSNs) -> None:
     config = alembic_config(postgres_dsns.migrator)
 
     command.downgrade(config, "base")
@@ -33,7 +33,7 @@ def test_downgrade_and_upgrade_round_trip(postgres_dsns: Dsns) -> None:
     assert _tables(postgres_dsns.migrator) == TABLES | {"app.alembic_version"}
 
 
-def test_app_role_can_write_rows_but_not_change_tables(postgres_dsns: Dsns) -> None:
+def test_app_role_can_write_rows_but_not_change_tables(postgres_dsns: DSNs) -> None:
     with psycopg.connect(postgres_dsns.app, autocommit=True) as conn:
         conn.execute("INSERT INTO inventory.warehouses (id, name) VALUES ('wh-x', 'X')")
         conn.execute("DELETE FROM inventory.warehouses WHERE id = 'wh-x'")
@@ -43,7 +43,7 @@ def test_app_role_can_write_rows_but_not_change_tables(postgres_dsns: Dsns) -> N
             conn.execute("CREATE TABLE catalog.extra (id int)")
 
 
-def test_app_role_creates_unqualified_tables_in_langgraph(postgres_dsns: Dsns) -> None:
+def test_app_role_creates_unqualified_tables_in_langgraph(postgres_dsns: DSNs) -> None:
     # The LangGraph checkpointer (M4) creates unqualified table names as the app role.
     with psycopg.connect(postgres_dsns.app, autocommit=True) as conn:
         conn.execute("CREATE TABLE probe (id int)")
@@ -56,7 +56,7 @@ def test_app_role_creates_unqualified_tables_in_langgraph(postgres_dsns: Dsns) -
 
 
 @pytest.mark.parametrize("form", ["postgres_scheme", "key_value"])
-def test_migrations_accept_any_dsn_form_psycopg_accepts(postgres_dsns: Dsns, form: str) -> None:
+def test_migrations_accept_any_dsn_form_psycopg_accepts(postgres_dsns: DSNs, form: str) -> None:
     info = psycopg.conninfo.conninfo_to_dict(postgres_dsns.migrator)
     dsns = {
         "postgres_scheme": postgres_dsns.migrator.replace("postgresql://", "postgres://", 1),

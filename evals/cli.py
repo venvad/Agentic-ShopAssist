@@ -32,7 +32,7 @@ from evals.evaluators.retrieval import (
 from evals.seed import draft_retrieval_rows
 from shopassist.agents.specs import SPECS
 from shopassist.agents.worker import build_worker
-from shopassist.config import MissingApiKeyError, Settings
+from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.domain.ports import Embedder, Reranker, SparseEncoder
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
@@ -54,28 +54,31 @@ OPENAI_RETRIES = 3
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = _build_parser().parse_args(argv)
     settings = Settings()
     configure_logging(settings.log.level, settings.app_version)
     try:
-        if args.command == "run":
-            suites = [args.suite_filter] if args.suite_filter else SUITES
-            reports = [asyncio.run(_run_suite(settings, name, args)) for name in suites]
-            output = "\n\n".join(reports)
-        else:
-            drafted = asyncio.run(generate_seed(settings, args.rows))
-            RETRIEVAL_DATASET.write_text(
-                "".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8"
-            )
-            output = json.dumps({"rows": len(drafted), "path": str(RETRIEVAL_DATASET)})
-    except MissingApiKeyError as exc:
+        output = asyncio.run(_run(args, settings))
+    except MissingAPIKeyError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
     sys.stdout.write(output + "\n")
     return 0
 
 
-def _parser() -> argparse.ArgumentParser:
+async def _run(args: argparse.Namespace, settings: Settings) -> str:
+    if args.command == "run":
+        suites = [args.suite_filter] if args.suite_filter else SUITES
+        reports = [await _run_suite(settings, name, args) for name in suites]
+        return "\n\n".join(reports)
+    drafted = await generate_seed(settings, args.rows)
+    RETRIEVAL_DATASET.write_text(
+        "".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8"
+    )
+    return json.dumps({"rows": len(drafted), "path": str(RETRIEVAL_DATASET)})
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evals")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -86,16 +89,16 @@ def _parser() -> argparse.ArgumentParser:
     run_cmd.add_argument("--suite-filter", choices=SUITES, help="run only this suite")
     run_cmd.add_argument(
         "--collection-version",
-        type=_positive_int,
+        type=_parse_positive_int,
         help="search products_vN/reviews_vN instead of the aliases",
     )
 
     seed_cmd = commands.add_parser("generate-seed", help="draft retrieval.jsonl from the catalog")
-    seed_cmd.add_argument("--rows", type=_positive_int, default=SEED_ROWS)
+    seed_cmd.add_argument("--rows", type=_parse_positive_int, default=SEED_ROWS)
     return parser
 
 
-def _positive_int(value: str) -> int:
+def _parse_positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
         msg = "must be 1 or more"
@@ -162,7 +165,7 @@ async def generate_seed(settings: Settings, rows: int) -> list[RetrievalRow]:
     api_key = _secret_value(settings.openai_api_key)
     if not api_key:
         msg = "generate-seed calls the real seed model: set OPENAI_API_KEY"
-        raise MissingApiKeyError(msg)
+        raise MissingAPIKeyError(msg)
     async with (
         AsyncOpenAI(api_key=api_key, max_retries=OPENAI_RETRIES) as client,
         db.create_pool(settings.db) as pool,

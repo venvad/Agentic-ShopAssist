@@ -12,7 +12,7 @@ from tests.fakes.ports import make_product
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
 
 
-def test_product_line_has_asin_price_rating_and_features_when_there_is_no_description() -> None:
+def test_product_line_uses_features_when_description_is_missing() -> None:
     assert format_product(EARBUDS) == (
         "[B0EAR00001] Voltix Buds Pro | $49.99 | ★4.5 (120)\n  Bluetooth 5.3; 30 hour battery"
     )

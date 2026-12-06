@@ -1,8 +1,9 @@
 from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
-from shopassist.config import Settings
+from shopassist.config import LLMSettings, Settings
 from shopassist.llm.gateway import create_gateway
 
 SETTINGS = Settings(
@@ -57,3 +58,8 @@ def test_claude_deployments_cache_the_system_prompt() -> None:
     assert {str(p.get("cache_control_injection_points")) for p in claude} == {
         "[{'location': 'message', 'role': 'system'}]"
     }
+
+
+def test_create_gateway_rejects_fake_mode() -> None:
+    with pytest.raises(ValueError, match="fake"):
+        create_gateway(Settings(_env_file=None, llm=LLMSettings(fake=True)))

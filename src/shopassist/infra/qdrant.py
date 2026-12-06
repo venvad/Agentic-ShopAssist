@@ -25,7 +25,6 @@ async def create_client(settings: QdrantSettings) -> AsyncIterator[AsyncQdrantCl
 
 
 async def ping(client: AsyncQdrantClient) -> None:
-    """List collections; raises if Qdrant can't be reached."""
     await client.get_collections()
 
 
@@ -95,7 +94,6 @@ def build_point(
 
 
 async def alias_target(client: AsyncQdrantClient, alias: str) -> str | None:
-    """The collection `alias` points to, or None if the alias doesn't exist."""
     aliases = (await client.get_aliases()).aliases
     return next((a.collection_name for a in aliases if a.alias_name == alias), None)
 

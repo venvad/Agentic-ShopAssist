@@ -98,7 +98,7 @@ async def ingest(
     products_path: Path,
     reviews_path: Path,
     *,
-    aliases: QdrantSettings,
+    qdrant_settings: QdrantSettings,
     review_cap: int,
 ) -> IngestReport:
     """Load the product set named by the reviews file into the catalog and `*_v{version}`.
@@ -119,16 +119,18 @@ async def ingest(
 
     product_docs = [_product_doc(p) for p in products]
     review_docs = [_review_doc(r) for r in reviews]
+    products_alias = qdrant_settings.products_alias
+    reviews_alias = qdrant_settings.reviews_alias
     targets = {
-        aliases.products_alias: qdrant.versioned_collection(aliases.products_alias, version),
-        aliases.reviews_alias: qdrant.versioned_collection(aliases.reviews_alias, version),
+        products_alias: qdrant.versioned_collection(products_alias, version),
+        reviews_alias: qdrant.versioned_collection(reviews_alias, version),
     }
     points = {
-        targets[aliases.products_alias]: await _index_collection(
-            deps, targets[aliases.products_alias], product_docs, qdrant.PRODUCT_INDEXES
+        targets[products_alias]: await _index_collection(
+            deps, targets[products_alias], product_docs, qdrant.PRODUCT_INDEXES
         ),
-        targets[aliases.reviews_alias]: await _index_collection(
-            deps, targets[aliases.reviews_alias], review_docs, qdrant.REVIEW_INDEXES
+        targets[reviews_alias]: await _index_collection(
+            deps, targets[reviews_alias], review_docs, qdrant.REVIEW_INDEXES
         ),
     }
     aliases_created = await _create_missing_aliases(deps.qdrant, targets)
@@ -177,7 +179,7 @@ async def ingest_catalog(catalog: CatalogRepository, products_path: Path) -> Cat
 
 
 async def switch_aliases(
-    client: AsyncQdrantClient, aliases: QdrantSettings, version: int
+    client: AsyncQdrantClient, qdrant_settings: QdrantSettings, version: int
 ) -> dict[str, str]:
     """Point both aliases at `*_v{version}` in one atomic request.
 
@@ -185,7 +187,7 @@ async def switch_aliases(
     """
     targets = {
         alias: qdrant.versioned_collection(alias, version)
-        for alias in (aliases.products_alias, aliases.reviews_alias)
+        for alias in (qdrant_settings.products_alias, qdrant_settings.reviews_alias)
     }
     missing = [c for c in targets.values() if not await client.collection_exists(c)]
     if missing:
