@@ -1,0 +1,41 @@
+{"agent": "qna", "task": "Find wireless earbuds with good noise cancelling for phone calls.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a 4K mirror dash cam with a rear camera.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a USB-C docking station that can drive two monitors.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a tripod floor stand for an iPad.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a wireless keyboard and mouse combo that is quiet to type on.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find an outdoor WiFi security camera that can pan and tilt.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a digital alarm clock with an FM radio.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a Bluetooth sleep headband for side sleepers.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a phone mount for a bike handlebar.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a kids tablet with parental controls.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a 6-core desktop processor for gaming.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a Lightning to HDMI adapter to mirror an iPhone on a TV.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find wireless earbuds under $25.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 25}}
+{"agent": "qna", "task": "Find a compact wired keyboard for at most $30.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 30}}
+{"agent": "qna", "task": "Find a hidden spy camera under $50.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 50}}
+{"agent": "qna", "task": "Find a 65-inch 4K TV for less than $900.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 900}}
+{"agent": "qna", "task": "Find a Thunderbolt 4 dock; the shopper's budget is $400.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 400}}
+{"agent": "qna", "task": "Find a laptop for office work under $600.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 600}}
+{"agent": "qna", "task": "Find a leather AirTag keychain holder under $15.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 15}}
+{"agent": "qna", "task": "Find an Android tablet with 64GB of storage for under $100.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 100}}
+{"agent": "qna", "task": "Find a windshield phone mount for the car that costs no more than $25.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 25}}
+{"agent": "qna", "task": "Find a personal safety alarm under $20.", "expected_tool": "search_products", "expected_args_subset": {"max_price": 20}}
+{"agent": "qna", "task": "Show the 3 best-matching smart watches with a heart rate monitor.", "expected_tool": "search_products", "expected_args_subset": {"top_k": 3}}
+{"agent": "qna", "task": "Give 8 options for USB-C charging cables.", "expected_tool": "search_products", "expected_args_subset": {"top_k": 8}}
+{"agent": "qna", "task": "Find 2 indoor TV antennas for long-range reception.", "expected_tool": "search_products", "expected_args_subset": {"top_k": 2}}
+{"agent": "qna", "task": "Find a webcam and a ring light for streaming.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "Find a soft case for the Bose SoundLink Flex and an earbud cleaning kit.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "The shopper needs an 8-channel security camera system and an Ethernet splitter.", "expected_tool": "search_products", "expected_args_subset": {}}
+{"agent": "qna", "task": "What do reviewers say about the battery life of the Lekaby wireless earbuds (B0BRTRHQKX)?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BRTRHQKX"]}}
+{"agent": "qna", "task": "Are owners happy with the video quality of the REDTIGER T700 mirror dash cam (B09PNGXK83)?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
+{"agent": "qna", "task": "Do reviewers mention connection problems with the Plugable 13-in-1 dock (B09TQY97MJ)?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B09TQY97MJ"]}}
+{"agent": "qna", "task": "How do customers rate the call quality of the Raycon Work Earbuds (B09YWSG8NR)?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B09YWSG8NR"]}}
+{"agent": "qna", "task": "Is the TCL 65-inch Q7 TV (B0C5YFBMCX) good for gaming, according to reviews?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0C5YFBMCX"]}}
+{"agent": "qna", "task": "What do owners say about the night vision of the NETVUE outdoor camera (B0C6DW31RC)?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0C6DW31RC"]}}
+{"agent": "qna", "task": "Does the CalDigit TS4 dock (B09GK8LBWS) work well with MacBooks, according to reviews?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B09GK8LBWS"]}}
+{"agent": "qna", "task": "Is the Original Defense siren alarm (B09PYJYLB6) loud enough, according to reviewers?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B09PYJYLB6"]}}
+{"agent": "qna", "task": "What do reviewers think of the comfort of the LC-dolida sleep headband (B0BLSKG86X)?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BLSKG86X"]}}
+{"agent": "qna", "task": "What do reviewers say about temperatures of the AMD Ryzen 5 5600 (B0BGJGW69N) with its stock cooler?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BGJGW69N"]}}
+{"agent": "qna", "task": "Compare what reviewers say about the typing feel of the Perixx PERIBOARD-215B (B0BFX6HSM6) and the CHERRY Stream TKL (B0C4FSWH6G).", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BFX6HSM6", "B0C4FSWH6G"]}}
+{"agent": "qna", "task": "The shopper asked: 'Is it any good?' No product was mentioned earlier in the conversation.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
+{"agent": "qna", "task": "The shopper said: 'I want the one my friend has.' No product was named.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}

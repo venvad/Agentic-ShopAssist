@@ -8,6 +8,7 @@ from shopassist.services.catalog_service import (
     CatalogService,
     rerank_document,
 )
+from tests.fakes.ports import FakeCatalog, FakeIndex
 
 HEADPHONES = Product(
     asin="B0TEST0001",
@@ -28,29 +29,6 @@ REVIEWS = [
     ReviewSnippet("B0TEST0001", 2.0, "Battery died fast"),
     ReviewSnippet("B0TEST0001", 4.0, "Comfortable"),
 ]
-
-
-class FakeIndex:
-    def __init__(self, asins: list[str]) -> None:
-        self.asins = asins
-        self.product_queries: list[tuple[str, float | None]] = []
-
-    async def search_products(self, query: str, max_price: float | None = None) -> list[str]:
-        self.product_queries.append((query, max_price))
-        return self.asins
-
-    async def search_reviews(self, query: str, asins: Sequence[str]) -> list[ReviewSnippet]:
-        return [r for r in REVIEWS if r.asin in asins]
-
-
-class FakeCatalog:
-    def __init__(self, products: list[Product]) -> None:
-        self.products = {p.asin: p for p in products}
-        self.lookups: list[list[str]] = []
-
-    async def get_many(self, asins: Sequence[str]) -> dict[str, Product]:
-        self.lookups.append(list(asins))
-        return {a: self.products[a] for a in asins if a in self.products}
 
 
 class ReversingReranker:
@@ -84,8 +62,8 @@ async def test_search_products_reranks_candidates_loaded_in_one_lookup() -> None
 
 
 async def test_search_reviews_keeps_the_search_order_unless_reviews_are_reranked() -> None:
-    plain, _ = _service(FakeIndex([]), FakeCatalog([]))
-    reranked, reranker = _service(FakeIndex([]), FakeCatalog([]), rerank_reviews=True)
+    plain, _ = _service(FakeIndex([], REVIEWS), FakeCatalog([]))
+    reranked, reranker = _service(FakeIndex([], REVIEWS), FakeCatalog([]), rerank_reviews=True)
 
     assert await plain.search_reviews("battery", ["B0TEST0001"], top_k=2) == REVIEWS[:2]
     assert await reranked.search_reviews("battery", ["B0TEST0001"], top_k=2) == [
