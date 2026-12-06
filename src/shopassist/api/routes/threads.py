@@ -22,12 +22,15 @@ async def create_thread(user: CurrentUser, deps: Deps) -> ThreadCreated:
 
 @router.get("/{thread_id}")
 async def get_thread(thread_id: UUID, user: CurrentUser, deps: Deps) -> ThreadView:
-    """The thread, with the approval its last turn is waiting on, if any."""
+    """The thread's conversation, with the approval its last turn is waiting on, if any."""
     thread = await deps.threads.get(user, thread_id)
     structlog.contextvars.bind_contextvars(thread_id=str(thread_id))
-    pending = await deps.runner.pending_approval(deps.request_context(user, thread_id))
+    messages, pending = await deps.runner.thread_state(deps.request_context(user, thread_id))
     return ThreadView(
-        thread_id=thread.id, pending_approval=pending, last_active_at=thread.last_active_at
+        thread_id=thread.id,
+        messages=messages,
+        pending_approval=pending,
+        last_active_at=thread.last_active_at,
     )
 
 

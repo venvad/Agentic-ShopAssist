@@ -16,14 +16,16 @@ SELECT warehouse_id, asin FROM inventory.stock
 WHERE asin = ANY(%s) ORDER BY asin, warehouse_id FOR UPDATE
 """
 
-# Expired reservations stop counting as soon as they expire; no cleanup job is needed.
+# Expired reservations stop counting as soon as they expire; no cleanup job is needed. The
+# user filter sits in the join, not in WHERE, so stock nobody reserved still has its row.
 _AVAILABLE = """
 SELECT s.warehouse_id, s.asin, s.on_hand - COALESCE(SUM(r.quantity), 0) AS available
 FROM inventory.stock s
 LEFT JOIN inventory.reservations r
   ON r.warehouse_id = s.warehouse_id AND r.asin = s.asin
   AND r.status = 'active' AND r.expires_at > now()
-WHERE s.asin = ANY(%s)
+  AND (%(user)s::text IS NULL OR r.user_id <> %(user)s)
+WHERE s.asin = ANY(%(asins)s)
 GROUP BY s.warehouse_id, s.asin, s.on_hand
 """
 
@@ -62,11 +64,14 @@ class InventoryRepository:
             )
             return cur.rowcount
 
-    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+    async def get_availability(
+        self, asins: Sequence[str], excluding_user: str | None = None
+    ) -> dict[str, dict[str, int]]:
         if not asins:
             return {}
+        params = {"asins": list(asins), "user": excluding_user}
         async with self._pool.connection() as conn:
-            rows = await (await conn.execute(_AVAILABLE, (list(asins),))).fetchall()
+            rows = await (await conn.execute(_AVAILABLE, params)).fetchall()
         return _by_asin(rows)
 
     async def reserve(
@@ -89,7 +94,8 @@ class InventoryRepository:
                     msg = "this reservation key belongs to another user"
                     raise Conflict(msg)
                 return [_to_reservation(row) for row in existing]
-            await cur.execute(_AVAILABLE, (asins,))
+            # Every hold counts here, the caller's too: one shopper can't reserve a unit twice.
+            await cur.execute(_AVAILABLE, {"asins": asins, "user": None})
             allocations = allocate(items, _by_asin(await cur.fetchall()))
             await cur.executemany(
                 _INSERT_RESERVATION,

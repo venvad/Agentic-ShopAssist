@@ -118,6 +118,7 @@ def build_dependencies(
         settings.retrieval.candidates,
     )
     catalog_repository = CatalogRepository(pool)
+    inventory_repository = InventoryRepository(pool)
     return AppDeps(
         settings=settings,
         users=UserRepository(pool),
@@ -129,8 +130,8 @@ def build_dependencies(
             reranker,
             rerank_reviews=settings.retrieval.rerank_reviews,
         ),
-        carts=CartService(CartRepository(pool), catalog_repository),
-        inventory=InventoryService(InventoryRepository(pool)),
+        carts=CartService(CartRepository(pool), catalog_repository, inventory_repository),
+        inventory=InventoryService(inventory_repository),
         runner=AgentRunner(graph, settings.agent.turn_timeout_s),
     )
 

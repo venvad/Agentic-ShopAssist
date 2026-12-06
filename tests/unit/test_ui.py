@@ -2,7 +2,14 @@ import httpx
 import pytest
 
 from shopassist.agents.events import TurnStarted
-from ui.app import APIError, SignedOutError, _problem_detail, escape_dollars, stream_events
+from ui.app import (
+    APIError,
+    SignedOutError,
+    _problem_detail,
+    escape_dollars,
+    stream_events,
+    thread_state,
+)
 
 
 def test_escape_dollars_escapes_prices_without_touching_code_or_existing_escapes() -> None:
@@ -46,3 +53,35 @@ def test_problem_detail_falls_back_when_body_is_not_problem_json() -> None:
     response = httpx.Response(502, text="Bad Gateway")
 
     assert _problem_detail(response) == "The assistant's server answered 502."
+
+
+def test_thread_state_restores_the_chat_history_and_pending_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ui.app._auth", lambda: {"Authorization": "Bearer test"})
+    pending = {
+        "interrupt_id": "i1",
+        "turn_id": "t2",
+        "actions": [
+            {"action_id": "a1", "tool": "add_to_cart", "args": {}, "description": "Add to cart"}
+        ],
+    }
+    body = {
+        "thread_id": "th1",
+        "messages": [
+            {"role": "user", "text": "Any earbuds?"},
+            {"role": "assistant", "text": "The Voltix Buds Pro cost $49.99."},
+            {"role": "user", "text": "Add them"},
+        ],
+        "pending_approval": pending,
+        "last_active_at": "2026-12-06T10:00:00Z",
+    }
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    client = httpx.Client(transport=transport, base_url="http://test")
+    monkeypatch.setattr("ui.app.api", lambda: client)
+
+    history, restored = thread_state("th1")
+
+    assert history == body["messages"]
+    assert restored is not None
+    assert (restored.interrupt_id, restored.turn_id) == ("i1", "t2")

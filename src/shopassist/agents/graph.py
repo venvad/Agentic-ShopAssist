@@ -24,6 +24,7 @@ from shopassist.agents.state import (
     WorkerResult,
     WorkerState,
 )
+from shopassist.agents.tools.catalog_tools import entries_about
 from shopassist.agents.worker import FALLBACK_REFERENCES, WorkerGraph, build_worker
 from shopassist.config import AgentSettings
 from shopassist.domain.models import Product
@@ -31,6 +32,7 @@ from shopassist.llm.gateway import LLMGateway
 
 MAX_CONTEXTS = 20  # retrieved snippets kept per turn, so checkpoint rows stay small
 MAX_CONTEXT_CHARS = 2000
+EVIDENCE_CHARS = 6000  # search results passed to the coordinator per delegation (~1.5k tokens)
 
 ParentGraph = CompiledStateGraph[ParentState, None, ParentState, ParentState]
 
@@ -99,7 +101,8 @@ async def _run_worker(
     shown = result.references or finished.retrieved_asins[:FALLBACK_REFERENCES]
     products = await RequestContext.from_config(config).catalog.get_many(shown)
     snippets = [s[:MAX_CONTEXT_CHARS] for s in finished.retrieved_snippets]
-    report = AgentReport(agent=agent, task=task, result=result)
+    evidence = _evidence(result, finished.retrieved_snippets)
+    report = AgentReport(agent=agent, task=task, result=result, evidence=evidence)
     update = {
         "pending": None,
         "tokens_used": turn.tokens_used + finished.tokens_used,
@@ -111,6 +114,26 @@ async def _run_worker(
         "turn": turn.model_copy(update=update),
         "product_context": {asin: _label(p) for asin, p in products.items()},
     }
+
+
+def _evidence(result: WorkerResult, snippets: list[str]) -> list[str]:
+    """The search results the coordinator may quote: only for a `done` result, and only about
+    the products it names.
+
+    A worker that needs the shopper's input searched without settling on anything; shown those
+    hits, the coordinator tends to recommend them instead of asking. Products the worker passed
+    over have no product card, so the answer must not mention them either.
+    """
+    if result.status != "done":
+        return []
+    kept: list[str] = []
+    size = 0
+    for entry in entries_about(snippets, result.references):
+        size += len(entry)
+        if size > EVIDENCE_CHARS:
+            break
+        kept.append(entry)
+    return kept
 
 
 def _label(product: Product) -> str:

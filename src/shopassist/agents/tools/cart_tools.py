@@ -33,7 +33,8 @@ async def get_cart(config: RunnableConfig) -> tuple[str, ToolArtifact]:
 async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[str, ToolArtifact]:
     """Add products to the shopper's cart. The shopper is asked to approve this first.
 
-    Adding a product that is already in the cart increases its quantity.
+    Adding a product that is already in the cart increases its quantity. It fails with
+    insufficient_stock when the warehouses have fewer units available than the cart would hold.
 
     Example: add_to_cart(items=[{"asin": "B0EXAMPLE1", "quantity": 2}])
     """

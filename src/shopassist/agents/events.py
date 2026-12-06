@@ -51,6 +51,13 @@ class CartView(BaseModel):
         return cls(items=lines, total=cart.total)
 
 
+class ChatMessage(BaseModel):
+    """A message of the conversation as the shopper saw it: theirs, or a final answer."""
+
+    role: Literal["user", "assistant"]
+    text: str
+
+
 class PendingApproval(BaseModel):
     """The actions a paused turn waits on; answer them at `.../approvals/{interrupt_id}`."""
 

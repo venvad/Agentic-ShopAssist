@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field
 
 from shopassist.agents.approval import Decision
-from shopassist.agents.events import PendingApproval
+from shopassist.agents.events import ChatMessage, PendingApproval
 
 
 class TokenRequest(BaseModel):
@@ -27,6 +27,7 @@ class ThreadCreated(BaseModel):
 
 class ThreadView(BaseModel):
     thread_id: UUID
+    messages: list[ChatMessage]
     pending_approval: PendingApproval | None
     last_active_at: datetime
 

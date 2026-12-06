@@ -2,7 +2,6 @@
 
 from typing import Any
 
-import pytest
 from langchain_core.messages import AIMessage
 
 from shopassist.config import LimitsSettings
@@ -39,6 +38,8 @@ async def test_approving_finishes_the_turn_and_adds_to_the_cart(make_api: MakeAp
     response = await api.decide(thread_id, request["interrupt_id"], APPROVE)
 
     assert thread.json()["pending_approval"]["interrupt_id"] == request["interrupt_id"]
+    # The paused turn has no answer yet; the reports and tool calls never join the conversation.
+    assert thread.json()["messages"] == [{"role": "user", "text": "Add the Voltix Buds Pro"}]
     stream = events(response)
     assert [e["type"] for e in stream] == [
         "turn.started",
@@ -95,33 +96,13 @@ async def test_a_rejection_reaches_the_worker_and_nothing_is_added(make_api: Mak
     assert cart["items"] == []
 
 
-async def test_an_approval_past_the_turn_limit_is_429_and_holds_no_lease(
-    make_api: MakeApi,
-) -> None:
+async def test_an_approval_does_not_count_against_the_turn_limit(make_api: MakeApi) -> None:
     api, thread_id, request = await _paused_turn(make_api, LimitsSettings(turns_per_minute=1))
 
     response = await api.decide(thread_id, request["interrupt_id"], APPROVE)
 
-    assert response.status_code == 429
-    assert await api.lease_owner(thread_id) is None
-
-
-@pytest.mark.parametrize(
-    ("interrupt_id", "decisions", "status"),
-    [
-        ("not-the-interrupt", APPROVE, 409),
-        (None, [{"action_id": "other", "approved": True}], 422),
-    ],
-    ids=["stale", "wrong-actions"],
-)
-async def test_a_bad_approval_is_refused_before_it_counts_against_the_limit(
-    make_api: MakeApi, interrupt_id: str | None, decisions: list[dict[str, Any]], status: int
-) -> None:
-    api, thread_id, request = await _paused_turn(make_api, LimitsSettings(turns_per_minute=1))
-
-    response = await api.decide(thread_id, interrupt_id or request["interrupt_id"], decisions)
-
-    assert response.status_code == status  # not 429, although the limit is used up
+    assert response.status_code == 200  # the message that paused the turn used up the limit
+    assert events(response)[-1]["type"] == "answer.completed"
 
 
 async def test_another_users_approval_is_404(make_api: MakeApi) -> None:

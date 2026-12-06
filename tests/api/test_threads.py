@@ -55,7 +55,7 @@ async def test_unknown_and_other_users_threads_are_404_even_when_free(make_api: 
         assert sent.json()["code"] == "not_found"
 
 
-async def test_a_new_thread_has_no_pending_approval(make_api: MakeApi) -> None:
+async def test_a_new_thread_has_no_messages_or_pending_approval(make_api: MakeApi) -> None:
     api = await make_api()
     thread_id = await api.new_thread()
 
@@ -63,7 +63,24 @@ async def test_a_new_thread_has_no_pending_approval(make_api: MakeApi) -> None:
 
     assert response.status_code == 200
     assert response.json()["thread_id"] == thread_id
+    assert response.json()["messages"] == []
     assert response.json()["pending_approval"] is None
+
+
+async def test_reading_a_thread_returns_its_conversation(make_api: MakeApi) -> None:
+    api = await make_api(coordinator=[AIMessage("First."), AIMessage("Second.")])
+    thread_id = await api.new_thread()
+    await api.send(thread_id, "One")
+    await api.send(thread_id, "Two")
+
+    response = await api.client.get(f"/v1/threads/{thread_id}", headers=api.headers())
+
+    assert response.json()["messages"] == [
+        {"role": "user", "text": "One"},
+        {"role": "assistant", "text": "First."},
+        {"role": "user", "text": "Two"},
+        {"role": "assistant", "text": "Second."},
+    ]
 
 
 async def test_a_message_while_another_runs_is_409_thread_busy(make_api: MakeApi) -> None:

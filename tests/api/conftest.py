@@ -13,8 +13,11 @@ from langchain_core.messages import AIMessage
 
 from shopassist.api.auth import issue_token
 from shopassist.config import LimitsSettings, Settings
+from shopassist.domain.models import StockLevel
 from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import CatalogRepository
+from shopassist.infra.repositories.inventory import InventoryRepository
+from shopassist.ingestion.seed_inventory import WAREHOUSES
 from shopassist.llm.gateway import LLMGateway
 from shopassist.main import create_app
 from tests.fakes.llm import ScriptedChatModel
@@ -84,6 +87,7 @@ type MakeApi = Callable[..., Awaitable[Api]]
 async def make_api(settings: Settings, pool: Pool) -> AsyncIterator[MakeApi]:
     """Start the app with scripted coordinator and worker replies."""
     await CatalogRepository(pool).upsert_many([EARBUDS])
+    await InventoryRepository(pool).seed(WAREHOUSES, [StockLevel("wh-east", EARBUDS.asin, 50)])
     async with AsyncExitStack() as stack:
 
         async def make(

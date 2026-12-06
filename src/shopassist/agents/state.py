@@ -47,6 +47,8 @@ class AgentReport(BaseModel):
     agent: AgentName
     task: str
     result: WorkerResult
+    # Search results about the products the result names, verbatim, when it's `done`.
+    evidence: list[str] = []
 
 
 class WorkerState(BaseModel):

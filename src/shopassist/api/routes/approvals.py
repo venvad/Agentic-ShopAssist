@@ -31,7 +31,8 @@ async def decide(
     decisions = body.by_action_id()
     if decisions.keys() != {action.action_id for action in pending.actions}:
         raise HTTPException(422, "decisions must answer every proposed action, and only those")
-    await deps.threads.count_turn(user)
+    # Not counted against the turn limit: only a counted message can start the turn that asks
+    # for approval, and the turn's step caps and token budget hold across its approvals.
     lease_id = await deps.threads.acquire_lease(thread)
     return event_stream(
         deps.runner.resume(context, pending, decisions), deps.threads, thread_id, lease_id

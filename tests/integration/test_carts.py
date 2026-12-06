@@ -1,6 +1,7 @@
 """The cart repository and cart tools against real Postgres."""
 
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -8,11 +9,12 @@ from shopassist.agents.context import RequestContext
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import run_tool
 from shopassist.domain.errors import Conflict
-from shopassist.domain.models import LineItem
+from shopassist.domain.models import LineItem, StockLevel
 from shopassist.infra.db import Pool
 from shopassist.infra.repositories.carts import CartRepository
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
+from shopassist.ingestion.seed_inventory import WAREHOUSES
 from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
@@ -29,15 +31,17 @@ PRICES = {EARBUDS.asin: Decimal("49.99"), HEADPHONES.asin: Decimal("129.00")}
 
 async def _seed(pool: Pool) -> None:
     await CatalogRepository(pool).upsert_many([EARBUDS, HEADPHONES, UNPRICED])
+    stock = [StockLevel("wh-east", p.asin, 50) for p in (EARBUDS, HEADPHONES, UNPRICED)]
+    await InventoryRepository(pool).seed(WAREHOUSES, stock)
 
 
-def _context(pool: Pool) -> RequestContext:
+def _context(pool: Pool, user_id: str = "user:alice") -> RequestContext:
     catalog = CatalogRepository(pool)
     return RequestContext(
-        user_id="user:alice",
+        user_id=user_id,
         thread_id="thread-1",
         catalog=CatalogService(FakeIndex([]), catalog, NoopReranker()),
-        carts=CartService(CartRepository(pool), catalog),
+        carts=CartService(CartRepository(pool), catalog, InventoryRepository(pool)),
         inventory=InventoryService(InventoryRepository(pool)),
     )
 
@@ -119,6 +123,53 @@ async def test_unpriced_product_cannot_be_added(pool: Pool) -> None:
 
     assert message.content.startswith("ERROR[not_purchasable]: ")
     assert (await CartRepository(pool).get("user:alice")).items == ()
+
+
+async def test_stock_held_by_others_limits_what_can_be_added(pool: Pool) -> None:
+    await _seed(pool)
+    held = [LineItem(HEADPHONES.asin, 49)]
+    await InventoryService(InventoryRepository(pool)).reserve("user:bob", "bob-1", held)
+    add = tool_call("add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": 2}])
+
+    message = await run_tool(CART_TOOLS, add, _context(pool).to_config())
+
+    assert (
+        message.content == f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 2, available 1"
+    )
+    assert (await CartRepository(pool).get("user:alice")).items == ()
+
+
+async def test_a_shoppers_own_reservation_does_not_block_their_cart(pool: Pool) -> None:
+    await _seed(pool)
+    held = [LineItem(HEADPHONES.asin, 50)]  # every unit in stock
+    await InventoryService(InventoryRepository(pool)).reserve("user:alice", "alice-1", held)
+
+    def add(quantity: int) -> dict[str, Any]:
+        return tool_call(
+            "add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": quantity}]
+        )
+
+    alices = await run_tool(CART_TOOLS, add(2), _context(pool).to_config())
+    bobs = await run_tool(CART_TOOLS, add(1), _context(pool, "user:bob").to_config())
+
+    assert alices.content.startswith(f"[{HEADPHONES.asin}] Voltix Over-Ear 700 × 2")
+    assert bobs.content == f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 1, available 0"
+
+
+async def test_availability_can_leave_out_one_users_reservations(pool: Pool) -> None:
+    await _seed(pool)
+    reserve = InventoryService(InventoryRepository(pool)).reserve
+    await reserve("user:bob", "bob-1", [LineItem(HEADPHONES.asin, 10)])
+    await reserve("user:alice", "alice-1", [LineItem(HEADPHONES.asin, 5)])
+    inventory = InventoryRepository(pool)
+    asins = [EARBUDS.asin, HEADPHONES.asin]
+
+    everyone = await inventory.get_availability(asins)
+    for_alice = await inventory.get_availability(asins, excluding_user="user:alice")
+
+    assert everyone == {EARBUDS.asin: {"wh-east": 50}, HEADPHONES.asin: {"wh-east": 35}}
+    # Earbuds have no reservations at all and must still be listed (the filter is in the join).
+    assert for_alice == {EARBUDS.asin: {"wh-east": 50}, HEADPHONES.asin: {"wh-east": 40}}
 
 
 async def test_repository_turns_quantity_check_violation_into_conflict(pool: Pool) -> None:

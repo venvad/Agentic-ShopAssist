@@ -3,6 +3,7 @@ from dataclasses import replace
 from shopassist.agents.tools.catalog_tools import (
     REVIEW_CHARS,
     SNIPPET_CHARS,
+    entries_about,
     format_product,
     format_review,
 )
@@ -42,3 +43,17 @@ def test_review_line_has_asin_rating_and_text_cut_to_the_limit() -> None:
 
     assert line.startswith("[B0EAR00001] ★4: Great sound. yyy")
     assert len(line) == len("[B0EAR00001] ★4: ") + REVIEW_CHARS
+
+
+def test_entries_about_keeps_whole_entries_for_the_named_products_once() -> None:
+    earbuds = replace(EARBUDS, title="Voltix Buds\n[2026] Pro")
+    headphones = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
+    products = "\n".join(format_product(p) for p in (earbuds, headphones))
+    reviews = "\n".join(
+        format_review(ReviewSnippet(asin, 5.0, "Great [really] battery"))
+        for asin in (earbuds.asin, headphones.asin)
+    )
+
+    entries = entries_about([products, reviews, products, "No products found."], {earbuds.asin})
+
+    assert entries == [format_product(earbuds), f"[{earbuds.asin}] ★5: Great [really] battery"]

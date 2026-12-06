@@ -27,6 +27,7 @@ Build **Core v1** first: milestones M0–M9 with the v1 behavior below. Items ta
 | **L6. Full metrics and alarms set** (§12, `observability.tf`) | Metrics: `turn.duration_ms`, `turn.outcome`, `llm.cost_usd`, `llm.fallback`. Alarms: 5xx > 2% and daily LLM cost over budget. | — |
 | **L7. k6 load test** (§14 Load, M9) | M9 delivers the cost-per-turn report only. | load test |
 | **L8. ECS autoscaling** (`ecs.tf`) | Fixed `var.desired_count`. | — |
+| **L9. UI sign-in that survives a reload:** keep the token in a cookie (§16) | The token lives only in `st.session_state`, so every page reload asks for username, password and access code again (the thread, its history and any pending approval come back from `?thread=`). Streamlit can't set cookies by itself, so this needs a small cookie component: a new dependency. Found in the post-M5 review (2026-12-06); worth doing if reloads are frequent, not urgent. | reload keeps the shopper signed in; sign-out and a `401` clear the cookie |
 
 M10 (MCP/A2A) stays optional and comes after v1.1.
 ---
@@ -681,7 +682,7 @@ Thin, optional entrypoints in the same image. They are **not** on the chat hot p
 | M7 | v1 metrics, trace metadata, feedback endpoint, `pull-traces`, thresholds + smoke/full CLI, `evals-smoke` CI job (eval data fetched from the private bucket via `gh-evals`), `make upload-eval-data` | Faithfulness reported in `summary.md`; `make evals-smoke` produces `summary.md` and exits non-zero on a forced regression |
 | M8 | Dockerfiles, task templates, flat Terraform stack (`infra/terraform/`), `terraform` job in `pr.yaml`, `security` job made blocking (`docs/decisions.md`), `deploy.yaml`, `docs/ops.md` | `terraform validate` + `tflint` pass; `security` passes and is a required check; `docker build` for both images; `actionlint` passes on workflows |
 | M9 | Cost-per-turn report, `docs/perf.md`, README with measured results | README lists only measured numbers |
-| v1.1 | The [Later] items L1–L8 (§0.1), in any order | Each item's deferred tests and acceptance checks from §13–§14 pass |
+| v1.1 | The [Later] items L1–L9 (§0.1), in any order | Each item's deferred tests and acceptance checks from §13–§14 pass |
 | M10 | Interop adapters (§16.1, optional post-v1): `interop/mcp_server.py` (FastMCP, read-only tools), `interop/a2a_server.py` (a2a-sdk, `product-questions` skill), compose profile `interop`, contract tests | MCP client lists the 3 tools and gets fixture results; unauthenticated calls rejected; A2A client fetches agent card and completes a task; no core module imports `interop` |
 
 ## 18. Definition of done
