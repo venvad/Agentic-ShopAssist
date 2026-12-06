@@ -2,9 +2,12 @@
 
 from decimal import Decimal
 
+import pytest
+
 from shopassist.agents.context import RequestContext
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import run_tool
+from shopassist.domain.errors import Conflict
 from shopassist.domain.models import LineItem
 from shopassist.infra.db import Pool
 from shopassist.infra.repositories.carts import CartRepository
@@ -87,3 +90,12 @@ async def test_unpriced_product_cannot_be_added(pool: Pool) -> None:
 
     assert message.content.startswith("ERROR[not_purchasable]: ")
     assert (await CartRepository(pool).get("user:alice")).items == ()
+
+
+async def test_repository_turns_quantity_check_violation_into_conflict(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 15)], PRICES)
+
+    with pytest.raises(Conflict):
+        await carts.add("user:alice", [LineItem(EARBUDS.asin, 6)], PRICES)

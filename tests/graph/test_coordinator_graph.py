@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from shopassist.agents.coordinator import REFUSAL_ANSWER
 from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
 from shopassist.agents.state import TurnContext
 from shopassist.config import AgentSettings
@@ -338,3 +339,13 @@ async def test_every_model_failing_raises_llm_unavailable() -> None:
 
     with pytest.raises(LLMUnavailableError):
         await chat.send("Earbuds?")
+
+
+async def test_coordinator_safety_refusal_ends_with_polite_decline() -> None:
+    refusal = AIMessage("", response_metadata={"finish_reason": "content_filter"})
+    chat = _chat(coordinator=[refusal])
+
+    state = await chat.send("Something unsafe")
+
+    assert state["turn"].answer == REFUSAL_ANSWER
+    assert state["turn"].worker_results == []

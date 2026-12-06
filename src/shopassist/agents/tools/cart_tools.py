@@ -20,7 +20,7 @@ async def get_cart(config: RunnableConfig) -> tuple[str, ToolArtifact]:
     Example: get_cart()
     """
     context = RequestContext.from_config(config)
-    return format_cart(await context.carts.get(context.user_id))
+    return _format_cart(await context.carts.get(context.user_id))
 
 
 @tool(args_schema=ItemsArgs, response_format="content_and_artifact")
@@ -33,7 +33,7 @@ async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[st
     """
     context = RequestContext.from_config(config)
     lines = [LineItem(item.asin, item.quantity) for item in items]
-    return format_cart(await context.carts.add(context.user_id, lines))
+    return _format_cart(await context.carts.add(context.user_id, lines))
 
 
 @tool(args_schema=RemoveFromCartArgs, response_format="content_and_artifact")
@@ -43,10 +43,10 @@ async def remove_from_cart(asin: str, config: RunnableConfig) -> tuple[str, Tool
     Example: remove_from_cart(asin="B0EXAMPLE1")
     """
     context = RequestContext.from_config(config)
-    return format_cart(await context.carts.remove(context.user_id, asin))
+    return _format_cart(await context.carts.remove(context.user_id, asin))
 
 
-def format_cart(cart: Cart) -> tuple[str, ToolArtifact]:
+def _format_cart(cart: Cart) -> tuple[str, ToolArtifact]:
     """`[asin] title × qty @ $price` per line, then the total."""
     if not cart.items:
         return "The cart is empty.", {"asins": []}

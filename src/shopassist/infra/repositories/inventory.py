@@ -62,7 +62,9 @@ class InventoryRepository:
             )
             return cur.rowcount
 
-    async def availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+        if not asins:
+            return {}
         async with self._pool.connection() as conn:
             rows = await (await conn.execute(_AVAILABLE, (list(asins),))).fetchall()
         return _by_asin(rows)

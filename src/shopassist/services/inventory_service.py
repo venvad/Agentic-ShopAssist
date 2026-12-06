@@ -16,7 +16,7 @@ class InventoryService:
 
     async def check_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
         """Units available per warehouse for each stocked ASIN; unstocked ASINs are omitted."""
-        return await self._inventory.availability(asins)
+        return await self._inventory.get_availability(asins)
 
     async def reserve(
         self, user_id: str, idempotency_key: str, items: Sequence[LineItem]
@@ -37,22 +37,25 @@ class InventoryService:
 def allocate(items: Sequence[LineItem], available: StockAvailability) -> list[Allocation]:
     """Fill each line from the warehouse with the most units available, then the next.
 
+    Repeated ASINs are merged first so each `(warehouse_id, asin)` appears at most once.
     Ties go to the lower `warehouse_id`, so the same stock always gives the same result.
     Raises `InsufficientStock` if any line can't be filled.
     """
-    remaining = {asin: dict(stock) for asin, stock in available.items()}
-    allocations = []
+    requested: dict[str, int] = {}
     for item in items:
-        stock = remaining.get(item.asin, {})
+        requested[item.asin] = requested.get(item.asin, 0) + item.quantity
+    allocations = []
+    for asin, quantity in requested.items():
+        stock = available.get(asin, {})
         total = sum(stock.values())
-        if total < item.quantity:
-            raise InsufficientStock(item.asin, item.quantity, total)
-        needed = item.quantity
+        if total < quantity:
+            raise InsufficientStock(asin, quantity, total)
+        needed = quantity
         for warehouse_id in sorted(stock, key=lambda w: (-stock[w], w)):
             if needed == 0:
                 break
             take = min(needed, stock[warehouse_id])
-            allocations.append(Allocation(warehouse_id, item.asin, take))
-            stock[warehouse_id] -= take
-            needed -= take
+            if take > 0:
+                allocations.append(Allocation(warehouse_id, asin, take))
+                needed -= take
     return allocations

@@ -131,3 +131,16 @@ async def test_expired_reservations_stop_counting(inventory: InventoryService, p
     assert (await inventory.check_availability([EARBUDS.asin]))[EARBUDS.asin]["wh-east"] == 3
     reservations = await inventory.reserve(ALICE, "t:c1", [LineItem(EARBUDS.asin, 5)])
     assert sum(r.quantity for r in reservations) == 5
+
+
+async def test_repeated_asins_in_one_call_reserve_their_combined_quantity(
+    inventory: InventoryService,
+) -> None:
+    lines = [LineItem(EARBUDS.asin, 2), LineItem(EARBUDS.asin, 2)]
+
+    reservations = await inventory.reserve(ALICE, "t:c1", lines)
+
+    assert _split(reservations) == [
+        ("wh-east", EARBUDS.asin, 3),
+        ("wh-west", EARBUDS.asin, 1),
+    ]

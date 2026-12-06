@@ -83,7 +83,7 @@ class FakeInventoryStore:
         self.stock = stock
         self.reservations: dict[str, tuple[str, list[Reservation]]] = {}  # key -> (user, rows)
 
-    async def availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
+    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
         return {a: dict(self.stock[a]) for a in asins if a in self.stock}
 
     async def reserve(
