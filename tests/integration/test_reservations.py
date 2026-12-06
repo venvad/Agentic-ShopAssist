@@ -112,6 +112,15 @@ async def test_simultaneous_identical_retries_create_one_set_of_rows(
     assert await _rows_for_key(pool, "t:c1") == 2  # wh-east and wh-west, once
 
 
+async def test_a_shoppers_own_reservations_still_count_when_they_reserve_again(
+    inventory: InventoryService,
+) -> None:
+    await inventory.reserve(ALICE, "alice-1", [LineItem(EARBUDS.asin, 3)])
+
+    with pytest.raises(InsufficientStock):
+        await inventory.reserve(ALICE, "alice-2", [LineItem(EARBUDS.asin, 3)])
+
+
 async def test_a_key_used_by_another_user_is_a_conflict(inventory: InventoryService) -> None:
     await inventory.reserve(ALICE, "t:c1", [LineItem(EARBUDS.asin, 1)])
 
