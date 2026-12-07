@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+github_repo      = "owner/shopping-assistant"
+hosted_zone_name = "example.com"
+domain_name      = "shop.example.com"
+qdrant_url       = "https://xyz.us-east-1-0.aws.cloud.qdrant.io:6333"
+alarm_email      = "you@example.com"
+
+# desired_count = 0   # first apply, before the database is set up (docs/ops.md)

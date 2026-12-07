@@ -1,0 +1,144 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    # Nothing here goes into an image or the deploy; run the workflow by hand if needed.
+    paths-ignore: ["docs/**", "evals/**", "tests/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # OIDC sign-in to AWS
+
+# One deploy at a time; a newer push waits instead of cancelling a rollout halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    # Skipped (green) until the AWS stack exists and the repository variables are set.
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: production  # the deploy role trusts only this environment
+    env:
+      CLUSTER: shopassist
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783  # v2.2.0
+
+      # Tags are immutable, so a re-run of this commit reuses the images it already pushed.
+      - name: build and push the images
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          for image in api ui; do
+            if aws ecr describe-images --repository-name "shopassist-$image" \
+                --image-ids "imageTag=$TAG" > /dev/null 2>&1; then
+              echo "shopassist-$image:$TAG is already pushed"
+              continue
+            fi
+            docker build --pull -f "docker/$image.Dockerfile" -t "$REGISTRY/shopassist-$image:$TAG" .
+            docker push "$REGISTRY/shopassist-$image:$TAG"
+          done
+
+      # Terraform owns the task definitions; a deploy changes only the image and APP_VERSION.
+      - id: migrate-task
+        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7  # v1.9.1
+        with:
+          task-definition-family: shopassist-migrate
+          container-name: migrate
+          image: ${{ steps.ecr.outputs.registry }}/shopassist-api:${{ github.sha }}
+          environment-variables: APP_VERSION=${{ github.sha }}
+
+      - id: api-task
+        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7  # v1.9.1
+        with:
+          task-definition-family: shopassist-api
+          container-name: api
+          image: ${{ steps.ecr.outputs.registry }}/shopassist-api:${{ github.sha }}
+          environment-variables: APP_VERSION=${{ github.sha }}
+
+      - id: ui-task
+        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7  # v1.9.1
+        with:
+          task-definition-family: shopassist-ui
+          container-name: ui
+          image: ${{ steps.ecr.outputs.registry }}/shopassist-ui:${{ github.sha }}
+          environment-variables: APP_VERSION=${{ github.sha }}
+
+      # The migration task runs where the API runs, so it gets the same subnets and security group.
+      - id: network
+        name: read the API's network settings
+        run: |
+          config=$(aws ecs describe-services --cluster "$CLUSTER" --services shopassist-api \
+            --query 'services[0].networkConfiguration.awsvpcConfiguration' --output json)
+          echo "subnets=$(jq -r '.subnets | join(",")' <<< "$config")" >> "$GITHUB_OUTPUT"
+          echo "security-groups=$(jq -r '.securityGroups | join(",")' <<< "$config")" >> "$GITHUB_OUTPUT"
+
+      # Fails the job unless the task exits 0 (or if it never starts), before any service changes.
+      - name: run the migrations
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b  # v2.6.4
+        with:
+          task-definition: ${{ steps.migrate-task.outputs.task-definition }}
+          cluster: ${{ env.CLUSTER }}
+          run-task: true
+          run-task-subnets: ${{ steps.network.outputs.subnets }}
+          run-task-security-groups: ${{ steps.network.outputs.security-groups }}
+          wait-for-task-stopped: true
+          wait-for-minutes: 10
+
+      # A deployment that doesn't stabilize is rolled back by the ECS circuit breaker.
+      - name: deploy the API
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b  # v2.6.4
+        with:
+          task-definition: ${{ steps.api-task.outputs.task-definition }}
+          cluster: ${{ env.CLUSTER }}
+          service: shopassist-api
+          wait-for-service-stability: true
+          wait-for-minutes: 15
+
+      - name: deploy the UI
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b  # v2.6.4
+        with:
+          task-definition: ${{ steps.ui-task.outputs.task-definition }}
+          cluster: ${{ env.CLUSTER }}
+          service: shopassist-ui
+          wait-for-service-stability: true
+          wait-for-minutes: 15
+
+      # One real turn through the public URL: dependencies, keys, auth and streaming all work.
+      - name: smoke test
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          SMOKE_USERNAME: ${{ secrets.SMOKE_USERNAME }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+          ACCESS_CODE: ${{ secrets.ACCESS_CODE }}
+        run: |
+          curl --fail --silent --show-error "$APP_URL/health/ready"
+          token=$(
+            jq -n --arg u "$SMOKE_USERNAME" --arg p "$SMOKE_PASSWORD" --arg c "$ACCESS_CODE" \
+              '{username: $u, password: $p, access_code: $c}' \
+            | curl --fail --silent --show-error -H 'Content-Type: application/json' -d @- \
+              "$APP_URL/v1/auth/token" \
+            | jq -r .access_token
+          )
+          thread=$(
+            curl --fail --silent --show-error -X POST -H "Authorization: Bearer $token" \
+              "$APP_URL/v1/threads" | jq -r .thread_id
+          )
+          curl --fail --silent --show-error --no-buffer --max-time 90 \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            -d '{"text": "Which wireless earbuds do you have?"}' \
+            "$APP_URL/v1/threads/$thread/messages" > stream.txt
+          grep -q '^event: answer.completed' stream.txt || { cat stream.txt; exit 1; }

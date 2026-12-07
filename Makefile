@@ -1,4 +1,4 @@
-.PHONY: dev down migrate seed ingest token evals-smoke evals-full lint format typecheck test test-integration audit image check
+.PHONY: dev down migrate seed ingest token evals-smoke evals-full lint format typecheck test test-integration audit images infra-lint check
 
 VERSION ?= 1
 USER ?= alice
@@ -52,7 +52,16 @@ audit:  ## pip-audit every locked package (runtime and dev) against known vulner
 	uv export --frozen --all-groups --no-emit-project --format requirements-txt --quiet \
 		| uv run pip-audit --requirement /dev/stdin --disable-pip --strict --progress-spinner off
 
-image:  ## Build the API image (scanned by Trivy in CI)
+images:  ## Build the API and UI images (scanned by Trivy in CI)
 	docker build --pull -f docker/api.Dockerfile -t shopassist-api:local .
+	docker build --pull -f docker/ui.Dockerfile -t shopassist-ui:local .
 
-check: lint typecheck test  ## Everything the required CI checks run (audit is advisory until M8)
+infra-lint:  ## Terraform fmt + validate + tflint, and actionlint on the workflows (downloads plugins)
+	terraform -chdir=infra/terraform fmt -check -recursive
+	terraform -chdir=infra/terraform init -backend=false -input=false
+	terraform -chdir=infra/terraform validate
+	tflint --chdir=infra/terraform --init
+	tflint --chdir=infra/terraform
+	actionlint
+
+check: lint typecheck test  ## Lint, types and tests, all offline (CI also runs audit, images and infra-lint)
