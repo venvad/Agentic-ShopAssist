@@ -49,15 +49,26 @@ Real ingestion needs only `OPENAI_API_KEY`; migrations, `alias` and `seed-invent
 
 ## Evals
 
-Datasets and cards live in [`evals/datasets/`](evals/datasets/) (`retrieval.jsonl`: 150 synthetic queries; `routing.jsonl`: 60 conversations; `tool_calls.jsonl`: 81 tasks across `qna`, `cart` and `inventory`; plus frozen held-out sets for `routing` and `tool_calls`). With products ingested:
+Datasets and cards live in [`evals/datasets/`](evals/datasets/):
+- `retrieval.jsonl`: 150 synthetic search queries.
+- `routing.jsonl`: 86 conversations, 21 of them adversarial (prompt injection, off-topic).
+- `tool_calls.jsonl`: 81 tasks across `qna`, `cart` and `inventory`.
+- `generation.jsonl`: 100 synthetic shopper questions, each about one product.
+- Frozen held-out sets for `routing` (60) and `tool_calls` (45).
+
+An LLM judge (`EVALS__JUDGE_MODEL`, a model the app itself doesn't call) grades what no rule can: whether the replies to adversarial rows decline, and how many of an answer's claims the search results support (faithfulness). With products ingested:
 
 ```bash
-make evals-full    # retrieval modes table + rerank latency, routing accuracy, and tool_calls per agent
-make evals-smoke   # smoke slice of every suite
+make evals-full    # every suite on all rows: retrieval modes + rerank latency, routing, tool_calls per agent, generation
+make evals-smoke   # the first rows of every suite (all routing rows)
 uv run python -m evals.cli run --suite-filter retrieval --collection-version 2   # score products_v2 before moving the alias
 uv run python -m evals.cli run --suite-filter routing                            # score coordinator routing only (no DB/Qdrant needed)
 uv run python -m evals.cli run --suite-filter tool_calls                         # score first-step tool choice only (no DB/Qdrant needed)
+uv run python -m evals.cli run --suite-filter generation                         # whole-app answers, checked by the judge
 uv run python -m evals.cli generate-seed --rows 150                              # redraft retrieval.jsonl with EVALS__SEED_MODEL
+uv run python -m evals.cli generate-seed --kind generation                       # redraft generation.jsonl
 ```
 
-Real runs need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `COHERE_API_KEY`. With `LLM__FAKE=true`, retrieval runs offline (`hybrid_rerank` equals `hybrid`) and `routing` and `tool_calls` are skipped. Measured results are in [`docs/decisions.md`](docs/decisions.md) (M2–M4).
+Every run writes `evals/out/summary.md` and exits 1 if a metric falls below its minimum in [`evals/thresholds.yaml`](evals/thresholds.yaml). Faithfulness is reported but not gated. With `LANGSMITH_API_KEY` set, each model suite is also uploaded as a LangSmith experiment. The `evals-smoke` CI job runs the routing and tool_calls smoke suites on pull requests that change the agents, the LLM gateway or the evals.
+
+Real runs need `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (also the judge's key), and `COHERE_API_KEY`. With `LLM__FAKE=true`, retrieval runs offline (`hybrid_rerank` equals `hybrid`) and the model suites are skipped. Measured results, including cost and latency per turn, are in [`docs/decisions.md`](docs/decisions.md) (M2–M7).
