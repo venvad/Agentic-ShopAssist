@@ -3,13 +3,14 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage
 
-from evals.cli import HOLDOUT_SUITES, TOOL_CALLS_DATASET
+from evals.cli import DATASET_FILES
 from evals.evaluators.tool_calls import (
     ToolCallRow,
     args_match,
-    evaluate,
     format_report,
     load_rows,
+    metrics,
+    run_row,
     score_row,
 )
 from shopassist.agents.specs import SPECS
@@ -78,21 +79,24 @@ def test_wrong_first_tool_scores_zero_on_both_metrics() -> None:
     assert score_row([], REVIEWS_ROW) == {"tool_accuracy": 0.0, "argument_match": 0.0}
 
 
-async def test_evaluate_uses_first_reply_only_without_running_tools() -> None:
+async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
     first = tool_call_reply(tool_call("search_reviews", "c1", query="q", asins=["B0AAAAAAAA"]))
     model = ScriptedChatModel(replies=[first, AIMessage(content="never sent")])
     worker = build_worker(SPECS["qna"], LLMGateway({"agent-default": model}))
 
-    results = await evaluate([REVIEWS_ROW], {"qna": worker})
+    results = [await run_row({"qna": worker}, REVIEWS_ROW)]
 
     assert len(model.sent) == 1
     assert results[0].scores == {"tool_accuracy": 1.0, "argument_match": 0.0}
+    assert metrics(results) == {"tool_accuracy": 1.0, "argument_match": 0.0}
     report = format_report(results)
     assert "| qna | 1 | 1.000 | 0.000 |" in report
     assert 'expected search_reviews {"asins": ["B0AAAAAAAA", "B0BBBBBBBB"]}' in report
 
 
-@pytest.mark.parametrize("dataset", [TOOL_CALLS_DATASET, HOLDOUT_SUITES["tool_calls_holdout"]])
+@pytest.mark.parametrize(
+    "dataset", [DATASET_FILES["tool_calls"], DATASET_FILES["tool_calls_holdout"]]
+)
 def test_every_dataset_row_names_a_real_tool_and_real_arguments(dataset: Path) -> None:
     rows = load_rows(dataset)
 

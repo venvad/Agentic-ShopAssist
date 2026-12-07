@@ -24,10 +24,10 @@ ingest:  ## Ingest DATA__PRODUCTS_PATH / DATA__REVIEWS_PATH into version VERSION
 token:  ## Print a bearer token for USER (default: alice; e.g. make token USER=bob)
 	@uv run python -c 'import sys; from shopassist.api.auth import issue_token; from shopassist.config import Settings; sys.stdout.write(issue_token(Settings().auth, sys.argv[1]) + "\n")' "$(USER)"
 
-evals-smoke:  ## Every eval suite on its first rows (real providers unless LLM__FAKE=true)
+evals-smoke:  ## Every eval suite on its first rows; writes evals/out/summary.md, exits 1 on a failed gate
 	uv run python -m evals.cli run --suite smoke
 
-evals-full:  ## Every eval suite on all rows: retrieval modes, routing accuracy, tool choice per agent
+evals-full:  ## Every eval suite on all rows (retrieval, routing, tool choice, generation), with gates
 	uv run python -m evals.cli run --suite full
 
 lint:  ## Ruff lint + format check + import contracts

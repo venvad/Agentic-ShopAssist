@@ -77,15 +77,19 @@ def score_row(calls: Sequence[ToolCall], row: ToolCallRow) -> dict[str, float]:
     return {"tool_accuracy": float(right_tool), "argument_match": float(right_args)}
 
 
-async def evaluate(
-    rows: Sequence[ToolCallRow], workers: Mapping[AgentName, WorkerGraph]
-) -> list[RowResult]:
-    """Score each row on its agent's worker, one task at a time."""
-    results = []
-    for row in rows:
-        calls = await first_tool_calls(workers[row.agent], row.task)
-        results.append(RowResult(row, calls, score_row(calls, row)))
-    return results
+async def run_row(workers: Mapping[AgentName, WorkerGraph], row: ToolCallRow) -> RowResult:
+    """Score the row's task on its agent's worker."""
+    calls = await first_tool_calls(workers[row.agent], row.task)
+    return RowResult(row, calls, score_row(calls, row))
+
+
+def scores(result: RowResult) -> dict[str, float]:
+    return result.scores
+
+
+def metrics(results: Sequence[RowResult]) -> dict[str, float]:
+    """Each metric's mean over every agent's rows."""
+    return {metric: statistics.fmean(r.scores[metric] for r in results) for metric in METRICS}
 
 
 def format_report(results: Sequence[RowResult]) -> str:

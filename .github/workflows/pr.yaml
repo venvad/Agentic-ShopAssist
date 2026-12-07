@@ -61,3 +61,54 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
         continue-on-error: true
+
+  # Routing and tool-choice evals on real models, gated by evals/thresholds.yaml. They cost
+  # money, so they run only when a change can move them, and never for a fork's PR (which
+  # gets no secrets anyway).
+  evals-smoke:
+    name: evals-smoke
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}  # optional: uploads the experiments
+      APP_VERSION: ${{ github.event.pull_request.head.sha }}  # the PR's commit, in each experiment
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the base branch, to diff against
+      - name: check what changed
+        id: changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if git diff --name-only "origin/$BASE_REF...HEAD" \
+            | grep -qE '^(src/shopassist/(agents|llm)/|evals/|uv\.lock$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No agent, LLM or eval changes: skipping." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: check the secrets
+        id: secrets
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          if [ -n "$OPENAI_API_KEY" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "OPENAI_API_KEY or ANTHROPIC_API_KEY isn't set: skipping." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: astral-sh/setup-uv@v6
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          version: "0.11.24"
+      - if: steps.secrets.outputs.ok == 'true'
+        run: uv python install 3.14 && uv sync --frozen
+      - if: steps.secrets.outputs.ok == 'true'
+        run: >-
+          uv run python -m evals.cli run --suite smoke
+          --suite-filter routing --suite-filter tool_calls
+      - name: publish the summary
+        # also when a gate failed; there's no summary only if the run crashed
+        if: always() && steps.secrets.outputs.ok == 'true' && hashFiles('evals/out/summary.md') != ''
+        run: cat evals/out/summary.md >> "$GITHUB_STEP_SUMMARY"

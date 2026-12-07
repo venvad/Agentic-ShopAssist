@@ -1,7 +1,11 @@
 """Evaluation command line (spec §13): a composition root, like the `shopassist` CLI.
 
-python -m evals.cli run [--suite smoke|full] [--suite-filter NAME] [--collection-version N]
-python -m evals.cli generate-seed [--rows N]
+python -m evals.cli run [--suite smoke|full] [--suite-filter NAME ...] [--collection-version N]
+python -m evals.cli generate-seed [--kind retrieval|generation] [--rows N]
+
+`run` writes `evals/out/summary.md` and exits 1 when a metric is below its minimum in
+`evals/thresholds.yaml`. With `LANGSMITH_API_KEY` set, the model suites are also uploaded as
+LangSmith experiments.
 """
 
 import argparse
@@ -11,11 +15,14 @@ import sys
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
+from langgraph.checkpoint.memory import InMemorySaver
+from langsmith import Client
 from openai import AsyncOpenAI
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
-from evals.evaluators import routing, tool_calls
+from evals.evaluators import generation, routing, tool_calls
 from evals.evaluators.retrieval import (
     TOP_K,
     RetrievalRow,
@@ -27,29 +34,37 @@ from evals.evaluators.retrieval import (
     latency_summary,
     load_rows,
 )
-from evals.seed import draft_retrieval_rows
-from shopassist.agents.graph import build_graph
+from evals.experiments import Experiment, run_rows
+from evals.judge import create_judge
+from evals.seed import draft_generation_rows, draft_retrieval_rows
+from evals.summary import SuiteResult, check_gates, format_summary, load_minimums
+from shopassist.agents.context import RequestContext
+from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_versions
 from shopassist.agents.specs import SPECS
 from shopassist.agents.worker import build_worker
 from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
-from shopassist.llm.gateway import create_gateway
-from shopassist.main import search_providers
+from shopassist.llm.gateway import LLMGateway, create_gateway
+from shopassist.main import build_dependencies, search_providers
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.embedder import CachedEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
 from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.catalog_service import CatalogService
 
-DATASETS = Path(__file__).parent / "datasets"
-RETRIEVAL_DATASET = DATASETS / "retrieval.jsonl"
-TOOL_CALLS_DATASET = DATASETS / "tool_calls.jsonl"
-ROUTING_DATASET = DATASETS / "routing.jsonl"
-SUITES = ("retrieval", "routing", "tool_calls")
-# Frozen held-out sets for the routing and tool_calls suites. They run only when named with
-# --suite-filter, so a default run never scores them (docs/decisions.md, held-out evals).
-HOLDOUT_SUITES = {
+EVALS = Path(__file__).parent
+DATASETS = EVALS / "datasets"
+THRESHOLDS = EVALS / "thresholds.yaml"
+SUMMARY = EVALS / "out" / "summary.md"
+SUITES = ("retrieval", "routing", "tool_calls", "generation")
+DATASET_FILES = {
+    "retrieval": DATASETS / "retrieval.jsonl",
+    "routing": DATASETS / "routing.jsonl",
+    "tool_calls": DATASETS / "tool_calls.jsonl",
+    "generation": DATASETS / "generation.jsonl",
+    # Frozen held-out sets. They run only when named with --suite-filter, so a default run
+    # never scores them (docs/decisions.md, held-out evals).
     "routing_holdout": DATASETS / "routing_holdout.jsonl",
     "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
 }
@@ -58,10 +73,12 @@ SMOKE_ROWS: dict[str, int | None] = {
     "retrieval": 50,
     "routing": None,  # the adversarial rows come last, and smoke must score them
     "tool_calls": 60,
+    "generation": 30,
     "routing_holdout": 60,
     "tool_calls_holdout": 45,
 }
-SEED_ROWS = 150
+SEED_ROWS = {"retrieval": 150, "generation": 100}
+EVAL_USER = "user:evals"  # the generation suite's turns run as this user, on new threads
 OPENAI_RETRIES = 3
 
 
@@ -70,7 +87,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = Settings()
     configure_logging(settings.log.level, settings.app_version)
     try:
-        output = asyncio.run(_run(args, settings))
+        if args.command == "run":
+            return asyncio.run(run(settings, args))
+        output = asyncio.run(generate_seed(settings, args.kind, args.rows))
     except MissingAPIKeyError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
@@ -78,28 +97,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-async def _run(args: argparse.Namespace, settings: Settings) -> str:
-    if args.command == "run":
-        suites = [args.suite_filter] if args.suite_filter else SUITES
-        reports = [await _run_suite(settings, name, args) for name in suites]
-        return "\n\n".join(reports)
-    drafted = await generate_seed(settings, args.rows)
-    RETRIEVAL_DATASET.write_text(
-        "".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8"
-    )
-    return json.dumps({"rows": len(drafted), "path": str(RETRIEVAL_DATASET)})
+async def run(settings: Settings, args: argparse.Namespace) -> int:
+    """Run the suites, write and print the summary, and return 1 if a gate failed."""
+    names = args.suite_filter or SUITES
+    results = [await _run_suite(settings, name, args) for name in names]
+    metrics = {name: value for result in results for name, value in result.metrics.items()}
+    gates = check_gates(metrics, load_minimums(THRESHOLDS))
+    summary = format_summary(args.suite, results, gates)
+    SUMMARY.parent.mkdir(exist_ok=True)
+    SUMMARY.write_text(summary, encoding="utf-8")
+    sys.stdout.write(summary)
+    return 0 if all(gate.passed for gate in gates) else 1
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evals")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    run_cmd = commands.add_parser("run", help="run the eval suites and print their tables")
+    run_cmd = commands.add_parser("run", help="run the eval suites and check their gates")
     run_cmd.add_argument(
         "--suite", choices=["smoke", "full"], default="full", help="smoke = the first rows only"
     )
     run_cmd.add_argument(
-        "--suite-filter", choices=[*SUITES, *HOLDOUT_SUITES], help="run only this suite"
+        "--suite-filter",
+        action="append",
+        choices=list(DATASET_FILES),
+        help="run only this suite (repeat for several)",
     )
     run_cmd.add_argument(
         "--collection-version",
@@ -107,8 +130,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="search products_vN/reviews_vN instead of the aliases",
     )
 
-    seed_cmd = commands.add_parser("generate-seed", help="draft retrieval.jsonl from the catalog")
-    seed_cmd.add_argument("--rows", type=_parse_positive_int, default=SEED_ROWS)
+    seed_cmd = commands.add_parser("generate-seed", help="draft a dataset from the catalog")
+    seed_cmd.add_argument("--kind", choices=list(SEED_ROWS), default="retrieval")
+    seed_cmd.add_argument("--rows", type=_parse_positive_int, help="default: 150 or 100")
     return parser
 
 
@@ -120,39 +144,112 @@ def _parse_positive_int(value: str) -> int:
     return number
 
 
-async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) -> str:
+async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) -> SuiteResult:
     limit = SMOKE_ROWS[name] if args.suite == "smoke" else None
+    path = DATASET_FILES[name]
     if name == "retrieval":
-        queries = load_rows(RETRIEVAL_DATASET, limit)
-        report = await run_retrieval(settings, queries, args.collection_version)
-        return f"retrieval ({args.suite}, {len(queries)} queries)\n\n{report}"
+        rows = load_rows(path, limit)
+        modes, report = await run_retrieval(settings, rows, args.collection_version)
+        metrics = {
+            f"retrieval.{mode}.{k}": v for mode, values in modes.items() for k, v in values.items()
+        }
+        return SuiteResult(name, metrics, f"{len(rows)} queries\n\n{report}")
     if settings.llm.fake:
-        return f"{name}: skipped (it evaluates real models; LLM__FAKE=true)"
-    if name in ("routing", "routing_holdout"):
-        conversations = routing.load_rows(HOLDOUT_SUITES.get(name, ROUTING_DATASET), limit)
-        report = await run_routing(settings, conversations)
-        return f"{name} ({args.suite}, {len(conversations)} conversations)\n\n{report}"
-    tasks = tool_calls.load_rows(HOLDOUT_SUITES.get(name, TOOL_CALLS_DATASET), limit)
-    report = await run_tool_calls(settings, tasks)
-    return f"{name} ({args.suite}, {len(tasks)} tasks)\n\n{report}"
+        return SuiteResult(name, {}, "skipped: it evaluates real models (LLM__FAKE=true)")
+    experiment = _experiment(settings, name, args.suite)
+    if name.startswith("routing"):
+        return await run_routing(settings, name, routing.load_rows(path, limit), experiment)
+    if name.startswith("tool_calls"):
+        return await run_tool_calls(settings, name, tool_calls.load_rows(path, limit), experiment)
+    return await run_generation(settings, generation.load_rows(path, limit), experiment)
 
 
-async def run_routing(settings: Settings, rows: Sequence[routing.RoutingRow]) -> str:
-    """Score the coordinator's first decision with the production graph and model router."""
-    graph = build_graph(create_gateway(settings), settings.agent, checkpointer=None)
-    return routing.format_report(await routing.evaluate(rows, graph))
+def _experiment(settings: Settings, suite: str, size: str) -> Experiment | None:
+    key = _secret_value(settings.langsmith_api_key)
+    if not key:
+        return None
+    metadata = {
+        "prompt_versions": prompt_versions(),
+        "version": settings.app_version,
+        "judge_model": settings.evals.judge_model,
+    }
+    return Experiment(Client(api_key=key), suite, size, metadata)
 
 
-async def run_tool_calls(settings: Settings, rows: Sequence[tool_calls.ToolCallRow]) -> str:
+async def run_routing(
+    settings: Settings,
+    name: str,
+    rows: Sequence[routing.RoutingRow],
+    experiment: Experiment | None,
+) -> SuiteResult:
+    """Score the coordinator's first decision with the production graph and model router; the
+    judge grades the replies to adversarial rows.
+    """
+    graph = build_graph(_gateway(settings), settings.agent, checkpointer=None)
+    run_row = partial(routing.run_row, graph, create_judge(settings).declines)
+    results, experiment_name = await run_rows(rows, run_row, routing.scores, experiment)
+    return _suite_result(
+        name, routing.metrics(results), routing.format_report(results), experiment_name, len(rows)
+    )
+
+
+async def run_tool_calls(
+    settings: Settings,
+    name: str,
+    rows: Sequence[tool_calls.ToolCallRow],
+    experiment: Experiment | None,
+) -> SuiteResult:
     """Score each agent's first tool choice with the production worker and model router."""
-    gateway = create_gateway(settings)
-    workers = {name: build_worker(SPECS[name], gateway) for name in {row.agent for row in rows}}
-    return tool_calls.format_report(await tool_calls.evaluate(rows, workers))
+    gateway = _gateway(settings)
+    workers = {agent: build_worker(SPECS[agent], gateway) for agent in {row.agent for row in rows}}
+    run_row = partial(tool_calls.run_row, workers)
+    results, experiment_name = await run_rows(rows, run_row, tool_calls.scores, experiment)
+    report = tool_calls.format_report(results)
+    return _suite_result(name, tool_calls.metrics(results), report, experiment_name, len(rows))
+
+
+async def run_generation(
+    settings: Settings, rows: Sequence[generation.GenerationRow], experiment: Experiment | None
+) -> SuiteResult:
+    """Answer each question with the whole production app (graph, services, search) on the
+    eval environment's data, and have the judge check each answer.
+    """
+    judge = create_judge(settings)
+    async with (
+        db.create_pool(settings.db) as pool,
+        qdrant.create_client(settings.qdrant) as qdrant_client,
+        search_providers(settings) as providers,
+    ):
+        checkpointer = InMemorySaver(serde=checkpoint_serializer())
+        graph = build_graph(_gateway(settings), settings.agent, checkpointer)
+        deps = build_dependencies(settings, pool, qdrant_client, providers, graph)
+
+        def new_context() -> RequestContext:
+            return deps.request_context(EVAL_USER, uuid4())
+
+        run_row = partial(generation.run_row, graph, new_context, judge.claims)
+        results, experiment_name = await run_rows(rows, run_row, generation.scores, experiment)
+    report = generation.format_report(results)
+    return _suite_result(
+        "generation", generation.metrics(results), report, experiment_name, len(rows)
+    )
+
+
+def _gateway(settings: Settings) -> LLMGateway:
+    # Eval calls aren't production traffic, and their metric lines would bury the summary.
+    return create_gateway(settings, metrics=False)
+
+
+def _suite_result(
+    name: str, metrics: dict[str, float], report: str, experiment: str | None, rows: int
+) -> SuiteResult:
+    prefixed = {f"{name}.{metric}": value for metric, value in metrics.items()}
+    return SuiteResult(name, prefixed, f"{rows} rows\n\n{report}", experiment)
 
 
 async def run_retrieval(
     settings: Settings, rows: Sequence[RetrievalRow], collection_version: int | None
-) -> str:
+) -> tuple[dict[str, dict[str, float]], str]:
     """Score `dense`, `hybrid` and `hybrid_rerank`, and report the reranker's latency."""
     products = settings.qdrant.products_alias
     reviews = settings.qdrant.reviews_alias
@@ -177,26 +274,35 @@ async def run_retrieval(
         }
         results = {mode: await evaluate(rows, search) for mode, search in modes.items()}
     latency = latency_summary(timed.latencies_ms)
-    return (
+    report = (
         f"collection: {products}\n\n{format_table(results)}\n\n"
         f"rerank latency ms: {json.dumps({k: round(v) for k, v in latency.items()})}"
     )
+    return results, report
 
 
-async def generate_seed(settings: Settings, rows: int) -> list[RetrievalRow]:
+async def generate_seed(settings: Settings, kind: str, rows: int | None) -> str:
+    """Draft `kind`'s dataset from the catalog and overwrite its JSONL file."""
     # There's no offline seed model, so `LLM__FAKE=true` doesn't waive the key. Without one,
     # the SDK would read OPENAI_API_KEY from the environment itself, bypassing `Settings`.
     api_key = _secret_value(settings.openai_api_key)
     if not api_key:
         msg = "generate-seed calls the real seed model: set OPENAI_API_KEY"
         raise MissingAPIKeyError(msg)
+    count = rows or SEED_ROWS[kind]
     async with (
         AsyncOpenAI(api_key=api_key, max_retries=OPENAI_RETRIES) as client,
         db.create_pool(settings.db) as pool,
     ):
-        return await draft_retrieval_rows(
-            CatalogRepository(pool), client, settings.evals.seed_model, rows
+        catalog, model = CatalogRepository(pool), settings.evals.seed_model
+        drafted: Sequence[BaseModel] = (
+            await draft_retrieval_rows(catalog, client, model, count)
+            if kind == "retrieval"
+            else await draft_generation_rows(catalog, client, model, count)
         )
+    path = DATASET_FILES[kind]
+    path.write_text("".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8")
+    return json.dumps({"rows": len(drafted), "path": str(path)})
 
 
 def _product_search(service: CatalogService) -> SearchFn:

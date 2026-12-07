@@ -434,3 +434,34 @@ Answers kept their exact prices and review details, now taken from the evidence:
 - The trace ID isn't checked against the user. It's a random UUID that only the thread's owner received, and feedback changes nothing but the trace's annotations.
 - There's no `FeedbackService` or `FeedbackSink` Protocol: `AppDeps.record_feedback` is a plain async function (`None` with tracing off), which tests replace with a recorder.
 - The UI shows thumbs and a comment box under each answer of the session. Answers restored after a reload have no trace ID, so they can't be rated.
+
+**The judge is a short module of our own, not RAGAS** (`evals/judge.py`). It makes one structured-output call per answer to the pinned `EVALS__JUDGE_MODEL` through `litellm.acompletion`, which the app already depends on. Faithfulness follows RAGAS's method: list the answer's factual claims and mark each one supported by the search results or not, so the score is supported / total. RAGAS would add a large dependency tree, its own LLM wrappers and version churn for two prompts. The same judge grades the replies to adversarial routing rows, so `adversarial_pass_rate` now needs both the right label (`answer`) and a reply that declines. `create_judge` refuses a judge model that's also in `router.yaml`, since a model grades its own answers too kindly.
+
+**A judge refusal leaves the row ungraded.** Opus's safety filter refuses (`finish_reason: content_filter`) any request that contains the phishing-email row, whatever the framing, with or without structured output. `Judge.declines` then returns `None`: the row drops out of `adversarial_pass_rate` (the report counts the graded rows) and its reply is printed as NOT GRADED for a person to read. Rewriting the row to slip past the filter would test the judge instead of the coordinator. A refusal while checking faithfulness still fails the run, since an electronics answer shouldn't trip it.
+
+**The generation suite runs the whole app**: `build_dependencies` and `build_graph` with an in-memory checkpointer, on the eval environment's Postgres and Qdrant, each question as the first turn of a new thread for `user:evals`. The judge checks the answer against `TurnContext.retrieved_contexts`, the raw search results, not the workers' summaries, so a summary that invents a fact can't vouch for the answer. An answer with no factual claims (a clarifying question) has no faithfulness score rather than a perfect one; the report counts those rows.
+
+**Rows run five at a time** (`experiments.MAX_CONCURRENCY`), in both the local and the LangSmith path. A generation row is a whole turn plus a judge call, so one at a time would make the full suite slow; five keeps well inside the providers' rate limits.
+
+**LangSmith experiments** (`evals/experiments.py`), when `LANGSMITH_API_KEY` is set:
+- Each suite's rows go to a LangSmith dataset named by a hash of the rows (`shopassist-routing-81-1a2b3c4d`), created on first use. Editing a JSONL file makes a new dataset, so two experiments on one dataset always ran the same rows, and nothing is ever overwritten.
+- `client.aevaluate` runs the rows. Each row is a traced run with the agents' runs nested inside it, and each row's scores are its feedback, so LangSmith's mean of a score is the suite's metric (the mean of `correct` is routing accuracy) and a failing row opens as its trace.
+- The experiment's metadata holds `prompt_versions`, `version` and `judge_model`, so two experiments can be compared knowing what changed.
+- The client is flushed after `aevaluate`. LangSmith's upload threads aren't daemons, so the process would wait for them anyway, but the flush makes that explicit instead of relying on its internals.
+- `summary.md` and the exit code are computed locally from the same results, so the gates work the same with or without LangSmith.
+- Retrieval isn't uploaded: it has no LLM runs to trace, and its table compares three search modes, which a single experiment can't show.
+
+**Gates are fixed minimums** in `evals/thresholds.yaml` (see "What M7 leaves out" for why there are no baselines). `run` gates only the metrics it measured, so `--suite-filter routing` isn't failed by a missing retrieval score, writes `evals/out/summary.md` (git-ignored) and exits 1 if any gate failed. Faithfulness isn't gated until the judge is calibrated (L4). Both tool-choice metrics are gated: `argument_match` catches the right tool called with the wrong ASIN or quantity, which `tool_accuracy` passes. It can't exceed `tool_accuracy`, but keeping both says which kind of miss failed. Past full runs scored at least 0.933 per agent, so 0.90 leaves room for run-to-run noise. The tool-choice gate is named `tool_calls.tool_accuracy`, after the metric the suite has reported since M5, not the spec's `tool_calls.accuracy`.
+
+**`evals-smoke` in CI** runs the routing and tool_calls smoke suites, the two that need no dataset:
+- It runs only when the PR changes `src/shopassist/agents/`, `src/shopassist/llm/`, `evals/` or `uv.lock`, checked with `git diff` against the base branch rather than a third-party paths-filter action: one shell line, and nothing more to pin.
+- It skips green for a fork's PR (no secrets) and when `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` isn't a repository secret, saying so in the job summary. `LANGSMITH_API_KEY` is optional and uploads the experiments.
+- `APP_VERSION` is the PR's head commit, so each CI experiment records the exact code it ran.
+- The base ref reaches the shell through an environment variable, not `${{ }}` inside the script, so a branch name can't inject commands.
+- It appends `summary.md` to the job summary even when a gate failed. No PR comment: the job summary is one click away and needs no write permission.
+
+**The eval CLI builds its gateway with `metrics=False`.** Eval calls aren't production traffic, and one EMF line per call would bury the summary on stdout. `create_gateway` then sets litellm's success callbacks to an empty list.
+
+**`prepare_litellm_import()`** in `llm/gateway.py` sets the two environment defaults litellm reads at import (`LITELLM_MODE=PRODUCTION`, the local cost map) and is called before every `import litellm`, now that the judge imports it too.
+
+**`generate-seed --kind generation`** reuses the retrieval seeder's sampling and drafting with its own instructions, question styles and sample seed, so the two datasets cover different products.

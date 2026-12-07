@@ -80,3 +80,5 @@ def test_building_the_gateway_registers_one_metrics_callback() -> None:
     import litellm  # after create_gateway, which sets litellm's import options
 
     assert len(litellm.success_callback) == 1
+    create_gateway(settings, metrics=False)
+    assert litellm.success_callback == []
