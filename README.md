@@ -1,4 +1,4 @@
-# shopping-assistant
+# ShopAssist: Multi-Agent System
 
 A multi-agent shopping assistant over an Amazon Electronics catalog (1,000 products and their reviews). A coordinator routes shopper requests to specialized product Q&A, cart, and inventory agents; product search uses hybrid dense + BM25 retrieval with reranking; every cart addition and stock reservation pauses for explicit shopper approval; and evaluation suites gate pull requests in CI.
 
