@@ -8,7 +8,7 @@ pytestmark = pytest.mark.usefixtures("indexed_fixtures")
 
 
 @pytest.mark.parametrize("collection_version", [None, 1])
-async def test_retrieval_eval_prints_a_row_per_search_mode(
+async def test_retrieval_eval_scores_and_prints_each_search_mode(
     settings: Settings, collection_version: int | None
 ) -> None:
     rows = [
@@ -16,7 +16,13 @@ async def test_retrieval_eval_prints_a_row_per_search_mode(
         RetrievalRow(query="gigabit switch with 8 ports", relevant={"B0FIX00017": 3}),
     ]
 
-    report = await run_retrieval(settings, rows, collection_version)
+    metrics, report = await run_retrieval(settings, rows, collection_version)
+
+    assert {mode: m["recall_at_10"] for mode, m in metrics.items()} == {
+        "dense": 1.0,
+        "hybrid": 1.0,
+        "hybrid_rerank": 1.0,
+    }
 
     table = [line for line in report.splitlines() if line.startswith("| ")]
     assert [line.split(" | ")[0] for line in table] == [

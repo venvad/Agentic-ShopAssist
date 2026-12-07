@@ -27,3 +27,6 @@ judge_calibration.jsonl
 .idea/
 .vscode/
 .DS_Store
+
+# Eval outputs (summary.md)
+evals/out/

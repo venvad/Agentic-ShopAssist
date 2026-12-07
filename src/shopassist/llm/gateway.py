@@ -57,11 +57,12 @@ async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AI
     return cast("AIMessage", reply)  # chat models always reply with an AIMessage
 
 
-def create_gateway(settings: Settings) -> LLMGateway:
+def create_gateway(settings: Settings, *, metrics: bool = True) -> LLMGateway:
     """Build one LiteLLM router from `router.yaml` and a chat model for each group calls start in.
 
     Those are the groups that have fallbacks (`agent-default`, not `agent-default-claude`); the
-    router moves to the fallback deployment on its own.
+    router moves to the fallback deployment on its own. With `metrics`, every call emits
+    `llm.cost_usd` and `llm.fallback`.
     """
     if settings.llm.fake:
         msg = "create_gateway builds real provider models; use offline_gateway() offline"
@@ -83,22 +84,30 @@ def create_gateway(settings: Settings) -> LLMGateway:
         for fallback_group in fallback_groups
     }
 
-    # litellm downloads its model price list from GitHub on import unless this is set. The list
-    # bundled with the pinned version covers our models, so startup never waits on GitHub.
-    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
-    # In its default "DEV" mode, importing litellm copies `.env` into `os.environ`, where
-    # LangChain would find `LANGSMITH_TRACING` and trace on its own. Settings reads `.env`.
-    os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
-    # Imported here rather than at the top so that importing this module stays side-effect free.
+    prepare_litellm_import()
     import litellm
     from langchain_litellm import ChatLiteLLMRouter
     from litellm.router import Router
 
     # Process-wide, like litellm itself: assigned rather than appended, so building a second
     # gateway doesn't count every call twice.
-    litellm.success_callback = [llm_metrics_callback(primary_of)]
+    litellm.success_callback = [llm_metrics_callback(primary_of)] if metrics else []
     router = Router(model_list=config["model_list"], **router_settings)
     return LLMGateway({group: ChatLiteLLMRouter(router=router, model=group) for group in groups})
+
+
+def prepare_litellm_import() -> None:
+    """Set the options litellm reads when it's imported; call this before every `import litellm`.
+
+    litellm is imported where it's first used rather than at the top of a module, so importing
+    `shopassist` stays free of side effects.
+    """
+    # litellm downloads its model price list from GitHub on import unless this is set. The list
+    # bundled with the pinned version covers our models, so startup never waits on GitHub.
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    # In its default "DEV" mode, importing litellm copies `.env` into `os.environ`, where
+    # LangChain would find `LANGSMITH_TRACING` and trace on its own. Settings reads `.env`.
+    os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 
 def llm_metrics_callback(

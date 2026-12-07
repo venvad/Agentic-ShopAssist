@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pytest
 import structlog
 
+from evals import cli
 from evals.cli import generate_seed, main
 from shopassist.config import LLMSettings, MissingAPIKeyError, Settings
 
@@ -27,19 +30,22 @@ async def test_generate_seed_requires_openai_key_even_offline() -> None:
     settings = Settings(_env_file=None, llm=LLMSettings(fake=True), openai_api_key=None)
 
     with pytest.raises(MissingAPIKeyError, match="OPENAI_API_KEY"):
-        await generate_seed(settings, rows=5)
+        await generate_seed(settings, "retrieval", rows=5)
 
 
 @pytest.mark.parametrize(
-    "suite", ["routing", "tool_calls", "routing_holdout", "tool_calls_holdout"]
+    "suite", ["routing", "tool_calls", "generation", "routing_holdout", "tool_calls_holdout"]
 )
-def test_model_suites_are_skipped_offline(
-    suite: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_model_suites_are_skipped_offline_and_gate_nothing(
+    suite: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("LLM__FAKE", "true")
+    monkeypatch.setattr(cli, "SUMMARY", tmp_path / "summary.md")
     try:
         assert main(["run", "--suite-filter", suite]) == 0
     finally:
         structlog.reset_defaults()
 
-    assert capsys.readouterr().out.splitlines()[-1].startswith(f"{suite}: skipped")
+    out = capsys.readouterr().out
+    assert "**passed**" in out
+    assert out.endswith(f"## {suite}\n\nskipped: it evaluates real models (LLM__FAKE=true)\n")

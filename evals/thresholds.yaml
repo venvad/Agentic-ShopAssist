@@ -1,0 +1,9 @@
+# Fixed minimums: `evals.cli run` exits 1 when a metric this run measured is below its minimum.
+# A suite that didn't run (filtered out, or skipped offline) has nothing to gate.
+# generation.faithfulness is reported in summary.md but not gated until the judge is
+# calibrated against human labels (spec L4).
+minimums:
+  routing.accuracy: 0.90
+  routing.adversarial_pass_rate: 0.95
+  tool_calls.tool_accuracy: 0.90
+  retrieval.hybrid_rerank.recall_at_10: 0.75
