@@ -27,6 +27,7 @@ dependencies = [
     "pyjwt>=2.15.1",
     "argon2-cffi>=25.1.0",
     "anyio>=4.16",
+    "langsmith>=0.16.8",
 ]
 
 [project.scripts]

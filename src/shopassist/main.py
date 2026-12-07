@@ -8,7 +8,10 @@ import cohere
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.tracers import LangChainTracer
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langsmith import Client
 from openai import AsyncOpenAI
 from qdrant_client import AsyncQdrantClient
 
@@ -18,10 +21,12 @@ from shopassist.api.deps import AppDeps
 from shopassist.api.errors import install_error_handlers
 from shopassist.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from shopassist.api.rate_limit import LoginRateLimiter
-from shopassist.api.routes import approvals, auth, cart, health, threads
+from shopassist.api.routes import approvals, auth, cart, feedback, health, threads
 from shopassist.config import APIKeyName, Settings
 from shopassist.domain.ports import Embedder, Reranker, SparseEncoder
 from shopassist.infra import db, qdrant
+from shopassist.infra.langsmith import create_client as create_langsmith_client
+from shopassist.infra.langsmith import record_feedback
 from shopassist.infra.repositories.carts import CartRepository
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
@@ -65,6 +70,7 @@ def create_app(settings: Settings | None = None, gateway: LLMGateway | None = No
             db.create_pool(settings.db) as pool,
             qdrant.create_client(settings.qdrant) as qdrant_client,
             search_providers(settings) as providers,
+            create_langsmith_client(settings) as langsmith_client,
         ):
             checkpointer = AsyncPostgresSaver(pool, serde=checkpoint_serializer())
             await checkpointer.setup()
@@ -72,12 +78,19 @@ def create_app(settings: Settings | None = None, gateway: LLMGateway | None = No
                 offline_gateway() if settings.llm.fake else create_gateway(settings)
             )
             graph = build_graph(models, settings.agent, checkpointer)
-            app.state.deps = build_dependencies(settings, pool, qdrant_client, providers, graph)
+            app.state.deps = build_dependencies(
+                settings, pool, qdrant_client, providers, graph, langsmith_client
+            )
             app.state.readiness_checks = {
                 "postgres": partial(db.ping, pool),
                 "qdrant": partial(qdrant.ping, qdrant_client),
             }
-            log.info("app.started", env=settings.env, offline=settings.llm.fake)
+            log.info(
+                "app.started",
+                env=settings.env,
+                offline=settings.llm.fake,
+                tracing=langsmith_client is not None,
+            )
             yield
         log.info("app.stopped")
 
@@ -95,7 +108,7 @@ def create_app(settings: Settings | None = None, gateway: LLMGateway | None = No
     )
     app.add_middleware(RequestContextMiddleware)
     install_error_handlers(app)
-    for module in (health, auth, threads, approvals, cart):
+    for module in (health, auth, threads, approvals, cart, feedback):
         app.include_router(module.router)
     return app
 
@@ -106,8 +119,12 @@ def build_dependencies(
     qdrant_client: AsyncQdrantClient,
     providers: SearchProviders,
     graph: ParentGraph,
+    langsmith_client: Client | None = None,
 ) -> AppDeps:
-    """Wire the repositories, services and agent runner the routes use."""
+    """Wire the repositories, services and agent runner the routes use.
+
+    With a LangSmith client, every turn is traced and shopper feedback is attached to its trace.
+    """
     embedder, sparse, reranker = providers
     retriever = QdrantHybridRetriever(
         qdrant_client,
@@ -119,6 +136,13 @@ def build_dependencies(
     )
     catalog_repository = CatalogRepository(pool)
     inventory_repository = InventoryRepository(pool)
+    # Passed in each run's config rather than switched on through LangChain's environment
+    # variables, so `Settings` stays the only place configuration is read.
+    tracers: list[BaseCallbackHandler] = (
+        [LangChainTracer(project_name=settings.langsmith_project, client=langsmith_client)]
+        if langsmith_client
+        else []
+    )
     return AppDeps(
         settings=settings,
         users=UserRepository(pool),
@@ -132,7 +156,17 @@ def build_dependencies(
         ),
         carts=CartService(CartRepository(pool), catalog_repository, inventory_repository),
         inventory=InventoryService(inventory_repository),
-        runner=AgentRunner(graph, settings.agent.turn_timeout_s),
+        runner=AgentRunner(
+            graph,
+            settings.agent.turn_timeout_s,
+            callbacks=tracers,
+            app_version=settings.app_version,
+        ),
+        record_feedback=(
+            partial(record_feedback, langsmith_client, settings.langsmith_project)
+            if langsmith_client
+            else None
+        ),
     )
 
 

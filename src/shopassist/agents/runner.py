@@ -1,12 +1,14 @@
 """Runs a turn of the chat graph and streams it as client events (spec §10.9)."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Mapping
-from typing import Any, cast
-from uuid import uuid4
+import time
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from typing import Any, Literal, cast
+from uuid import UUID, uuid4
 
 import anyio
 import structlog
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command, Interrupt, StateSnapshot
@@ -29,9 +31,11 @@ from shopassist.agents.events import (
     ToolCalled,
     TurnStarted,
 )
-from shopassist.agents.graph import ParentGraph
+from shopassist.agents.graph import ParentGraph, prompt_versions
 from shopassist.agents.state import AgentName, ParentState, TurnContext
 from shopassist.domain.errors import LLMUnavailableError
+from shopassist.observability.logging import user_hash
+from shopassist.observability.metrics import emit
 
 log = structlog.get_logger()
 
@@ -51,6 +55,8 @@ TOOL_SUMMARIES = {
 # `data` is a node-to-update mapping for "updates" and the writer's payload for "custom".
 type Chunk = tuple[tuple[str, ...], str, Any]
 type GraphInput = ParentState | Command[str]  # a new turn, or the answer to an approval
+# How a stream ended: "cancelled" when the client went away or the lease was lost.
+type TurnOutcome = Literal["answered", "approval_required", "cancelled"] | ErrorCode
 
 
 class EventTranslator:
@@ -125,9 +131,19 @@ class AgentRunner:
     send heartbeats while the graph is busy; closing the stream cancels the run.
     """
 
-    def __init__(self, graph: ParentGraph, turn_timeout_s: float) -> None:
+    def __init__(
+        self,
+        graph: ParentGraph,
+        turn_timeout_s: float,
+        *,
+        callbacks: Sequence[BaseCallbackHandler] = (),
+        app_version: str = "dev",
+    ) -> None:
+        """`callbacks` see every run, such as the LangSmith tracer when tracing is on."""
         self._graph = graph
         self._turn_timeout_s = turn_timeout_s
+        self._callbacks = list(callbacks)
+        self._app_version = app_version
 
     def run_turn(self, ctx: RequestContext, text: str) -> AsyncGenerator[StreamEvent]:
         """Answer a new user message on the context's thread."""
@@ -171,8 +187,10 @@ class AgentRunner:
         structlog.contextvars.bind_contextvars(
             thread_id=ctx.thread_id, turn_id=events.turn_id, trace_id=str(trace_id)
         )
-        config: RunnableConfig = {**ctx.to_config(), "run_id": trace_id}  # the trace's root run
+        config = self._run_config(ctx, events.turn_id, trace_id)
         yield TurnStarted(seq=events.next_seq(), turn_id=events.turn_id, trace_id=str(trace_id))
+        started = time.perf_counter()
+        outcome: TurnOutcome = "cancelled"  # unless the stream reaches one of the endings below
         chunks: asyncio.Queue[Chunk | None] = asyncio.Queue()
         run = asyncio.create_task(self._run_graph(graph_input, config, chunks))
         run.add_done_callback(lambda _: chunks.put_nowait(None))  # wakes the loop at the end
@@ -188,19 +206,24 @@ class AgentRunner:
                 for event in events.translate(chunk):
                     yield event
             run.result()  # raises whatever ended the run
-            if not events.awaiting_approval:
-                yield await self._answer(ctx, config, events)
+            if events.awaiting_approval:
+                outcome = "approval_required"
+            else:
+                answer = await self._answer(ctx, config, events)
+                outcome = "answered"
+                yield answer
         except LLMUnavailableError:
+            outcome = "llm_unavailable"
             message = "The assistant's models are unavailable. Please try again."
-            yield events.error("llm_unavailable", message, retryable=True)
+            yield events.error(outcome, message, retryable=True)
         except TimeoutError:
-            yield events.error(
-                "turn_timeout", "That took too long. Please try again.", retryable=True
-            )
+            outcome = "turn_timeout"
+            yield events.error(outcome, "That took too long. Please try again.", retryable=True)
         # The stream must end with an event the client understands, whatever went wrong.
         except Exception:
             log.exception("turn.failed")
-            yield events.error("internal", "Something went wrong.", retryable=False)
+            outcome = "internal"
+            yield events.error(outcome, "Something went wrong.", retryable=False)
         finally:
             # Stop the graph before the caller releases the lease, so a checkpoint still being
             # written can't land in the next turn. Shielded, because after a client disconnect
@@ -209,6 +232,26 @@ class AgentRunner:
             run.cancel()
             with anyio.CancelScope(shield=True):
                 await asyncio.gather(run, return_exceptions=True)
+            emit("turn.duration_ms", (time.perf_counter() - started) * 1000, "Milliseconds")
+            emit("turn.outcome", 1, "Count", outcome=outcome)
+
+    def _run_config(self, ctx: RequestContext, turn_id: str, trace_id: UUID) -> RunnableConfig:
+        """The config of one run: `trace_id` names its root run, and the metadata lets LangSmith
+        group a thread's turns and tell prompt versions apart.
+        """
+        return {
+            **ctx.to_config(),
+            "run_id": trace_id,
+            "run_name": "turn",
+            "callbacks": self._callbacks,
+            "metadata": {
+                "user_hash": user_hash(ctx.user_id),
+                "thread_id": ctx.thread_id,
+                "turn_id": turn_id,
+                "prompt_versions": prompt_versions(),
+                "version": self._app_version,
+            },
+        }
 
     async def _run_graph(
         self, graph_input: GraphInput, config: RunnableConfig, chunks: asyncio.Queue[Chunk | None]

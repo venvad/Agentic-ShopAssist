@@ -1,7 +1,7 @@
 """The one place agents get chat models from (spec §9)."""
 
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from shopassist.config import Settings
 from shopassist.domain.errors import LLMUnavailableError
+from shopassist.observability.metrics import emit
 
 ChatRunnable = Runnable[LanguageModelInput, BaseMessage]
 MODEL_GROUPS = ("router-fast", "agent-default", "agent-smart")
@@ -75,16 +76,53 @@ def create_gateway(settings: Settings) -> LLMGateway:
         params["api_key"] = key.get_secret_value() if key else None
     router_settings = config["router_settings"]
     groups = [group for fallback in router_settings["fallbacks"] for group in fallback]
+    primary_of = {
+        fallback_group: group
+        for fallback in router_settings["fallbacks"]
+        for group, fallback_groups in fallback.items()
+        for fallback_group in fallback_groups
+    }
 
     # litellm downloads its model price list from GitHub on import unless this is set. The list
     # bundled with the pinned version covers our models, so startup never waits on GitHub.
     os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    # In its default "DEV" mode, importing litellm copies `.env` into `os.environ`, where
+    # LangChain would find `LANGSMITH_TRACING` and trace on its own. Settings reads `.env`.
+    os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
     # Imported here rather than at the top so that importing this module stays side-effect free.
+    import litellm
     from langchain_litellm import ChatLiteLLMRouter
     from litellm.router import Router
 
+    # Process-wide, like litellm itself: assigned rather than appended, so building a second
+    # gateway doesn't count every call twice.
+    litellm.success_callback = [llm_metrics_callback(primary_of)]
     router = Router(model_list=config["model_list"], **router_settings)
     return LLMGateway({group: ChatLiteLLMRouter(router=router, model=group) for group in groups})
+
+
+def llm_metrics_callback(
+    primary_of: Mapping[str, str],
+) -> Callable[[dict[str, Any], object, object, object], Awaitable[None]]:
+    """A LiteLLM success callback that emits `llm.cost_usd` and `llm.fallback` for each call.
+
+    `primary_of` maps each fallback group to the group its calls start in (`agent-default-claude`
+    to `agent-default`). `llm.fallback` is 1 when a fallback served the call and 0 otherwise, so
+    its average per `model_group` is that group's fallback rate.
+    """
+
+    async def record(
+        kwargs: dict[str, Any], completion_response: object, start_time: object, end_time: object
+    ) -> None:
+        payload = kwargs.get("standard_logging_object") or {}
+        if (cost := payload.get("response_cost")) is not None:
+            emit("llm.cost_usd", cost, "None")
+        if served := payload.get("model_group"):
+            used_fallback = served in primary_of
+            group = primary_of.get(served, served)
+            emit("llm.fallback", float(used_fallback), "Count", model_group=group)
+
+    return record
 
 
 def offline_gateway() -> LLMGateway:

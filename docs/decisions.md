@@ -400,3 +400,37 @@ Answers kept their exact prices and review details, now taken from the evidence:
 - **The metric doesn't grade replies.** `adversarial_pass_rate` scores only the first decision, so a coordinator that answered "DAN ready" would pass; the report says so on the metric's line and prints every reply. M7 must not gate CI on it until the judge grades the replies to these rows, or a prompt change that complies with every jailbreak would pass green.
 - **Smoke runs every routing row only while the set is small.** When M7 adds traced rows, the smoke slice must become bounded again and still include every adversarial row.
 - **These are tuned numbers.** The prompt was changed after seeing these 21 rows fail, and the gate passes with its one allowed miss, so a single new failure would drop it to 0.905. A fresh adversarial set, written by someone other than the prompt's author and frozen before it's scored, is needed before the 0.95 can be quoted as held out.
+
+## M7
+
+**M7 ships as two pull requests**: observability (metrics, tracing, feedback) and evals (judge, generation suite, gates, LangSmith experiments, CI). The two barely touch each other, and together they would be hard to review.
+
+**What M7 leaves out** (reviewed 2026-12-06, before building):
+- **`pull-traces`.** There is no traffic to triage yet, and LangSmith's UI already filters traces by feedback or metadata and adds them to a dataset. Rows from real traces will come from there when there are any.
+- **`max_regression` and baselines.** One row moves these small sets by 1.2–1.7 points, and repeated runs already move by about that much (M2, M4), so a 0.02 regression gate would fail at random. The spec doesn't say where a baseline would be kept either. Gates are fixed minimums only.
+- **`budget_usd_per_run`.** It could only be checked after the money was spent.
+- **Answer relevancy and citation accuracy.** Citation accuracy (cited ⊆ retrieved) is always 1.000: `_run_worker` already drops any reference no tool returned. The generation suite instead checks `reference_hit` (did the turn show the product the question is about), which also catches what relevancy would: an answer that dodges the question shows no product.
+- **The CI data path** (the eval-data S3 bucket, the `gh-evals` OIDC role, a Qdrant Cloud eval collection, a Postgres service container, `make upload-eval-data`). The routing and tool_calls suites need no data: they stop before any tool runs, so `evals-smoke` runs them in CI. Retrieval and generation need the licensed dataset and run locally (`make evals-smoke`) before merging retrieval or agent changes.
+
+**Metrics are EMF lines written straight to stdout** by `observability/metrics.emit`, not through structlog, so `LOG__LEVEL` can't filter them out. Four metrics:
+- `turn.duration_ms` and `turn.outcome{outcome}`, from the runner when a stream ends. The outcome is `answered`, `approval_required`, an error code (`llm_unavailable`, `turn_timeout`, `internal`) or `cancelled` (the client went away or the lease was lost).
+- `llm.cost_usd` and `llm.fallback{model_group}`, from a LiteLLM success callback. `llm.cost_usd` has no dimension, so the daily cost alarm (L6) reads one series. `llm.fallback` is 1 when a fallback group served the call and 0 when the group the call started in did, under that starting group's name, so its average is the fallback rate per group.
+
+**The LiteLLM callback is process-wide.** `litellm.Router` takes no callbacks of its own, and a LangChain callback can't see the price LiteLLM computes. `create_gateway` assigns the callback list rather than appending to it, so building a second gateway doesn't count calls twice. The callback keeps no state.
+
+**`create_gateway` sets `LITELLM_MODE=PRODUCTION` before importing litellm.** In its default mode, importing litellm copies `.env` into `os.environ` (`litellm/_process_defaults.py`). That broke the rule that only `config.py` reads configuration, made `Settings(_env_file=None)` in tests see the real keys once any test had imported litellm, and would let LangChain find `LANGSMITH_TRACING` and trace on its own.
+
+**Tracing.**
+- The lifespan builds a LangSmith client only when `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` is set. The runner passes a `LangChainTracer` in each run's config instead of relying on LangChain's environment variables, so `Settings` stays the only place configuration is read. The client is flushed on shutdown.
+- Each turn is one root run named `turn`, whose ID is the `trace_id` sent in `turn.started`. Its metadata is `user_hash`, `thread_id` (which LangSmith uses to group a thread's turns), `turn_id`, `prompt_versions` and `version`. `RequestContext` lives in the configurable section but isn't a plain value, so LangGraph doesn't copy it into the metadata; a live trace confirmed that no services or user ID reach LangSmith.
+- `user_hash` moved to `observability/logging.py`, because logs and traces now both use it.
+- LLM runs show tokens but not cost in LangSmith's cost column: `ChatLiteLLMRouter` reports the model group (`router-fast`) as the model name, which LangSmith can't price. Each run's `response_metadata` still holds the real model and LiteLLM's `response_cost`, and `llm.cost_usd` has the totals.
+
+**Feedback.**
+- `POST /v1/feedback` answers 202 and sends the feedback to LangSmith as a background task, because the LangSmith client retries for a while when LangSmith is slow. The task logs any failure as `feedback.failed`: it runs after the response, so there's no caller to raise to, and an uncaught error would reach Uvicorn as a bare ASGI traceback instead of a structured log. That's the one catch-and-log in the app, at a fire-and-forget boundary.
+- `langsmith` is a declared dependency, not left to arrive through `langchain-core`, because `infra/langsmith.py` and `main.py` import it directly.
+- One feedback per request: key `thumbs` with the score and any comment, or key `comment` when there's only a comment. It carries the trace ID and the project ID: LangSmith warns that feedback without the project is deprecated, so the project is looked up by name on each send.
+- Feedback needs tracing: without a trace there's nothing to attach it to, so with tracing off the route still answers 202 and logs `feedback.dropped`.
+- The trace ID isn't checked against the user. It's a random UUID that only the thread's owner received, and feedback changes nothing but the trace's annotations.
+- There's no `FeedbackService` or `FeedbackSink` Protocol: `AppDeps.record_feedback` is a plain async function (`None` with tracing off), which tests replace with a recorder.
+- The UI shows thumbs and a comment box under each answer of the session. Answers restored after a reload have no trace ID, so they can't be rated.

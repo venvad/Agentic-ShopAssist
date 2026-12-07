@@ -1,8 +1,11 @@
 """Structured JSON logging to stdout."""
 
+import hashlib
 import logging
 
 import structlog
+
+USER_HASH_CHARS = 12
 
 
 def configure_logging(level: str, version: str) -> None:
@@ -37,3 +40,8 @@ def _add_version(version: str) -> structlog.types.Processor:
         return event
 
     return processor
+
+
+def user_hash(user_id: str) -> str:
+    """A short, stable stand-in for a user in logs and traces, which never carry the username."""
+    return hashlib.sha256(user_id.encode()).hexdigest()[:USER_HASH_CHARS]

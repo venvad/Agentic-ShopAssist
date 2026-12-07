@@ -2,11 +2,13 @@
 
 import json
 from typing import Any
+from uuid import UUID
 
 import httpx
 import openai
 import pytest
 import structlog
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -23,7 +25,7 @@ from shopassist.agents.events import (
     ToolCalled,
     TurnStarted,
 )
-from shopassist.agents.graph import build_graph, checkpoint_serializer
+from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_versions
 from shopassist.agents.runner import AgentRunner
 from shopassist.config import AgentSettings
 from shopassist.llm.gateway import LLMGateway
@@ -46,13 +48,15 @@ def _runner(
     coordinator: ScriptedChatModel,
     workers: list[AIMessage | Exception] | None = None,
     timeout_s: float = 60,
+    callbacks: list[BaseCallbackHandler] | None = None,
 ) -> tuple[AgentRunner, RequestContext]:
     worker_model = ScriptedChatModel(replies=workers or [])
     gateway = LLMGateway({"router-fast": coordinator, "agent-default": worker_model})
     graph = build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
     catalog = FakeCatalog([EARBUDS])
     context = fake_context(FakeIndex([EARBUDS.asin]), catalog, carts=FakeCartStore([EARBUDS]))
-    return AgentRunner(graph, timeout_s), context
+    runner = AgentRunner(graph, timeout_s, callbacks=callbacks or [], app_version="test-sha")
+    return runner, context
 
 
 async def _collect(events: Any) -> list[StreamEvent]:
@@ -240,3 +244,74 @@ async def test_turn_logs_carry_thread_turn_and_trace_ids(
     assert logged[0]["thread_id"] == context.thread_id
     assert logged[0]["turn_id"] == started.turn_id
     assert logged[0]["trace_id"] == started.trace_id
+
+
+class RootRuns(BaseCallbackHandler):
+    """Records the root run of each graph run, as a tracer such as LangSmith's would see it."""
+
+    def __init__(self) -> None:
+        self.runs: list[dict[str, Any]] = []
+
+    def on_chain_start(
+        self,
+        serialized: dict[str, Any] | None,
+        inputs: dict[str, Any],
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if parent_run_id is None:
+            self.runs.append({"run_id": run_id, "name": kwargs.get("name"), "metadata": metadata})
+
+
+async def test_a_turn_is_one_traced_run_whose_id_is_the_trace_id() -> None:
+    root_runs = RootRuns()
+    runner, context = _runner(
+        ScriptedChatModel(replies=[AIMessage("Hello!")]), callbacks=[root_runs]
+    )
+
+    events = await _collect(runner.run_turn(context, "Hi"))
+
+    started = events[0]
+    assert isinstance(started, TurnStarted)
+    (run,) = root_runs.runs
+    assert str(run["run_id"]) == started.trace_id
+    assert run["name"] == "turn"
+    metadata = run["metadata"]
+    assert metadata["thread_id"] == context.thread_id
+    assert metadata["turn_id"] == started.turn_id
+    assert metadata["prompt_versions"] == prompt_versions()
+    assert metadata["version"] == "test-sha"
+    assert len(metadata["user_hash"]) == 12
+    assert context.user_id not in json.dumps(metadata, default=str)
+
+
+def _turn_metrics(capsys: pytest.CaptureFixture[str]) -> dict[str, dict[str, Any]]:
+    lines = capsys.readouterr().out.splitlines()
+    records = [json.loads(line) for line in lines if '"_aws"' in line]
+    return {name: r for r in records for name in ("turn.duration_ms", "turn.outcome") if name in r}
+
+
+async def test_a_finished_turn_records_its_duration_and_outcome(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runner, context = _runner(ScriptedChatModel(replies=[AIMessage("Hello!")]))
+
+    await _collect(runner.run_turn(context, "Hi"))
+
+    metrics = _turn_metrics(capsys)
+    assert metrics["turn.outcome"]["outcome"] == "answered"
+    assert metrics["turn.duration_ms"]["turn.duration_ms"] >= 0
+
+
+async def test_a_failed_turn_records_its_error_code_as_the_outcome(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    failure = openai.APIConnectionError(request=httpx.Request("POST", "https://llm.invalid"))
+    runner, context = _runner(ScriptedChatModel(replies=[failure]))
+
+    await _collect(runner.run_turn(context, "Hi"))
+
+    assert _turn_metrics(capsys)["turn.outcome"]["outcome"] == "llm_unavailable"

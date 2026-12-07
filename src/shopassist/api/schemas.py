@@ -1,10 +1,10 @@
 """Request and response bodies of the HTTP API (spec §11)."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 
 from shopassist.agents.approval import Decision
 from shopassist.agents.events import ChatMessage, PendingApproval
@@ -59,3 +59,21 @@ class DecisionsRequest(BaseModel):
         return {
             d.action_id: Decision(approved=d.approved, comment=d.comment) for d in self.decisions
         }
+
+
+type FeedbackComment = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+]
+
+
+class FeedbackRequest(BaseModel):
+    trace_id: UUID  # from the turn's `turn.started` event
+    score: Literal[0, 1] | None = None  # 1 thumbs up, 0 thumbs down
+    comment: FeedbackComment | None = None
+
+    @model_validator(mode="after")
+    def _score_or_comment(self) -> Self:
+        if self.score is None and self.comment is None:
+            msg = "send a score, a comment or both"
+            raise ValueError(msg)
+        return self
