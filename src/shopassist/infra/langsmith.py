@@ -6,9 +6,12 @@ from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import UUID
 
+import structlog
 from langsmith import Client
 
 from shopassist.config import Settings
+
+log = structlog.get_logger()
 
 
 @asynccontextmanager
@@ -40,6 +43,9 @@ async def record_feedback(
 
     `trace_id` is the turn's root run, so it names both the run and the trace. LangSmith also
     wants the run's project ID with the feedback, which costs one lookup by name.
+
+    Runs as a background task after the 202 is sent, so no caller is left to raise to: a
+    failure is logged here, or it would reach Uvicorn as a bare ASGI traceback.
     """
     key = "thumbs" if score is not None else "comment"
 
@@ -49,4 +55,7 @@ async def record_feedback(
             trace_id, key, score=score, comment=comment, trace_id=trace_id, session_id=project.id
         )
 
-    await asyncio.to_thread(send)
+    try:
+        await asyncio.to_thread(send)
+    except Exception:
+        log.exception("feedback.failed", trace_id=str(trace_id), key=key)

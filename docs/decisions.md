@@ -427,7 +427,8 @@ Answers kept their exact prices and review details, now taken from the evidence:
 - LLM runs show tokens but not cost in LangSmith's cost column: `ChatLiteLLMRouter` reports the model group (`router-fast`) as the model name, which LangSmith can't price. Each run's `response_metadata` still holds the real model and LiteLLM's `response_cost`, and `llm.cost_usd` has the totals.
 
 **Feedback.**
-- `POST /v1/feedback` answers 202 and sends the feedback to LangSmith as a background task, because the LangSmith client retries for a while when LangSmith is slow.
+- `POST /v1/feedback` answers 202 and sends the feedback to LangSmith as a background task, because the LangSmith client retries for a while when LangSmith is slow. The task logs any failure as `feedback.failed`: it runs after the response, so there's no caller to raise to, and an uncaught error would reach Uvicorn as a bare ASGI traceback instead of a structured log. That's the one catch-and-log in the app, at a fire-and-forget boundary.
+- `langsmith` is a declared dependency, not left to arrive through `langchain-core`, because `infra/langsmith.py` and `main.py` import it directly.
 - One feedback per request: key `thumbs` with the score and any comment, or key `comment` when there's only a comment. It carries the trace ID and the project ID: LangSmith warns that feedback without the project is deprecated, so the project is looked up by name on each send.
 - Feedback needs tracing: without a trace there's nothing to attach it to, so with tracing off the route still answers 202 and logs `feedback.dropped`.
 - The trace ID isn't checked against the user. It's a random UUID that only the thread's owner received, and feedback changes nothing but the trace's annotations.
