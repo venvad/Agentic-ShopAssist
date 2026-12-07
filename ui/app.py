@@ -1,7 +1,8 @@
 """Streamlit chat client for the shopping assistant API (spec §16).
 
 A thin client: it signs in, sends messages, shows the turn's progress and approval requests
-as they stream in, and renders the answer with product cards next to the cart.
+as they stream in, and renders the answer with product cards next to the cart. Each new answer
+can be rated with thumbs and a comment.
 
 Run with `streamlit run ui/app.py`; `UI__API_BASE_URL` says where the API is.
 """
@@ -100,6 +101,8 @@ def chat() -> None:
         with st.chat_message(message["role"]):
             st.markdown(escape_dollars(message["text"]))
             show_products(message.get("products", []))
+            if trace_id := message.get("trace_id"):
+                feedback_controls(trace_id)
     pending: PendingApproval | None = st.session_state.pending
     if pending:
         decisions = approval_form(pending)
@@ -158,11 +161,13 @@ def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = N
     # However the turn ends (an error, a dropped connection), the next run fetches the cart
     # again, unless `answer.completed` brings it.
     st.session_state.pop("cart", None)
+    trace_id: str | None = None
     with st.status("Working…") as status:
         for event in stream_events(path, body):
             match event:
-                case TurnStarted() if user_text is not None:
-                    st.session_state.history.append({"role": "user", "text": user_text})
+                case TurnStarted(trace_id=trace_id):
+                    if user_text is not None:
+                        st.session_state.history.append({"role": "user", "text": user_text})
                 case AgentStep(agent=agent, status="started"):
                     status.write(f"Asked the {agent} agent")
                 case ToolCalled(summary=summary):
@@ -176,7 +181,12 @@ def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = N
                     st.session_state.pending = None
                     st.session_state.cart = cart
                     st.session_state.history.append(
-                        {"role": "assistant", "text": answer, "products": products}
+                        {
+                            "role": "assistant",
+                            "text": answer,
+                            "products": products,
+                            "trace_id": trace_id,  # what feedback on this answer refers to
+                        }
                     )
                     status.update(label="Done", state="complete")
                 case ErrorEvent(message=message):
@@ -235,6 +245,28 @@ def show_products(products: list[ProductCard]) -> None:
                 st.caption(escape_dollars(price + rating))
 
 
+def feedback_controls(trace_id: str) -> None:
+    """Thumbs and an optional comment for one answer, sent to `POST /v1/feedback`."""
+    # st.feedback returns the current choice on every rerun, so remember what was sent.
+    sent_key = f"thumbs-sent-{trace_id}"
+    score = st.feedback("thumbs", key=f"thumbs-{trace_id}")
+    if score is not None and score != st.session_state.get(sent_key):
+        send_feedback(trace_id, score=score)
+        st.session_state[sent_key] = score
+    with (
+        st.popover("Comment"),
+        st.form(f"comment-{trace_id}", clear_on_submit=True, border=False),
+    ):
+        comment = st.text_area("What could be better?", max_chars=2000)
+        if st.form_submit_button("Send") and comment.strip():
+            send_feedback(trace_id, comment=comment)
+            st.toast("Thanks for the feedback!")
+
+
+def send_feedback(trace_id: str, *, score: int | None = None, comment: str | None = None) -> None:
+    call("POST", "/v1/feedback", json={"trace_id": trace_id, "score": score, "comment": comment})
+
+
 def show_cart(cart: CartView) -> None:
     st.header("Your cart")
     if not cart.items:
@@ -246,8 +278,8 @@ def show_cart(cart: CartView) -> None:
     st.markdown(f"**Total: \\${cart.total:.2f}**")
 
 
-def call(method: str, path: str) -> httpx.Response:
-    response = api().request(method, path, headers=_auth())
+def call(method: str, path: str, json: dict[str, object] | None = None) -> httpx.Response:
+    response = api().request(method, path, json=json, headers=_auth())
     _raise_for_problem(response)
     return response
 

@@ -1,7 +1,6 @@
 """Sign-in and bearer tokens: app-issued HS256 JWTs for demo users (spec §11)."""
 
 import asyncio
-import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -15,9 +14,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from shopassist.api.deps import Deps
 from shopassist.config import AuthSettings
 from shopassist.domain.ports import UserStore
+from shopassist.observability.logging import user_hash
 
 ALGORITHM = "HS256"
-USER_HASH_CHARS = 12
 
 _hasher = PasswordHasher()  # pure configuration: no I/O, safe to build at import
 _bearer = HTTPBearer(auto_error=False)  # missing tokens get our problem+json 401
@@ -92,8 +91,7 @@ async def current_user(
         msg = "missing bearer token"
         raise unauthorized(msg)
     user_id = verify_token(deps.settings.auth, credentials.credentials)
-    user_hash = hashlib.sha256(user_id.encode()).hexdigest()[:USER_HASH_CHARS]
-    structlog.contextvars.bind_contextvars(user_hash=user_hash)
+    structlog.contextvars.bind_contextvars(user_hash=user_hash(user_id))
     return user_id
 
 

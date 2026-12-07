@@ -13,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from shopassist.agents.context import RequestContext
+from shopassist.agents.coordinator import PROMPT as COORDINATOR_PROMPT
 from shopassist.agents.coordinator import Coordinator
 from shopassist.agents.output_guard import output_guard
 from shopassist.agents.specs import SPECS
@@ -68,6 +69,11 @@ def checkpoint_serializer() -> JsonPlusSerializer:
     LangGraph only loads the custom types it's told about (and will soon refuse the rest).
     """
     return JsonPlusSerializer(allowed_msgpack_modules=[TurnContext, WorkerResult])
+
+
+def prompt_versions() -> dict[str, str]:
+    """The prompt file each agent runs, such as `{"qna": "qna.v1"}`, for trace metadata."""
+    return {"coordinator": COORDINATOR_PROMPT} | {name: s.prompt for name, s in SPECS.items()}
 
 
 def _worker_node(agent: AgentName) -> str:

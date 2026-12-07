@@ -87,6 +87,7 @@ async def test_router_failure_after_fallbacks_is_llm_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")  # no price list download
+    monkeypatch.setenv("LITELLM_MODE", "PRODUCTION")  # don't load .env into os.environ
     from langchain_litellm import ChatLiteLLMRouter
     from litellm.router import Router
 
