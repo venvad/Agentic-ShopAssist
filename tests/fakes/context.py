@@ -1,6 +1,7 @@
 """A `RequestContext` whose services run on the in-memory fakes."""
 
 from shopassist.agents.context import RequestContext
+from shopassist.domain.ports import Reranker
 from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
@@ -14,6 +15,7 @@ def fake_context(
     carts: FakeCartStore | None = None,
     inventory: FakeInventoryStore | None = None,
     thread_id: str = "thread-1",
+    reranker: Reranker | None = None,
 ) -> RequestContext:
     products = list(catalog.products.values())
     # Unless a test brings its own stock, every product is plentiful, so carts never run short.
@@ -21,7 +23,7 @@ def fake_context(
     return RequestContext(
         user_id="user:alice",
         thread_id=thread_id,
-        catalog=CatalogService(index, catalog, NoopReranker()),
+        catalog=CatalogService(index, catalog, reranker or NoopReranker()),
         carts=CartService(carts or FakeCartStore(products), catalog, stock),
         inventory=InventoryService(stock),
     )

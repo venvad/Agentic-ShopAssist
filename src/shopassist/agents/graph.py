@@ -72,7 +72,7 @@ def checkpoint_serializer() -> JsonPlusSerializer:
 
 
 def prompt_versions() -> dict[str, str]:
-    """The prompt file each agent runs, such as `{"qna": "qna.v1"}`, for trace metadata."""
+    """The prompt file each agent runs, such as `{"qna": "qna.v2"}`, for trace metadata."""
     return {"coordinator": COORDINATOR_PROMPT} | {name: s.prompt for name, s in SPECS.items()}
 
 

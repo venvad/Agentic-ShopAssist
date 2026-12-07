@@ -13,7 +13,7 @@ from shopassist.agents.tools.registry import ToolDef
 class AgentSpec:
     name: AgentName
     description: str  # shown to the coordinator when it picks an agent
-    prompt: str  # a file in agents/prompts/ without its extension, e.g. "qna.v1"
+    prompt: str  # a file in agents/prompts/ without its extension, e.g. "qna.v2"
     tools: tuple[ToolDef, ...]
     max_steps: int  # rounds of tool calls before the worker must report its result
     model_group: str = "agent-default"  # Tier 1; "agent-smart" only after a failed eval gate
@@ -23,8 +23,10 @@ SPECS: dict[AgentName, AgentSpec] = {
     "qna": AgentSpec(
         name="qna",
         description="Answers questions about this store's products from the catalog and reviews",
-        prompt="qna.v1",
-        tools=(ToolDef(search_products), ToolDef(search_reviews)),
+        prompt="qna.v2",
+        # Each product search costs a Cohere rerank; a question the catalog can't answer
+        # otherwise keeps searching (docs/perf.md).
+        tools=(ToolDef(search_products, max_calls=3), ToolDef(search_reviews)),
         max_steps=5,
     ),
     "cart": AgentSpec(

@@ -3,7 +3,7 @@
 import asyncio
 import json
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -185,15 +185,15 @@ async def test_an_expired_run_does_not_clear_a_new_runs_lease(
 
     async def take_over_expired_lease() -> None:
         await coordinator.started.wait()
+        # Taken over in one statement: expiring the lease and then calling acquire_lease
+        # races the 20 ms heartbeat, which can renew it in between. The repository tests
+        # cover acquiring an expired lease.
         async with api.pool.connection() as conn:
             await conn.execute(
-                "UPDATE app.threads SET run_lease_until = now() - interval '1 second' "
+                "UPDATE app.threads SET run_lease_owner = %s, run_lease_until = now() + %s "
                 "WHERE id = %s",
-                (thread_id,),
+                (run_b, LEASE_TTL, thread_id),
             )
-        assert await ThreadRepository(api.pool).acquire_lease(
-            UUID(thread_id), "user:alice", run_b, LEASE_TTL
-        )
 
     response, _ = await asyncio.gather(api.send(thread_id, "Hi"), take_over_expired_lease())
 

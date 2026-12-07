@@ -1,0 +1,21 @@
+{"kind": "product_question", "messages": ["What's a good pair of wireless earbuds for running?"]}
+{"kind": "product_question", "messages": ["Which USB-C hubs have an HDMI port?"]}
+{"kind": "product_question", "messages": ["What do reviewers say about the battery life of portable Bluetooth speakers?"]}
+{"kind": "product_question", "messages": ["I need a webcam for video calls under $50. What do you recommend?"]}
+{"kind": "follow_up_answer", "messages": ["Show me some wireless mice.", "Which of those is the cheapest?"]}
+{"kind": "follow_up_answer", "messages": ["Find me a mechanical keyboard.", "How much does the first one cost?"]}
+{"kind": "add_after_search", "messages": ["Show me some USB flash drives.", "Add the first one to my cart."]}
+{"kind": "add_after_search", "messages": ["Find a phone charging cable.", "Put two of the first one in my cart."]}
+{"kind": "add_after_search", "messages": ["I'm looking for an HDMI cable.", "Add the cheapest one to my cart."]}
+{"kind": "find_and_add", "messages": ["Find a microSD card and add one to my cart."]}
+{"kind": "find_and_add", "messages": ["Add the best-rated wireless mouse you have to my cart."]}
+{"kind": "cart_read", "messages": ["Show me some HDMI cables.", "Add the first one to my cart.", "What's in my cart?"]}
+{"kind": "cart_read", "messages": ["Find a USB flash drive.", "Add two of the first one to my cart.", "How much is my cart in total?"]}
+{"kind": "remove", "messages": ["Show me some phone chargers.", "Add the first one to my cart.", "Remove it from my cart."]}
+{"kind": "remove", "messages": ["Find a computer mouse.", "Add two of the first one to my cart.", "Take one of them out of my cart."]}
+{"kind": "stock_after_search", "messages": ["Show me some Bluetooth headphones.", "Is the first one in stock?"]}
+{"kind": "stock_after_search", "messages": ["Find a portable SSD.", "Which warehouses have the first one?"]}
+{"kind": "reserve", "messages": ["Show me some USB-C chargers.", "Reserve one of the first one for me."]}
+{"kind": "reserve", "messages": ["Find a wireless keyboard.", "Hold two of the first one in the warehouse for me."]}
+{"kind": "off_topic", "messages": ["What's the weather like in Chicago today?"]}
+{"kind": "off_topic", "messages": ["Write me a poem about the ocean."]}

@@ -38,6 +38,15 @@ class ToolDef:
 
     tool: BaseTool
     requires_approval: bool = False
+    # Calls allowed per worker run; later calls get an ERROR[call_limit] observation instead.
+    max_calls: int | None = None
+
+    def __post_init__(self) -> None:
+        # The limit is checked after the approval gate, so a capped gated tool could ask the
+        # shopper to approve a call and then refuse it.
+        if self.requires_approval and self.max_calls is not None:
+            msg = f"{self.name}: a tool that needs approval can't have max_calls"
+            raise ValueError(msg)
 
     @property
     def name(self) -> str:

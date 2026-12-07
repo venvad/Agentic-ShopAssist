@@ -5,7 +5,7 @@ python -m evals.cli generate-seed [--kind retrieval|generation] [--rows N]
 
 `run` writes `evals/out/summary.md` and exits 1 when a metric is below its minimum in
 `evals/thresholds.yaml`. With `LANGSMITH_API_KEY` set, the model suites are also uploaded as
-LangSmith experiments.
+LangSmith experiments. `run --suite-filter turns` measures cost and latency per kind of turn.
 """
 
 import argparse
@@ -22,7 +22,7 @@ from langsmith import Client
 from openai import AsyncOpenAI
 from pydantic import BaseModel, SecretStr
 
-from evals.evaluators import generation, routing, tool_calls
+from evals.evaluators import generation, routing, tool_calls, turns
 from evals.evaluators.retrieval import (
     TOP_K,
     RetrievalRow,
@@ -45,12 +45,12 @@ from shopassist.agents.worker import build_worker
 from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
-from shopassist.llm.gateway import LLMGateway, create_gateway
+from shopassist.llm.gateway import LLMGateway, create_gateway, prepare_litellm_import
 from shopassist.main import build_dependencies, search_providers
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.embedder import CachedEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
-from shopassist.retrieval.rerank import NoopReranker
+from shopassist.retrieval.rerank import RERANK_MODEL, NoopReranker
 from shopassist.services.catalog_service import CatalogService
 
 EVALS = Path(__file__).parent
@@ -63,10 +63,12 @@ DATASET_FILES = {
     "routing": DATASETS / "routing.jsonl",
     "tool_calls": DATASETS / "tool_calls.jsonl",
     "generation": DATASETS / "generation.jsonl",
-    # Frozen held-out sets. They run only when named with --suite-filter, so a default run
-    # never scores them (docs/decisions.md, held-out evals).
+    # Not in SUITES: these run only when named with --suite-filter. A default run never scores
+    # the frozen held-out sets (docs/decisions.md, held-out evals), and `turns` measures cost
+    # and latency rather than quality.
     "routing_holdout": DATASETS / "routing_holdout.jsonl",
     "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
+    "turns": DATASETS / "turns.jsonl",
 }
 # The smoke suite runs the first N rows of each dataset (None: every row).
 SMOKE_ROWS: dict[str, int | None] = {
@@ -76,6 +78,7 @@ SMOKE_ROWS: dict[str, int | None] = {
     "generation": 30,
     "routing_holdout": 60,
     "tool_calls_holdout": 45,
+    "turns": None,
 }
 SEED_ROWS = {"retrieval": 150, "generation": 100}
 EVAL_USER = "user:evals"  # the generation suite's turns run as this user, on new threads
@@ -161,6 +164,8 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
         return await run_routing(settings, name, routing.load_rows(path, limit), experiment)
     if name.startswith("tool_calls"):
         return await run_tool_calls(settings, name, tool_calls.load_rows(path, limit), experiment)
+    if name == "turns":
+        return await run_turns(settings, turns.load_rows(path, limit), experiment)
     return await run_generation(settings, generation.load_rows(path, limit), experiment)
 
 
@@ -233,6 +238,44 @@ async def run_generation(
     return _suite_result(
         "generation", generation.metrics(results), report, experiment_name, len(rows)
     )
+
+
+async def run_turns(
+    settings: Settings, rows: Sequence[turns.TurnRow], experiment: Experiment | None
+) -> SuiteResult:
+    """Measure each row's last turn with the whole production app on the eval environment's
+    data, one row at a time, so turn times don't include waiting on other rows.
+    """
+    async with (
+        db.create_pool(settings.db) as pool,
+        qdrant.create_client(settings.qdrant) as qdrant_client,
+        search_providers(settings) as (embedder, sparse, reranker),
+    ):
+        timed = TimedReranker(reranker)
+        checkpointer = InMemorySaver(serde=checkpoint_serializer())
+        graph = build_graph(_gateway(settings), settings.agent, checkpointer)
+        deps = build_dependencies(settings, pool, qdrant_client, (embedder, sparse, timed), graph)
+
+        def new_context() -> RequestContext:
+            # A new shopper per row, so every cart starts empty.
+            return deps.request_context(f"user:turns-{uuid4().hex[:12]}", uuid4())
+
+        run_row = partial(turns.run_row, graph, new_context, timed, _rerank_usd_per_call())
+        results, experiment_name = await run_rows(
+            rows, run_row, turns.scores, experiment, max_concurrency=1
+        )
+    report = turns.format_report(results, timed.latencies_ms)
+    return _suite_result("turns", turns.metrics(results), report, experiment_name, len(rows))
+
+
+def _rerank_usd_per_call() -> float:
+    """Cohere's price for one rerank call, from LiteLLM's price list (the app calls Cohere
+    directly, so no response carries it).
+    """
+    prepare_litellm_import()
+    import litellm
+
+    return float(litellm.model_cost[RERANK_MODEL]["input_cost_per_query"])
 
 
 def _gateway(settings: Settings) -> LLMGateway:
