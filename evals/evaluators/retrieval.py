@@ -101,13 +101,19 @@ def format_table(results: Mapping[str, Mapping[str, float]]) -> str:
 
 
 class TimedReranker:
-    """Records how long each rerank call takes, to calibrate `RETRIEVAL__RERANK_TIMEOUT_MS`."""
+    """Records how long each rerank call takes, to calibrate `RETRIEVAL__RERANK_TIMEOUT_MS`.
+
+    One entry per call that reaches the reranker's API, so the count is also the billed calls:
+    with no documents, `CohereReranker` returns without calling Cohere.
+    """
 
     def __init__(self, reranker: Reranker) -> None:
         self._reranker = reranker
         self.latencies_ms: list[float] = []
 
     async def rerank(self, query: str, documents: Sequence[str], top_k: int) -> list[int]:
+        if not documents:
+            return await self._reranker.rerank(query, documents, top_k)
         started = time.perf_counter()
         try:
             return await self._reranker.rerank(query, documents, top_k)

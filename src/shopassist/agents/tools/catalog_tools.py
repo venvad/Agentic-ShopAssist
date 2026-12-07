@@ -38,9 +38,10 @@ async def search_products(
 ) -> tuple[str, ToolArtifact]:
     """Search the electronics catalog. Returns one line per product, best match first.
 
-    For a request about several different items, call this once per item, with 1-5 short
-    queries in parallel in the same turn. Don't repeat a search whose results you already
-    have. Without a brand, search broadly (the product type and key features).
+    For a request about several different items, call this once per item, with 1-3 short
+    queries in parallel in the same turn. You can search at most 3 times per task. Don't
+    repeat a search whose results you already have. Without a brand, search broadly (the
+    product type and key features).
 
     Example: search_products(query="noise cancelling headphones", max_price=150)
     """

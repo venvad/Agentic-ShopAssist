@@ -79,11 +79,12 @@ def test_format_table_has_a_row_per_mode() -> None:
     assert table.splitlines()[2] == "| dense | 0.500 | 0.750 | 0.100 | 0.400 | 0.300 |"
 
 
-async def test_timed_reranker_records_every_call() -> None:
+async def test_timed_reranker_records_every_call_that_has_documents() -> None:
     timed = TimedReranker(NoopReranker())
 
     assert await timed.rerank("q", ["a", "b"], 1) == [0]
     await timed.rerank("q", ["a"], 1)
+    assert await timed.rerank("q", [], 1) == []  # Cohere is never called with no documents
 
     summary = latency_summary(timed.latencies_ms)
     assert summary["calls"] == 2

@@ -106,6 +106,43 @@ async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
     assert state["result"].references == [HEADPHONES.asin, EARBUDS.asin]
 
 
+async def test_product_searches_past_the_limit_are_refused_without_searching() -> None:
+    index = FakeIndex([EARBUDS.asin])
+    context = fake_context(index, FakeCatalog([EARBUDS]))
+    model = ScriptedChatModel(
+        replies=[
+            tool_call_reply(
+                # Refused for its arguments, so it ran nothing and doesn't count.
+                tool_call("search_products", "bad", query="webcam", max_price=0),
+                tool_call("search_products", "a0", query="webcam"),
+                tool_call("search_products", "a1", query="usb camera"),
+            ),
+            tool_call_reply(
+                tool_call("search_products", "b0", query="video call camera"),
+                tool_call("search_products", "b1", query="Logitech C270"),
+            ),
+            report_reply("done", "No webcam fits.", []),
+        ]
+    )
+    worker = build_worker(QNA, LLMGateway({QNA.model_group: model}))
+
+    await worker.ainvoke({"task": "Find a webcam under $50"}, context.to_config())
+
+    assert [query for query, _ in index.product_queries] == [
+        "webcam",
+        "usb camera",
+        "video call camera",
+    ]
+    *_, ran, refused = model.sent[2]
+    assert isinstance(ran, ToolMessage)
+    assert (ran.tool_call_id, ran.status) == ("b0", "success")
+    assert isinstance(refused, ToolMessage)
+    assert refused.tool_call_id == "b1"
+    assert refused.text.startswith(
+        "ERROR[call_limit]: search_products can be called at most 3 times per task."
+    )
+
+
 async def test_step_cap_forces_result_with_only_worker_result_bound() -> None:
     searches = [
         tool_call_reply(tool_call("search_products", f"c{i}", query=f"earbuds {i}"))

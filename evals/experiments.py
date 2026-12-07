@@ -32,13 +32,14 @@ async def run_rows[Row: BaseModel, Result](
     run_row: Callable[[Row], Awaitable[Result]],
     scores: Callable[[Result], Mapping[str, float]],
     experiment: Experiment | None,
+    max_concurrency: int = MAX_CONCURRENCY,
 ) -> tuple[list[Result], str | None]:
-    """Run every row, a few at a time, and return the results in row order.
+    """Run every row, `max_concurrency` at a time, and return the results in row order.
 
     With an experiment, also returns its name. A row that raises fails the run either way.
     """
     if experiment is None:
-        semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
+        semaphore = asyncio.Semaphore(max_concurrency)
 
         async def bounded(row: Row) -> Result:
             async with semaphore:
@@ -60,7 +61,7 @@ async def run_rows[Row: BaseModel, Result](
         evaluators=[_scores_as_feedback],
         experiment_prefix=f"{experiment.suite}-{experiment.size}",
         metadata=dict(experiment.metadata),
-        max_concurrency=MAX_CONCURRENCY,
+        max_concurrency=max_concurrency,
     )
     # Runs and feedback upload from a background thread; wait for them before the CLI exits.
     await asyncio.to_thread(experiment.client.flush)

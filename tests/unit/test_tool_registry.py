@@ -1,5 +1,8 @@
+import pytest
+
 from shopassist.agents.specs import SPECS
-from shopassist.agents.tools.registry import run_tool
+from shopassist.agents.tools.cart_tools import add_to_cart
+from shopassist.agents.tools.registry import ToolDef, run_tool
 from tests.fakes.context import fake_context
 from tests.fakes.llm import tool_call
 from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
@@ -8,6 +11,11 @@ TOOLS = {tool_def.name: tool_def for tool_def in SPECS["qna"].tools}
 CART_TOOLS = {tool_def.name: tool_def for tool_def in SPECS["cart"].tools}
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro")
 UNPRICED = make_product("B0NOP00001", "Voltix Mystery Box", price=None)
+
+
+def test_a_tool_that_needs_approval_cannot_be_capped() -> None:
+    with pytest.raises(ValueError, match="add_to_cart: a tool that needs approval"):
+        ToolDef(add_to_cart, requires_approval=True, max_calls=3)
 
 
 async def test_run_tool_returns_text_and_asins() -> None:

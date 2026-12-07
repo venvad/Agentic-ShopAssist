@@ -6,9 +6,18 @@ START → worker_llm ─(WorkerResult, plain text or refusal)→ END
 """
 
 import asyncio
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from importlib.resources import files
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolCall,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
@@ -19,7 +28,7 @@ from shopassist.agents.approval import request_approval
 from shopassist.agents.specs import AgentSpec
 from shopassist.agents.state import WorkerResult, WorkerState
 from shopassist.agents.tools.catalog_tools import search_products, search_reviews
-from shopassist.agents.tools.registry import run_tool
+from shopassist.agents.tools.registry import ToolDef, run_tool, tool_error
 from shopassist.llm.gateway import ChatRunnable, LLMGateway, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
@@ -59,11 +68,14 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
             m.tool_call_id for m in state.scratchpad[ai_index + 1 :] if isinstance(m, ToolMessage)
         }
         calls = [call for call in latest.tool_calls if call["id"] not in answered]
+        over_limit = _over_limit(tools, state.scratchpad[:ai_index], calls)
         write = get_stream_writer()
         for call in calls:
-            if call["name"] in tools:
+            if call["name"] in tools and call["id"] not in over_limit:
                 write({"agent": spec.name, "tool": call["name"]})  # progress for the client
-        observations = await asyncio.gather(*(run_tool(tools, call, config) for call in calls))
+        observations = await asyncio.gather(
+            *(_observe(tools, call, config, refuse=call["id"] in over_limit) for call in calls)
+        )
         found = [asin for message in observations for asin in message.artifact["asins"]]
         snippets = [m.text for m in observations if m.name in SEARCH_TOOLS and m.status != "error"]
         return {
@@ -101,6 +113,41 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
     # interrupt resumes here without re-running earlier steps. Never True: separate
     # delegations would then share one worker state.
     return graph.compile(checkpointer=None, name=spec.name)
+
+
+def _over_limit(
+    tools: Mapping[str, ToolDef], earlier: Sequence[AnyMessage], calls: Sequence[ToolCall]
+) -> set[str | None]:
+    """The IDs of the calls in `calls` past their tool's `max_calls` for this worker run.
+
+    Only calls that ran count: a call refused for bad arguments did nothing, and the model
+    must be able to correct it.
+    """
+    used = Counter(m.name for m in earlier if isinstance(m, ToolMessage) and m.status != "error")
+    over: set[str | None] = set()
+    for call in calls:
+        tool_def = tools.get(call["name"])
+        if tool_def is None or tool_def.max_calls is None:
+            continue
+        if used[call["name"]] >= tool_def.max_calls:
+            over.add(call["id"])
+        used[call["name"]] += 1
+    return over
+
+
+async def _observe(
+    tools: Mapping[str, ToolDef], call: ToolCall, config: RunnableConfig, *, refuse: bool
+) -> ToolMessage:
+    """Run the call, or refuse it because its tool is past its `max_calls`."""
+    if refuse:
+        limit = tools[call["name"]].max_calls
+        return tool_error(
+            call,
+            "call_limit",
+            f"{call['name']} can be called at most {limit} times per task. "
+            "Report with WorkerResult using what you found, or say that nothing fits.",
+        )
+    return await run_tool(tools, call, config)
 
 
 async def _invoke_model(

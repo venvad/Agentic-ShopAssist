@@ -9,7 +9,7 @@ import structlog
 
 log = structlog.get_logger()
 
-RERANK_MODEL = "rerank-v4.0-pro"
+RERANK_MODEL = "rerank-v4.0-fast"  # same quality as pro on our eval, 20% cheaper (docs/perf.md)
 
 
 class CohereReranker:
