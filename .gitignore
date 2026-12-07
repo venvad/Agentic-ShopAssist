@@ -30,3 +30,9 @@ judge_calibration.jsonl
 
 # Eval outputs (summary.md)
 evals/out/
+
+# Terraform (state lives in S3; tfvars hold account-specific values)
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars

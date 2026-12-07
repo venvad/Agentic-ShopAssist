@@ -23,6 +23,8 @@ jobs:
       - run: uv sync --frozen
       - run: make lint
       - run: make typecheck
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
 
   test:
     name: test
@@ -46,21 +48,49 @@ jobs:
           version: "0.11.24"
       - run: uv python install 3.14
       - run: uv sync --frozen
-      # Advisory until M8: findings show as a failed step and an annotation, but the job
-      # (and the PR) stays green. At M8, delete both continue-on-error lines and make
-      # `security` a required check in the ruleset.
       - run: make audit
-        continue-on-error: true
-      - run: make image
+      - run: make images
       # Pinned to a commit SHA, not a tag: tags can be re-pointed to different code.
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+      - name: scan the API image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           image-ref: shopassist-api:local
           scanners: vuln,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-        continue-on-error: true
+      - name: scan the UI image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: shopassist-ui:local
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # Offline checks only: no AWS credentials on pull requests. `plan` runs locally (docs/ops.md).
+  terraform:
+    name: terraform
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e  # v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337  # v6.3.2
+        with:
+          tflint_version: "v0.66.0"
+      - run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # plugin download, without the anonymous rate limit
+      - run: tflint
 
   # Routing and tool-choice evals on real models, gated by evals/thresholds.yaml. They cost
   # money, so they run only when a change can move them, and never for a fork's PR (which
@@ -83,8 +113,10 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          if git diff --name-only "origin/$BASE_REF...HEAD" \
-            | grep -qE '^(src/shopassist/(agents|llm)/|evals/|uv\.lock$)'; then
+          # grep reads a file, not a pipe: under pipefail, `git diff | grep -q` can fail when
+          # grep exits early and git gets SIGPIPE.
+          git diff --name-only "origin/$BASE_REF...HEAD" > changed.txt
+          if grep -qE '^(src/shopassist/(agents|llm)/|evals/|uv\.lock$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No agent, LLM or eval changes: skipping." >> "$GITHUB_STEP_SUMMARY"

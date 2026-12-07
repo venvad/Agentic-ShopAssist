@@ -12,6 +12,9 @@ The build spec is in [`docs/spec.md`](docs/spec.md); it is implemented milestone
 - **M3 (LLM gateway & worker):** LiteLLM router (`OpenAI → Anthropic` fallbacks per cost tier, prompt caching), `ScriptedChatModel`, tool registry, reusable worker subgraph builder, `qna` agent spec, and the `tool_calls` eval.
 - **M4 (coordinator & approvals):** the coordinator, `cart` and `inventory` agents, the approval gate, turn budgets, the Postgres checkpointer, transactional reservations, and the `routing` eval.
 - **M5 (API & UI):** sign-in with JWTs, threads with a one-run lease and per-user turn limits, problem+json errors, the SSE stream (progress, approvals, answer) from `AgentRunner`, and the Streamlit UI.
+- **M6 (guardrails):** an output guard that turns product IDs in answers into product names, and adversarial routing rows (prompt injection, off-topic) with their own gate.
+- **M7 (observability & evals):** CloudWatch metrics as EMF lines, LangSmith tracing and shopper feedback, an LLM judge for faithfulness and declines, eval gates, LangSmith experiments and the `evals-smoke` CI job.
+- **M8 (deployment):** hardened images (migrations and the BM25 model built in), a flat Terraform stack for AWS (ECS Fargate behind an HTTPS ALB, RDS, Service Connect, GitHub OIDC), a blocking security job, Terraform checks in CI, the deploy workflow, and the runbook in [`docs/ops.md`](docs/ops.md).
 
 ## Quick start
 
@@ -21,7 +24,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Docker.
 uv python install 3.14
 uv sync
 make check   # lint, type check, import contracts, tests (integration tests need Docker)
-make audit   # dependency vulnerability audit (advisory until M8)
+make audit   # dependency vulnerability audit (a required CI check)
 make dev     # Postgres, Qdrant, the API on http://localhost:8000 and the UI on http://localhost:8501
 ```
 
