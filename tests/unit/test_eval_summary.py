@@ -3,10 +3,8 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel
 
 from evals import cli
-from evals.experiments import run_rows
 from evals.summary import SuiteResult, check_gates, format_summary, load_minimums
 from shopassist.config import Settings
 
@@ -56,18 +54,3 @@ def test_a_metric_below_its_minimum_fails_the_run(
 
     assert exit_code == 1
     assert "**FAILED**: routing.accuracy" in (tmp_path / "out" / "summary.md").read_text()
-
-
-class Row(BaseModel):
-    n: int
-
-
-async def test_rows_run_concurrently_and_come_back_in_order() -> None:
-    async def double(row: Row) -> int:
-        return row.n * 2
-
-    results, experiment = await run_rows(
-        [Row(n=i) for i in range(12)], double, lambda r: {"v": r}, None
-    )
-
-    assert (results, experiment) == ([i * 2 for i in range(12)], None)

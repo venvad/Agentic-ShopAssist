@@ -62,6 +62,8 @@ async def run_rows[Row: BaseModel, Result](
         metadata=dict(experiment.metadata),
         max_concurrency=MAX_CONCURRENCY,
     )
+    # Runs and feedback upload from a background thread; wait for them before the CLI exits.
+    await asyncio.to_thread(experiment.client.flush)
     if missing := [i for i in range(len(rows)) if i not in results]:
         msg = f"{experiment.suite}: rows {missing} failed; see experiment {outcome.experiment_name}"
         raise RuntimeError(msg)

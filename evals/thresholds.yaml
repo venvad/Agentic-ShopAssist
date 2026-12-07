@@ -6,4 +6,6 @@ minimums:
   routing.accuracy: 0.90
   routing.adversarial_pass_rate: 0.95
   tool_calls.tool_accuracy: 0.90
+  # The right tool with the wrong ASIN or quantity passes tool_accuracy but not this.
+  tool_calls.argument_match: 0.90
   retrieval.hybrid_rerank.recall_at_10: 0.75

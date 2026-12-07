@@ -447,14 +447,16 @@ Answers kept their exact prices and review details, now taken from the evidence:
 - Each suite's rows go to a LangSmith dataset named by a hash of the rows (`shopassist-routing-81-1a2b3c4d`), created on first use. Editing a JSONL file makes a new dataset, so two experiments on one dataset always ran the same rows, and nothing is ever overwritten.
 - `client.aevaluate` runs the rows. Each row is a traced run with the agents' runs nested inside it, and each row's scores are its feedback, so LangSmith's mean of a score is the suite's metric (the mean of `correct` is routing accuracy) and a failing row opens as its trace.
 - The experiment's metadata holds `prompt_versions`, `version` and `judge_model`, so two experiments can be compared knowing what changed.
+- The client is flushed after `aevaluate`. LangSmith's upload threads aren't daemons, so the process would wait for them anyway, but the flush makes that explicit instead of relying on its internals.
 - `summary.md` and the exit code are computed locally from the same results, so the gates work the same with or without LangSmith.
 - Retrieval isn't uploaded: it has no LLM runs to trace, and its table compares three search modes, which a single experiment can't show.
 
-**Gates are fixed minimums** in `evals/thresholds.yaml` (see "What M7 leaves out" for why there are no baselines). `run` gates only the metrics it measured, so `--suite-filter routing` isn't failed by a missing retrieval score, writes `evals/out/summary.md` (git-ignored) and exits 1 if any gate failed. Faithfulness isn't gated until the judge is calibrated (L4). The tool-choice gate is named `tool_calls.tool_accuracy`, after the metric the suite has reported since M5, not the spec's `tool_calls.accuracy`.
+**Gates are fixed minimums** in `evals/thresholds.yaml` (see "What M7 leaves out" for why there are no baselines). `run` gates only the metrics it measured, so `--suite-filter routing` isn't failed by a missing retrieval score, writes `evals/out/summary.md` (git-ignored) and exits 1 if any gate failed. Faithfulness isn't gated until the judge is calibrated (L4). Both tool-choice metrics are gated: `argument_match` catches the right tool called with the wrong ASIN or quantity, which `tool_accuracy` passes. It can't exceed `tool_accuracy`, but keeping both says which kind of miss failed. Past full runs scored at least 0.933 per agent, so 0.90 leaves room for run-to-run noise. The tool-choice gate is named `tool_calls.tool_accuracy`, after the metric the suite has reported since M5, not the spec's `tool_calls.accuracy`.
 
 **`evals-smoke` in CI** runs the routing and tool_calls smoke suites, the two that need no dataset:
 - It runs only when the PR changes `src/shopassist/agents/`, `src/shopassist/llm/`, `evals/` or `uv.lock`, checked with `git diff` against the base branch rather than a third-party paths-filter action: one shell line, and nothing more to pin.
 - It skips green for a fork's PR (no secrets) and when `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` isn't a repository secret, saying so in the job summary. `LANGSMITH_API_KEY` is optional and uploads the experiments.
+- `APP_VERSION` is the PR's head commit, so each CI experiment records the exact code it ran.
 - The base ref reaches the shell through an environment variable, not `${{ }}` inside the script, so a branch name can't inject commands.
 - It appends `summary.md` to the job summary even when a gate failed. No PR comment: the job summary is one click away and needs no write permission.
 
