@@ -35,12 +35,12 @@ flowchart LR
 
 ## Measured results
 
-Every number here was measured locally: from a laptop in the US, against Postgres and Qdrant in Docker, calling the real model APIs. The app isn't deployed, so none of them are production numbers. Each row was measured with the code and setup of the milestone named in it; the linked notes give the details. Models are Tier 1 (GPT-6 Luna, with Claude Haiku 5.5 as fallback); the judge is Claude Opus 5.5, which the app never calls. Rows from M2–M7 measure parts M9 didn't change: retrieval with the current reranker, and the coordinator's routing.
+Every number here was measured locally: from a laptop in the US, against Postgres and Qdrant in Docker, calling the real model APIs. The app isn't deployed, so none of them are production numbers. Each row was measured with the code and setup of the milestone named in it; the linked notes give the details. Models are Tier 1 (GPT-6 Luna, with Claude Haiku 5.5 as fallback); the judge is Claude Opus 5.5, which the app never calls. Rows from M2–M7 measure parts M9 didn't change, such as retrieval with the current reranker.
 
 | What | Result | Data | Measured | Source |
 |---|---|---|---|---|
 | Retrieval | recall@5 0.993, MRR 0.957 with Cohere `rerank-v4.0-fast` (0.987 and 0.92 without reranking) | 150 synthetic queries | M2 | [decisions](docs/decisions.md#m2) |
-| Routing | accuracy 0.965; 19 of 20 graded adversarial prompts declined | 86 conversations, 21 adversarial | M7 | [decisions](docs/decisions.md#m7) |
+| Routing | accuracy 0.977 (mean of 3 runs); all 20 graded adversarial prompts declined in 2 of 3 runs, 19 in the third | 86 conversations, 21 adversarial | M9 | [decisions](docs/decisions.md#m9) |
 | Routing, held out | accuracy 0.878 (mean of 3 runs), before later prompt fixes | 60 conversations | M4 | [decisions](docs/decisions.md#m4) |
 | Tool choice | right tool 1.000; right arguments 0.975 (qna 0.951, cart and inventory 1.000) | 81 tasks | M9 | [decisions](docs/decisions.md#m9) |
 | Tool choice, held out | argument match 0.933 (qna), 0.978 (cart), 0.933 (inventory), before later prompt fixes | 45 tasks | M4 | [decisions](docs/decisions.md#m4) |
