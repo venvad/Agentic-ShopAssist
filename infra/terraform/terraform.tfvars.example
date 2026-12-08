@@ -1,5 +1,6 @@
 # Copy to terraform.tfvars (git-ignored) and fill in.
-github_repo      = "owner/shopping-assistant"
+# gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+github_subject_prefix = "repo:owner@12345/shopping-assistant@67890"
 hosted_zone_name = "example.com"
 domain_name      = "shop.example.com"
 qdrant_url       = "https://xyz.us-east-1-0.aws.cloud.qdrant.io:6333"
