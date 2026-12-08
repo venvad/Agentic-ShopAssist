@@ -1,6 +1,6 @@
 # Cost and latency per turn
 
-What one turn costs and how long it takes, by kind of turn. Every number below was measured; how is described first. AWS hosting costs are separate, estimated in [`ops.md`](ops.md), and not measured because the stack isn't deployed.
+What one turn costs and how long it takes, by kind of turn. Every number below was measured; how is described first. Most were measured locally, before the first deploy; [In production](#in-production) has the first numbers from AWS. AWS hosting costs are separate, estimated in [`ops.md`](ops.md); the first full day of billing wasn't available yet when this was written.
 
 ## How it was measured
 
@@ -35,6 +35,24 @@ Cohere latency over all 29 calls, setup turns included: p50 265 ms, p95 503 ms, 
 
 The same run kept the answers' quality: the right product was shown for 0.970 of the questions (0.950 in M7) and faithfulness was 0.942 (0.929). Each turn here is a first-turn question on a new thread; the `turns` run above, one turn at a time, measured a median of 7.1 s for the same kind of turn.
 
+## In production
+
+The first turns on AWS (ECS Fargate in `us-east-1`, RDS Postgres, Qdrant Cloud), on 2026-12-08: one manual session of 34 turns through the UI, plus the deploy workflow's smoke-test turn after each of two deploys. Time is the server's `turn.duration_ms` metric, from the request to the turn's end, so the network to the shopper isn't in it; the CloudWatch metric and the LangSmith traces agree turn by turn. The mix of turns is whatever one person tried, so these are a first look, not a benchmark.
+
+| kind of turn | turns | median s | max s |
+|---|---|---|---|
+| answered by the coordinator alone (greetings, declines, follow-ups from the conversation) | 7 | 1.3 | 2.7 |
+| cart and inventory (read, add, remove, check stock, reserve) | 12 | 3.1 | 6.6 |
+| product questions (qna) | 17 | 8.1 | 32.9 |
+| **all** | **36** | **6.1** (p95 17.6) | **32.9** |
+
+- **LLM cost:** $0.024 over 127 calls, $0.0007 a turn, as measured locally. Every call was answered by GPT-6 Luna: no fallbacks.
+- **Cohere:** 29 product searches, so at most 29 reranks ($0.058; a search that finds nothing isn't reranked). All told, at most $0.0023 a turn for this mix.
+- **Real questions searched more.** The 17 product questions made 1.7 product searches each, against 1.13 for the 100 synthetic ones, and 6 of them stopped at the 3-search cap.
+- **Search is fast from AWS:** `search_products` (query embedding, hybrid search in Qdrant Cloud and the Cohere rerank) took 555 ms at the median and 887 ms at most; `search_reviews` 276 ms. No search fell back to the unreranked order.
+- **Latency is LLM time:** 93% of the turns' time was spent in model calls. A model call took 1.2 s at the median and 3.5 s at p95.
+- **The slow turns are slow model calls.** The 32.9 s turn spent 26.3 s in one coordinator call (1,148 tokens in, 280 out), the 17.6 s turn 10.0 s in another. The coordinator's timeout is 15 s, so the 26.3 s call most likely timed out once and was retried on the same model; the trace shows one span, so this can't be confirmed. `router.yaml` retries a timed-out call twice before falling back to Claude, so a coordinator call can take up to about 45 s before the fallback is tried.
+
 ## What the first run found, and what changed
 
 The first `turns` run, with `rerank-v4.0-pro` and no limit on searches, found three things:
@@ -58,4 +76,4 @@ Two changes followed (reasons in [`decisions.md`](decisions.md#m9)): qna may sea
 3. **Reranking is still most of a Q&A turn's cost** (about 75%). On M2's synthetic queries it lifted MRR from about 0.92 to 0.96 and recall@5 from 0.987 to 1.000. If real shopper queries traced from the UI don't show a larger gain, dropping it would cut a Q&A turn to under $0.001.
 4. **The coordinator sometimes re-checks what the conversation already says.** "How much does the first one cost?" was answered directly in one run (1 LLM call, $0.0001) and sent back to qna, with a new search, in the other ($0.0024). It is the routing miss M4 and M7 recorded on `answer` rows.
 5. **Prompt caching saves little.** 0–29% of input tokens were cached. OpenAI caches only prompts of at least 1,024 tokens, and most calls here are shorter (about 900 input tokens a call for the follow-up kinds).
-6. **Latency is LLM time.** A Q&A turn takes about 7 s at the median and 10 s at p95; a follow-up 3.5–5 s; a declined off-topic message under a second, since the coordinator answers it alone. Cohere adds 0.3–0.5 s per search.
+6. **Latency is LLM time.** A Q&A turn takes about 7 s at the median and 10 s at p95; a follow-up 3.5–5 s; a declined off-topic message under a second, since the coordinator answers it alone. Cohere adds 0.3–0.5 s per search. In production, model calls were 93% of the turns' time.

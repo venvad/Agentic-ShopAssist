@@ -213,7 +213,9 @@ Roughly $115 a month with one task per service (us-east-1 list prices). Most of 
 
 ```bash
 tf apply -var desired_count=0   # pause: stops Fargate charges; NAT, ALB and RDS still bill (~$80/month)
-tf destroy                      # everything except the state bucket; steps 2–8 rebuild it
+
+gh variable delete AWS_DEPLOY_ROLE_ARN   # deploy.yaml then skips instead of failing on merges
+tf destroy                      # everything except the state bucket; steps 2–9 rebuild it
 ```
 
-After `destroy`, a new `apply` starts again from step 2. The secrets are deleted immediately (no recovery window), so their names can be reused.
+After `destroy`, a new `apply` starts again from step 2, and step 9 sets `AWS_DEPLOY_ROLE_ARN` again. The secrets are deleted immediately (no recovery window), so their names can be reused. Left behind: the state bucket and the Route 53 hosted zone (about $0.50 a month, plus the domain's renewal). The ECR images and the CloudWatch logs are deleted with the stack.
