@@ -6,7 +6,9 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 # Only jobs in the repository's `production` environment can assume the role, so a pull
-# request (even from a branch of this repository) can't deploy.
+# request (even from a branch of this repository) can't deploy. GitHub may put the owner's and
+# repository's numeric IDs in the subject (repo:owner@id/name@id), so a renamed or recreated
+# repository can't take over the trust; the prefix is read from GitHub, not built from the name.
 data "aws_iam_policy_document" "github_assume" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -25,7 +27,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:environment:production"]
+      values   = ["${var.github_subject_prefix}:environment:production"]
     }
   }
 }
@@ -60,6 +62,19 @@ data "aws_iam_policy_document" "github_deploy" {
     sid       = "TaskDefinitions"
     actions   = ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition"]
     resources = ["*"] # these actions don't support resource-level permissions
+  }
+
+  # Task definitions carry the provider's default tags, so registering a new revision tags it.
+  statement {
+    sid       = "TagTaskDefinitions"
+    actions   = ["ecs:TagResource"]
+    resources = ["arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/shopassist-*:*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ecs:CreateAction"
+      values   = ["RegisterTaskDefinition"]
+    }
   }
 
   statement {

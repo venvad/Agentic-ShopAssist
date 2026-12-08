@@ -4,13 +4,13 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
-variable "github_repo" {
-  description = "GitHub repository allowed to deploy, as owner/name."
+variable "github_subject_prefix" {
+  description = "The repository's OIDC subject prefix: sub_claim_prefix from `gh api repos/OWNER/REPO/actions/oidc/customization/sub`."
   type        = string
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repo))
-    error_message = "github_repo must look like owner/name."
+    condition     = startswith(var.github_subject_prefix, "repo:")
+    error_message = "github_subject_prefix must start with repo:"
   }
 }
 
