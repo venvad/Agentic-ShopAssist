@@ -291,5 +291,7 @@ resource "aws_ecs_service" "ui" {
     ignore_changes = [task_definition]
   }
 
-  depends_on = [aws_lb_listener.https]
+  # A Service Connect client learns only the services that exist when its deployment starts.
+  # Created alongside the API, the UI couldn't resolve `api` until it was redeployed.
+  depends_on = [aws_lb_listener.https, aws_ecs_service.api]
 }

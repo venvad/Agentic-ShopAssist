@@ -8,6 +8,10 @@
 CREATE ROLE migrator LOGIN PASSWORD 'migrator';
 CREATE ROLE app LOGIN PASSWORD 'app';
 
+-- RDS's admin isn't a true superuser, so it must be a member of a role to create schemas that
+-- role owns, and RDS doesn't make it one on CREATE ROLE. A superuser doesn't need it.
+GRANT migrator, app TO CURRENT_USER;
+
 -- Owned by migrator so Alembic never needs CREATE on the database or on public
 -- (Postgres 15+ denies CREATE on public by default).
 CREATE SCHEMA catalog AUTHORIZATION migrator;

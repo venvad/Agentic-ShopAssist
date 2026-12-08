@@ -90,7 +90,7 @@ aws ssm start-session --target "ecs:${CLUSTER}_${TASK##*/}_${RUNTIME}" \
 
 If `start-session` says the target isn't connected, the exec agent is still starting: wait 30 seconds and retry. The task stops itself after an hour, or: `aws ecs stop-task --cluster "$CLUSTER" --task "$TASK"`.
 
-**6. Roles and schemas** (`migrations/bootstrap.sql`), as the RDS admin, through the tunnel. RDS's admin isn't a true superuser, so it must be a member of `migrator` and `app` to create schemas they own. `createrole_self_grant` (Postgres 16) makes it a member of each role it creates. Then the roles get the real passwords in place of the script's local ones.
+**6. Roles and schemas** (`migrations/bootstrap.sql`), as the RDS admin, through the tunnel. The script grants the admin both roles, since RDS's admin isn't a true superuser. Then the roles get the real passwords in place of the script's local ones.
 
 ```bash
 export PGPASSWORD=$(aws secretsmanager get-secret-value --secret-id "$(tf output -raw db_admin_secret_arn)" \
@@ -99,7 +99,7 @@ psql_admin() {
   docker run --rm -i -e PGPASSWORD postgres:16-alpine psql -v ON_ERROR_STOP=1 \
     "host=host.docker.internal port=5433 dbname=shopassist user=shopassist_admin sslmode=require" "$@"
 }
-{ echo "SET createrole_self_grant = 'set, inherit';"; cat migrations/bootstrap.sql; } | psql_admin
+psql_admin < migrations/bootstrap.sql
 psql_admin -c "ALTER ROLE app PASSWORD '$APP_DB_PASSWORD'" \
   -c "ALTER ROLE migrator PASSWORD '$MIGRATOR_DB_PASSWORD'"
 unset PGPASSWORD
