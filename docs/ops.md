@@ -155,6 +155,12 @@ aws ecs update-service --cluster shopassist --service shopassist-api --task-defi
 
 The UI rolls back the same way (`shopassist-ui`).
 
+Then deregister the bad revision if it was registered by hand (a changed command, environment or size). A deploy copies the family's latest active revision and replaces only the image and `APP_VERSION`, so a bad revision left active is copied into the next release. A revision that CI registered differs only in its image, which the next deploy replaces anyway.
+
+```bash
+aws ecs deregister-task-definition --task-definition shopassist-api:<bad revision>
+```
+
 ## Reindex
 
 Ingest a new collection version, check its retrieval quality, then point the aliases at it. `ingest` also upserts `catalog.products`, so it needs the tunnel (step 5) and the exports from step 7, `LLM__FAKE=false` included.
