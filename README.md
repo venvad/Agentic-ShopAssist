@@ -2,7 +2,7 @@
 
 A multi-agent shopping assistant over an Amazon Electronics catalog (1,000 products and their reviews). A coordinator routes shopper requests to specialized product Q&A, cart, and inventory agents; product search uses hybrid dense + BM25 retrieval with reranking; every cart addition and stock reservation pauses for explicit shopper approval; and evaluation suites gate pull requests in CI.
 
-All architecture, unit, graph, API, and container integration tests run offline with zero API keys. The AWS ECS/Terraform stack and deploy pipeline are built and validated offline, but have not been deployed live yet—all metrics below were measured locally against real model APIs.
+All architecture, unit, graph, API, and container integration tests run offline with zero API keys. The app was deployed to AWS (ECS Fargate, RDS, Qdrant Cloud) by its GitHub Actions pipeline, checked end to end, measured, and then torn down to save cost; [`docs/ops.md`](docs/ops.md) rebuilds it. The eval and per-turn cost numbers below were measured locally against real model APIs; the production latency numbers are in [In production](#in-production-aws).
 
 **Further reading:** [Decision Log](docs/decisions.md) · [Cost & Latency Report](docs/perf.md) · [AWS Ops Runbook](docs/ops.md)
 
@@ -144,7 +144,7 @@ flowchart LR
 
 ## Measured results
 
-> **Measurement context:** Measured locally from a US laptop against Postgres and Qdrant in Docker, calling real OpenAI, Anthropic, and Cohere APIs over the 1,000-product catalog (not AWS production). Live agents ran on `gpt-6-luna` (fallback `claude-haiku-5-5`); the offline judge is `claude-opus-5-5`, which the live app never calls.
+> **Measurement context:** Unless marked as production, measured locally from a US laptop against Postgres and Qdrant in Docker, calling real OpenAI, Anthropic, and Cohere APIs over the 1,000-product catalog. Live agents ran on `gpt-6-luna` (fallback `claude-haiku-5-5`); the offline judge is `claude-opus-5-5`, which the live app never calls.
 
 ### Quality and evaluation gates
 
@@ -173,6 +173,19 @@ Measured with `rerank-v4.0-fast` ($0.002/search) and the 3-search cap on `qna` (
 
 **What measurement changed:** Initial end-to-end cost profiling revealed two blind spots that LLM-only traces hid: (1) Cohere `rerank-v4.0-pro` ($0.0025/call) made up ~80% of Q&A cost against ~$0.0007 of LLM calls, and (2) an unanswerable query ("a webcam under $50") looped 12 searches across invented brands, costing **$0.033 and 17.5 s**. Switching to `rerank-v4.0-fast` and adding `ToolDef.max_calls=3` on `search_products` cut that query to **$0.0069 / 9.6 s** and brought every measured turn below **$0.01** with no drop in answer quality.
 
+### In production (AWS)
+
+The 36 turns run on the deployed stack (2026-12-08) before it was torn down: one manual session through the UI plus two deploy smoke tests, so a first look rather than a benchmark. Server-side time from request to the turn's end ([details in `docs/perf.md`](docs/perf.md#in-production)).
+
+| Turn type | Turns | Median latency | Max |
+|---|---:|---:|---:|
+| **Answered by the coordinator alone** | 7 | **1.3 s** | 2.7 s |
+| **Cart and inventory** | 12 | **3.1 s** | 6.6 s |
+| **Product questions** | 17 | **8.1 s** | 32.9 s |
+| **All** (p95 17.6 s) | 36 | **6.1 s** | 32.9 s |
+
+LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls; with Cohere, at most $0.0023 a turn for this mix. 93% of the time was model calls; a whole product search (embedding, Qdrant Cloud, Cohere) took 555 ms at the median. The two slow turns each waited on one slow coordinator call (26.3 s and 10.0 s).
+
 ---
 
 ## Key design tradeoffs
@@ -190,7 +203,7 @@ Measured with `rerank-v4.0-fast` ($0.002/search) and the 3-search cap on `qna` (
 
 ## Known shortfalls and open gaps
 
-1. **Not deployed to AWS yet:** Terraform, Dockerfiles, and `deploy.yaml` pass offline checks (`terraform validate`, `tflint`, `actionlint`, Trivy scans), but live OIDC trust, ACM validation, Service Connect streaming, and AWS-region latency remain unverified until the first apply.
+1. **Not running, and little production data:** the AWS stack is torn down between demos. It served 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s: with a 15 s timeout and two retries before the Claude fallback, a slow provider can hold a call for about 45 s.
 2. **Synthetic and tuned eval datasets:** Retrieval and generation queries were LLM-generated from each product's own text with a single relevant target, so scores sit near the ceiling. Both the held-out routing/tool-call sets (routing 0.878 held-out vs. 0.967 dev) and the 21 adversarial rows were used to fix prompt omissions, so fresh held-out benchmarks from real shopper traffic and unseen attacks are still needed.
 3. **Uncalibrated LLM judge:** Faithfulness (0.942) has not been checked against human labels (Cohen's κ calibration is not built yet), so it is reported rather than gated in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
 4. **Occasional coordinator over-delegation:** Follow-up questions answerable from chat history ("which one is cheaper?") still occasionally route back to `qna` (extra search + ~$0.0024).
@@ -254,7 +267,7 @@ In CI ([`.github/workflows/pr.yaml`](.github/workflows/pr.yaml)), `lint`, `test`
 
 ### Deployment
 
-The AWS stack ([`infra/terraform/`](infra/terraform/)) provisions a 2-AZ VPC, HTTPS ALB (ACM + Route 53), ECS Fargate (`api` 0.5 vCPU / 2 GB, `ui` 0.25 vCPU / 512 MB, dedicated `migrate` task), private RDS Postgres 16 (`db.t4g.micro`), ECR, Secrets Manager, CloudWatch alarms (5xx > 2%, daily LLM cost), and a GitHub OIDC deploy role. [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) builds SHA-tagged images, runs `alembic upgrade head` as a gated one-off task, rolls out API and UI with ECS circuit-breaker rollback, and runs a live authenticated streaming smoke test. See [`docs/ops.md`](docs/ops.md) for setup, ECS Exec DB tunneling, reindexing, and teardown (~$115/mo running, ~$0–1 after `terraform destroy`).
+The AWS stack ([`infra/terraform/`](infra/terraform/)) provisions a 2-AZ VPC, HTTPS ALB (ACM + Route 53), ECS Fargate (`api` 0.5 vCPU / 2 GB, `ui` 0.25 vCPU / 512 MB, dedicated `migrate` task), private RDS Postgres 16 (`db.t4g.micro`), ECR, Secrets Manager, CloudWatch alarms (5xx > 2%, daily LLM cost), and a GitHub OIDC deploy role. [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) builds SHA-tagged images, runs `alembic upgrade head` as a gated one-off task, rolls out API and UI with ECS circuit-breaker rollback, and runs a live authenticated streaming smoke test. See [`docs/ops.md`](docs/ops.md) for setup, ECS Exec DB tunneling, reindexing, and teardown (~$115/mo running, ~$0–1 after `terraform destroy`). The stack is currently torn down.
 
 ---
 
