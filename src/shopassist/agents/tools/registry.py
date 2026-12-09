@@ -1,4 +1,4 @@
-"""Registry entries for LLM tools, and running a model's tool call (spec §10.5)."""
+"""Registry entries for LLM tools, and running a model's tool call."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass

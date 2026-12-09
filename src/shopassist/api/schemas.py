@@ -1,4 +1,4 @@
-"""Request and response bodies of the HTTP API (spec §11)."""
+"""Request and response bodies of the HTTP API."""
 
 from datetime import datetime
 from typing import Annotated, Literal, Self

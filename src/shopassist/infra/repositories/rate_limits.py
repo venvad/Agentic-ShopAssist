@@ -1,4 +1,4 @@
-"""`app.rate_limits`: one fixed-window counter per user and window (spec §11)."""
+"""`app.rate_limits`: one fixed-window counter per user and window."""
 
 from shopassist.domain.models import RateWindow
 from shopassist.domain.ports import RateUnit

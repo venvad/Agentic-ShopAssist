@@ -1,4 +1,4 @@
-"""What a turn streams to the client (spec §11). The UI validates against these models too."""
+"""What a turn streams to the client. The UI validates against these models too."""
 
 from decimal import Decimal
 from typing import Annotated, Literal

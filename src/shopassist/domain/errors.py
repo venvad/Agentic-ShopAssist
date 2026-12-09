@@ -7,7 +7,7 @@ class DomainError(Exception):
     code: ClassVar[str] = "internal"
 
 
-class NotFound(DomainError):  # noqa: N818 - names from the spec's error hierarchy (§15)
+class NotFound(DomainError):  # noqa: N818 - domain errors omit the Error suffix by convention
     code = "not_found"
 
 

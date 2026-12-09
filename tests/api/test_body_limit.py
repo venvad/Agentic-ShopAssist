@@ -1,4 +1,4 @@
-"""Request bodies over 16 KB are refused before any route runs (spec §11)."""
+"""Request bodies over 16 KB are refused before any route runs."""
 
 from collections.abc import AsyncIterator
 
@@ -38,7 +38,7 @@ async def test_a_body_streamed_past_the_limit_is_413_problem_json(
 async def test_a_declared_length_past_the_limit_is_413_in_plain_text(
     client: httpx.AsyncClient,
 ) -> None:
-    # Starlette answers this one itself, before our handlers (see decisions.md, M5).
+    # Starlette answers this before our handlers (docs/decisions.md, Architecture & API).
     response = await client.post(PATH, content=OVERSIZED)
 
     assert response.status_code == 413

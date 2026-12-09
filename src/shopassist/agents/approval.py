@@ -1,4 +1,4 @@
-"""The approval gate: the shopper approves every `requires_approval` tool call first (§10.6).
+"""The approval gate: the shopper approves every `requires_approval` tool call first.
 
 Every gated tool takes `ItemsArgs`, so a request can always say which products and how many.
 """

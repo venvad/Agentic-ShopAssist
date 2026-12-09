@@ -1,4 +1,4 @@
-"""Product and review search tools (spec §10.5). Docstrings and field descriptions are prompts."""
+"""Product and review search tools. Docstrings and field descriptions are prompts."""
 
 import re
 from collections.abc import Collection, Sequence

@@ -1,4 +1,4 @@
-"""CloudWatch metrics as Embedded Metric Format (EMF) lines on stdout (spec §12).
+"""CloudWatch metrics as Embedded Metric Format (EMF) lines on stdout.
 
 ECS's awslogs driver ships stdout to CloudWatch Logs, which turns each EMF line into a metric
 data point, so no agent or metrics client is needed.

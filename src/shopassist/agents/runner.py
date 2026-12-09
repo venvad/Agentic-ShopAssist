@@ -1,4 +1,4 @@
-"""Runs a turn of the chat graph and streams it as client events (spec §10.9)."""
+"""Runs a turn of the chat graph and streams it as client events."""
 
 import asyncio
 import time

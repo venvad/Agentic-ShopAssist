@@ -11,4 +11,4 @@
   - inventory: stock checks for one to three products (12), reservations of one or two products (7), and a vague task (1).
 - **Scoring:** `tool_accuracy` = the first tool call is the expected tool. `argument_match` = that, and the calls to the expected tool together contain every expected argument (list arguments may be split across parallel calls).
 - **Contents:** only tasks, tool names, arguments and product IDs. Brand and model names appear the way a shopper would type them; no product or review text is copied.
-- **Review status:** needs human review. Check that each expected tool is the only reasonable first step, and add rows from real traces once they exist (M7).
+- **Review status:** needs human review. Check that each expected tool is the only reasonable first step, and add rows from real traces once there is shopper traffic.

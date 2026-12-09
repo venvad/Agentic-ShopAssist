@@ -65,14 +65,14 @@ packages = ["src/shopassist"]
 line-length = 100
 target-version = "py314"
 src = ["src", "tests"]
-extend-exclude = ["docs"]  # the spec's code blocks are illustrative, not source
+extend-exclude = ["docs"]  # archived spec code blocks are illustrative, not source
 
 [tool.ruff.lint]
 select = [
     "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "T20", "PT", "N",
     "C4", "C90", "PLR", "BLE", "ERA", "PERF", "TRY",
 ]
-allowed-confusables = ["×"]  # the spec's cart and approval text, e.g. "2 × Voltix Buds"
+allowed-confusables = ["×"]  # cart and approval text, e.g. "2 × Voltix Buds"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
@@ -121,8 +121,7 @@ source = ["shopassist"]
 root_package = "shopassist"
 include_external_packages = true
 
-# Contracts grow with the codebase: each milestone adds the rules for the packages it creates
-# (see the import rules in docs/spec.md §3).
+# Layer import boundaries enforced by import-linter.
 
 [[tool.importlinter.contracts]]
 name = "domain depends only on the standard library and pydantic"

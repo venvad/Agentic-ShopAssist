@@ -1,4 +1,4 @@
-"""Runs a suite's rows, as a LangSmith experiment when there's a LangSmith key (spec §13).
+"""Runs a suite's rows, as a LangSmith experiment when there's a LangSmith key.
 
 In an experiment each row is a traced run whose child runs are the agents' own (the graph runs
 inside it), and each row's scores are its feedback, so LangSmith's mean of a score is the
