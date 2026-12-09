@@ -1,4 +1,4 @@
-"""Threads: ownership, per-user turn limits and the one-run-per-thread lease (spec §11)."""
+"""Threads: ownership, per-user turn limits and the one-run-per-thread lease."""
 
 from datetime import timedelta
 from uuid import UUID, uuid4

@@ -1,4 +1,4 @@
-"""Sign-in attempts per username, counted in memory per API task (spec §11)."""
+"""Sign-in attempts per username, counted in memory per API task."""
 
 import math
 import time

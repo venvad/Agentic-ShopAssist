@@ -1,4 +1,4 @@
-"""The one place agents get chat models from (spec §9)."""
+"""The one place agents get chat models from."""
 
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence

@@ -1,4 +1,4 @@
-"""The last node of every turn: product IDs in the answer become product names (spec §10.7).
+"""The last node of every turn: product IDs in the answer become product names.
 
 The coordinator sees ASINs everywhere (the products shown so far, search results, its own
 delegations) and is told to name products by title. This catches the times it doesn't. ASINs

@@ -1,4 +1,4 @@
-"""Sign-in and bearer tokens (spec §11, §14)."""
+"""Sign-in and bearer tokens."""
 
 from datetime import UTC, datetime, timedelta
 

@@ -1,1 +1,1 @@
-"""Offline evaluation of the assistant (spec §13). Nothing in `src/` imports this package."""
+"""Offline evaluation of the assistant. Nothing in `src/` imports this package."""

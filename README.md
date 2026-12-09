@@ -292,5 +292,5 @@ evals/                     # Evaluators, Opus judge, LangSmith experiments, data
 tests/                     # architecture, unit, graph, api, integration (testcontainers), fakes/, fixtures/
 docker/                    # Multi-stage non-root API (offline BM25 baked in) and UI Dockerfiles
 infra/terraform/           # Flat AWS ECS Fargate + ALB + RDS + OIDC stack
-docs/                      # decisions.md, perf.md, ops.md
+docs/                      # decisions.md, perf.md, ops.md, backlog.md, archive/
 ```

@@ -1,4 +1,4 @@
-"""Conversations: create one, read its state, and send it a message (spec §11)."""
+"""Conversations: create one, read its state, and send it a message."""
 
 from uuid import UUID
 

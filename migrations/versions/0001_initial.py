@@ -1,4 +1,4 @@
-"""Initial schema: catalog, users, threads, rate limits, carts and inventory (spec §6.2).
+"""Initial schema: catalog, users, threads, rate limits, carts and inventory.
 
 Schemas and roles come from migrations/bootstrap.sql; migrator has no CREATE on the database.
 """

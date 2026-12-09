@@ -1,4 +1,4 @@
-"""The LLM judge: grades what no rule can check, with the pinned `EVALS__JUDGE_MODEL` (spec §13).
+"""The LLM judge: grades what no rule can check, with the pinned `EVALS__JUDGE_MODEL`.
 
 One call per answer, with structured output. Faithfulness splits the answer into claims and
 checks each against the search results, the method RAGAS uses, without its dependencies.

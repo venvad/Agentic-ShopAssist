@@ -1,4 +1,4 @@
-"""Agent definitions: every agent runs the same worker graph, set up by its spec (§10.3)."""
+"""Agent definitions: every agent runs the same worker graph, set up by its spec."""
 
 from dataclasses import dataclass
 

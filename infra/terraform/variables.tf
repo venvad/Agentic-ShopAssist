@@ -53,7 +53,7 @@ variable "api_cpu" {
 }
 
 variable "api_memory" {
-  description = "API task memory in MiB; sized in docs/decisions.md (M8)."
+  description = "API task memory in MiB; sized in docs/decisions.md (Infrastructure & Operations)."
   type        = number
   default     = 2048
 }
@@ -65,7 +65,7 @@ variable "ui_cpu" {
 }
 
 variable "ui_memory" {
-  description = "UI task memory in MiB; sized in docs/decisions.md (M8)."
+  description = "UI task memory in MiB; sized in docs/decisions.md (Infrastructure & Operations)."
   type        = number
   default     = 512
 }

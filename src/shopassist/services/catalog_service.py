@@ -1,4 +1,4 @@
-"""Product and review search, and catalog lookups, for the agents (spec §8)."""
+"""Product and review search, and catalog lookups, for the agents."""
 
 from collections.abc import Sequence
 

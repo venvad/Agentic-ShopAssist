@@ -1,4 +1,4 @@
-"""Rating an answer: `POST /v1/feedback` (spec §11, §12)."""
+"""Rating an answer: `POST /v1/feedback`."""
 
 import dataclasses
 from uuid import UUID, uuid4

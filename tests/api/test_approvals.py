@@ -1,4 +1,4 @@
-"""Approving a paused turn over HTTP (spec §10.6, §11, §14)."""
+"""Approving a paused turn over HTTP."""
 
 from typing import Any
 

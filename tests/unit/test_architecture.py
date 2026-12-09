@@ -1,4 +1,4 @@
-"""Structural rules enforced on the codebase (docs/spec.md §14, §15, §18)."""
+"""Structural rules enforced on the codebase."""
 
 import ast
 import subprocess

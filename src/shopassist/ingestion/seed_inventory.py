@@ -1,4 +1,4 @@
-"""Deterministic warehouse stock for every catalog product (spec §6.2)."""
+"""Deterministic warehouse stock for every catalog product."""
 
 import hashlib
 import random

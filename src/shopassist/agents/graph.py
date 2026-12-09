@@ -1,4 +1,4 @@
-"""The parent graph: the coordinator and one node per worker agent (spec §10.1).
+"""The parent graph: the coordinator and one node per worker agent.
 
 START → coordinator ─(Delegate)→ {qna,cart,inventory}_worker → coordinator …
                     └─(answer)→ output_guard → END

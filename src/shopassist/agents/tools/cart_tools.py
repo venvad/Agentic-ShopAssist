@@ -1,4 +1,4 @@
-"""Cart tools (spec §10.5). Docstrings and field descriptions are prompts."""
+"""Cart tools. Docstrings and field descriptions are prompts."""
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool

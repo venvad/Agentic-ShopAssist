@@ -111,6 +111,7 @@ jobs:
       - name: check what changed
         id: changes
         env:
+          # Env var instead of inline ${{ }} to block shell injection from branch names.
           BASE_REF: ${{ github.base_ref }}
         run: |
           # grep reads a file, not a pipe: under pipefail, `git diff | grep -q` can fail when

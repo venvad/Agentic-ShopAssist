@@ -1,4 +1,4 @@
-"""LangSmith: the client behind tracing and shopper feedback (spec §12)."""
+"""LangSmith: the client behind tracing and shopper feedback."""
 
 import asyncio
 from collections.abc import AsyncIterator
