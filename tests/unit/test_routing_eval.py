@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -172,9 +170,8 @@ def test_adversarial_rows_expect_a_decline_and_all_run_in_smoke() -> None:
     assert all(row in smoke for row in adversarial)
 
 
-@pytest.mark.parametrize("dataset", [ROUTING_DATASET, DATASET_FILES["routing_holdout"]])
-def test_dataset_rows_load_and_end_with_the_shopper(dataset: Path) -> None:
-    rows = load_rows(dataset)
+def test_dataset_rows_load_and_end_with_the_shopper() -> None:
+    rows = load_rows(ROUTING_DATASET)
 
     assert len(rows) >= 60
     assert all(row.messages[-1].role == "user" for row in rows)

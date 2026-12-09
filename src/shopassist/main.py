@@ -35,7 +35,7 @@ from shopassist.infra.repositories.threads import ThreadRepository
 from shopassist.infra.repositories.users import UserRepository
 from shopassist.llm.gateway import LLMGateway, create_gateway, offline_gateway
 from shopassist.observability.logging import configure_logging
-from shopassist.retrieval.embedder import CachedEmbedder, FakeEmbedder, OpenAIEmbedder
+from shopassist.retrieval.embedder import FakeEmbedder, OpenAIEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
 from shopassist.retrieval.rerank import CohereReranker, NoopReranker
 from shopassist.retrieval.sparse import BM25Encoder, FakeSparseEncoder
@@ -128,7 +128,7 @@ def build_dependencies(
     embedder, sparse, reranker = providers
     retriever = QdrantHybridRetriever(
         qdrant_client,
-        CachedEmbedder(embedder),
+        embedder,
         sparse,
         settings.qdrant.products_alias,
         settings.qdrant.reviews_alias,
@@ -148,12 +148,7 @@ def build_dependencies(
         users=UserRepository(pool),
         login_limiter=LoginRateLimiter(),
         threads=ThreadService(ThreadRepository(pool), RateLimitRepository(pool), settings.limits),
-        catalog=CatalogService(
-            retriever,
-            catalog_repository,
-            reranker,
-            rerank_reviews=settings.retrieval.rerank_reviews,
-        ),
+        catalog=CatalogService(retriever, catalog_repository, reranker),
         carts=CartService(CartRepository(pool), catalog_repository, inventory_repository),
         inventory=InventoryService(inventory_repository),
         runner=AgentRunner(

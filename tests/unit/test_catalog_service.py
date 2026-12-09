@@ -40,11 +40,9 @@ class ReversingReranker:
         return list(reversed(range(len(documents))))[:top_k]
 
 
-def _service(
-    index: FakeIndex, catalog: FakeCatalog, *, rerank_reviews: bool = False
-) -> tuple[CatalogService, ReversingReranker]:
+def _service(index: FakeIndex, catalog: FakeCatalog) -> tuple[CatalogService, ReversingReranker]:
     reranker = ReversingReranker()
-    return CatalogService(index, catalog, reranker, rerank_reviews=rerank_reviews), reranker
+    return CatalogService(index, catalog, reranker), reranker
 
 
 async def test_search_products_reranks_candidates_loaded_in_one_lookup() -> None:
@@ -61,16 +59,11 @@ async def test_search_products_reranks_candidates_loaded_in_one_lookup() -> None
     assert reranker.documents == [rerank_document(p) for p in (HEADPHONES, EARBUDS, CABLE)]
 
 
-async def test_search_reviews_keeps_the_search_order_unless_reviews_are_reranked() -> None:
-    plain, _ = _service(FakeIndex([], REVIEWS), FakeCatalog([]))
-    reranked, reranker = _service(FakeIndex([], REVIEWS), FakeCatalog([]), rerank_reviews=True)
+async def test_search_reviews_keeps_the_search_order_without_reranking() -> None:
+    service, reranker = _service(FakeIndex([], REVIEWS), FakeCatalog([]))
 
-    assert await plain.search_reviews("battery", ["B0TEST0001"], top_k=2) == REVIEWS[:2]
-    assert await reranked.search_reviews("battery", ["B0TEST0001"], top_k=2) == [
-        REVIEWS[2],
-        REVIEWS[1],
-    ]
-    assert reranker.documents == [r.text for r in REVIEWS]
+    assert await service.search_reviews("battery", ["B0TEST0001"], top_k=2) == REVIEWS[:2]
+    assert reranker.documents == []
 
 
 async def test_get_many_reads_the_catalog() -> None:

@@ -1,6 +1,6 @@
 # Backlog (post-v1)
 
-Planned v1.1 items deferred from the original build ([`docs/archive/spec.md`](archive/spec.md) §0.1), plus the optional interop milestone. Nothing here is built yet.
+Planned v1.1 items deferred from the original build, plus the optional interop milestone. Nothing here is built yet.
 
 ## v1.1 items
 

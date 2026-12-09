@@ -1,6 +1,3 @@
-from pathlib import Path
-
-import pytest
 from langchain_core.messages import AIMessage
 
 from evals.cli import DATASET_FILES
@@ -134,11 +131,8 @@ async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
     assert 'expected search_reviews {"asins": ["B0AAAAAAAA", "B0BBBBBBBB"]}' in report
 
 
-@pytest.mark.parametrize(
-    "dataset", [DATASET_FILES["tool_calls"], DATASET_FILES["tool_calls_holdout"]]
-)
-def test_every_dataset_row_names_a_real_tool_and_real_arguments(dataset: Path) -> None:
-    rows = load_rows(dataset)
+def test_every_dataset_row_names_a_real_tool_and_real_arguments() -> None:
+    rows = load_rows(DATASET_FILES["tool_calls"])
 
     for row in rows:
         schemas = {t.name: t.tool.tool_call_schema for t in SPECS[row.agent].tools}

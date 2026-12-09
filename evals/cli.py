@@ -61,7 +61,6 @@ from shopassist.ingestion.loaders import load_reviews
 from shopassist.llm.gateway import LLMGateway, create_gateway, prepare_litellm_import
 from shopassist.main import build_dependencies, search_providers
 from shopassist.observability.logging import configure_logging
-from shopassist.retrieval.embedder import CachedEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
 from shopassist.retrieval.rerank import RERANK_MODEL, NoopReranker
 from shopassist.services.catalog_service import CatalogService
@@ -83,11 +82,9 @@ DATASET_FILES = {
     "tool_calls": DATASETS / "tool_calls.jsonl",
     "generation": DATASETS / "generation.jsonl",
     # Not in SUITES: these run only when named with --suite-filter. A default run never scores
-    # the frozen held-out sets or the frozen benchmark (docs/decisions.md, held-out evals and
-    # evals v2), `turns` measures cost and latency rather than quality, and `trajectories` runs
-    # every scenario three times on the full app, too slow and costly for every run.
-    "routing_holdout": DATASETS / "routing_holdout.jsonl",
-    "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
+    # the spent benchmark (docs/decisions.md, evals v2), `turns` measures cost and latency
+    # rather than quality, and `trajectories` runs every scenario three times on the full
+    # app, too slow and costly for every run.
     "routing_benchmark": DATASETS / "routing_benchmark.jsonl",
     "turns": DATASETS / "turns.jsonl",
     "trajectories": DATASETS / "trajectories.jsonl",
@@ -98,8 +95,6 @@ SMOKE_ROWS: dict[str, int | None] = {
     "routing": None,  # the adversarial rows come last, and smoke must score them
     "tool_calls": 60,
     "generation": 30,
-    "routing_holdout": 60,
-    "tool_calls_holdout": 45,
     "routing_benchmark": None,
     "turns": None,
     "trajectories": None,
@@ -459,14 +454,13 @@ async def run_retrieval(
         db.create_pool(settings.db) as pool,
         qdrant.create_client(settings.qdrant) as client,
     ):
-        cached = CachedEmbedder(embedder)
         retriever = QdrantHybridRetriever(
-            client, cached, sparse, products, reviews, settings.retrieval.candidates
+            client, embedder, sparse, products, reviews, settings.retrieval.candidates
         )
         catalog = CatalogRepository(pool)
         timed = TimedReranker(reranker)
         modes: dict[str, SearchFn] = {
-            "dense": partial(dense_search, client, cached, products),
+            "dense": partial(dense_search, client, embedder, products),
             "hybrid": _product_search(CatalogService(retriever, catalog, NoopReranker())),
             "hybrid_rerank": _product_search(CatalogService(retriever, catalog, timed)),
         }

@@ -9,18 +9,10 @@ RERANK_DOCUMENT_CHARS = 1000
 
 
 class CatalogService:
-    def __init__(
-        self,
-        index: SearchIndex,
-        catalog: CatalogReader,
-        reranker: Reranker,
-        *,
-        rerank_reviews: bool = False,
-    ) -> None:
+    def __init__(self, index: SearchIndex, catalog: CatalogReader, reranker: Reranker) -> None:
         self._index = index
         self._catalog = catalog
         self._reranker = reranker
-        self._rerank_reviews = rerank_reviews
 
     async def search_products(
         self, query: str, top_k: int = 5, max_price: float | None = None
@@ -40,13 +32,9 @@ class CatalogService:
     ) -> list[ReviewSnippet]:
         """Find the `top_k` reviews of the given products that best match the query.
 
-        Reviews are only reranked when configured: they're already scoped to a few products.
+        Reviews aren't reranked: they're already scoped to a few products.
         """
-        reviews = await self._index.search_reviews(query, asins)
-        if not self._rerank_reviews:
-            return reviews[:top_k]
-        ranking = await self._reranker.rerank(query, [r.text for r in reviews], top_k)
-        return [reviews[i] for i in ranking]
+        return (await self._index.search_reviews(query, asins))[:top_k]
 
     async def get_many(self, asins: Sequence[str]) -> dict[str, Product]:
         """Look products up by ASIN in one query; agents reach the catalog only through here."""

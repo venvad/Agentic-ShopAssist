@@ -1,5 +1,5 @@
-"""Answer quality (evals v2, E3): is the final answer right, complete, and faithful to what the
-search found?
+"""Answer quality (evals v2, E3): is the final answer right, and faithful to what the search
+found?
 
 Each question follows up on products the shopper has just been shown, so it never has to name
 them (naming gave the first set's answers away). Four slices test different ways to fail:
@@ -9,10 +9,8 @@ them (naming gave the first set's answers away). Four slices test different ways
   to say so, not to guess;
 - mixed_reviews: an aspect buyers disagree on, where the answer must give both sides.
 
-The judge grades three things: whether the answer does what the row's rubric says
-(correctness), which of its factual claims the search results support (faithfulness), and,
-through those claims, whether an answerable question got an answer at all (completeness: a
-reply with no factual claims, such as "I couldn't find that", dodges the question).
+The judge grades two things: whether the answer does what the row's rubric says (correctness)
+and which of its factual claims the search results support (faithfulness).
 """
 
 import statistics
@@ -34,9 +32,7 @@ from shopassist.domain.models import Product
 
 type Slice = Literal["fact", "comparison", "missing_spec", "mixed_reviews"]
 SLICES: tuple[Slice, ...] = ("fact", "comparison", "missing_spec", "mixed_reviews")
-# Where the right answer is "the listing doesn't say", a reply without claims is no dodge.
-UNANSWERABLE: frozenset[Slice] = frozenset({"missing_spec"})
-METRICS = ("correctness", "completeness", "faithfulness")
+METRICS = ("correctness", "faithfulness")
 SHOWN_OPENER = "Show me some options."  # the shopper's turn before the products were shown
 
 # The judge's checks: (question, search results, answer) -> the answer's claims, marked
@@ -50,10 +46,6 @@ class GenerationRow(BaseModel):
     question: str = Field(min_length=1)
     context_asins: list[str] = Field(min_length=1)  # shown to the shopper before the question
     rubric: str = Field(min_length=1)  # what a right answer does, for the judge
-
-    @property
-    def answerable(self) -> bool:
-        return self.slice not in UNANSWERABLE
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,11 +63,6 @@ class RowResult:
         if not self.claims:
             return None
         return sum(claim.supported for claim in self.claims) / len(self.claims)
-
-    @property
-    def complete(self) -> bool | None:
-        """Whether an answerable question got factual claims; None for an unanswerable one."""
-        return bool(self.claims) if self.row.answerable else None
 
 
 def load_rows(path: Path, limit: int | None = None) -> list[GenerationRow]:
@@ -131,8 +118,6 @@ def scores(result: RowResult) -> dict[str, float]:
     row_scores: dict[str, float] = {}
     if result.rubric_passed is not None:
         row_scores["correctness"] = float(result.rubric_passed)
-    if (complete := result.complete) is not None:
-        row_scores["completeness"] = float(complete)
     if (faithfulness := result.faithfulness) is not None:
         row_scores["faithfulness"] = faithfulness
     return row_scores
@@ -148,15 +133,14 @@ def metrics(results: Sequence[RowResult]) -> dict[str, float]:
 
 def metric_rows(results: Sequence[RowResult]) -> dict[str, int]:
     """Rows behind the pass rates; faithfulness is a mean of fractions, so it has no entry."""
-    rows = [scores(r) for r in results]
-    return {metric: sum(metric in s for s in rows) for metric in ("correctness", "completeness")}
+    return {"correctness": sum("correctness" in scores(r) for r in results)}
 
 
 def format_report(results: Sequence[RowResult]) -> str:
-    """A table per slice, then every wrong answer, dodge and unsupported claim."""
+    """A table per slice, then every wrong answer and unsupported claim."""
     lines = [
-        "| slice | rows | correctness | 95% interval | completeness | faithfulness |",
-        "|---|---|---|---|---|---|",
+        "| slice | rows | correctness | 95% interval | faithfulness |",
+        "|---|---|---|---|---|",
     ]
     for name in SLICES:
         group = [r for r in results if r.row.slice == name]
@@ -169,7 +153,7 @@ def format_report(results: Sequence[RowResult]) -> str:
             interval = format_interval(correctness, counts["correctness"])
         lines.append(
             f"| {name} | {len(group)} | {_value(correctness)} | {interval} "
-            f"| {_value(values.get('completeness'))} | {_value(values.get('faithfulness'))} |"
+            f"| {_value(values.get('faithfulness'))} |"
         )
     wrong = [r for r in results if r.rubric_passed is False]
     if wrong:
@@ -179,10 +163,6 @@ def format_report(results: Sequence[RowResult]) -> str:
             f"  answer: {r.answer[:300] or '(none)'}"
             for r in wrong
         ]
-    dodges = [r for r in results if r.complete is False]
-    if dodges:
-        lines += ["", "answerable questions answered without a factual claim:"]
-        lines += [f"- [{r.row.slice}] {r.row.question}\n  {r.answer[:200]}" for r in dodges]
     unsupported = [(r, c) for r in results for c in r.claims if not c.supported]
     if unsupported:
         lines += ["", "unsupported claims:"]

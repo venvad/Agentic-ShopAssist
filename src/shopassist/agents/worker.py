@@ -46,7 +46,7 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
     prompt = (files("shopassist.agents") / "prompts" / f"{spec.prompt}.jinja").read_text("utf-8")
     system = SystemMessage(prompt)
     tools = {tool_def.name: tool_def for tool_def in spec.tools}
-    model = gateway.chat(spec.model_group)
+    model = gateway.chat("agent-default")
     # tool_choice="auto" for every agent: current Claude models reject a forced tool choice.
     model_with_tools = model.bind_tools(
         [*(tool_def.tool for tool_def in spec.tools), WorkerResult], tool_choice="auto"

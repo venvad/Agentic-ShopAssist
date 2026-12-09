@@ -20,7 +20,7 @@ from shopassist.domain.errors import LLMUnavailableError
 from shopassist.observability.metrics import emit
 
 ChatRunnable = Runnable[LanguageModelInput, BaseMessage]
-MODEL_GROUPS = ("router-fast", "agent-default", "agent-smart")
+MODEL_GROUPS = ("router-fast", "agent-default")
 OFFLINE_ANSWER = (
     "Offline mode (LLM__FAKE=true): no model is connected. "
     "Set LLM__FAKE=false and the provider API keys to chat."

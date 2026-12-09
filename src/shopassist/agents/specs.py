@@ -20,7 +20,6 @@ class AgentSpec:
     prompt: str  # a file in agents/prompts/ without its extension, e.g. "qna.v3"
     tools: tuple[ToolDef, ...]
     max_steps: int  # rounds of tool calls before the worker must report its result
-    model_group: str = "agent-default"  # Tier 1; "agent-smart" only after a failed eval gate
 
 
 SPECS: dict[AgentName, AgentSpec] = {

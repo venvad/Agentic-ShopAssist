@@ -29,9 +29,9 @@ def _deployments() -> list[dict[str, Any]]:
 def test_one_model_per_entry_group_sharing_one_router() -> None:
     gateway = create_gateway(SETTINGS)
 
-    models = [gateway.chat(group) for group in ("router-fast", "agent-default", "agent-smart")]
+    models = [gateway.chat(group) for group in ("router-fast", "agent-default")]
 
-    assert [m.model for m in models] == ["router-fast", "agent-default", "agent-smart"]
+    assert [m.model for m in models] == ["router-fast", "agent-default"]
     assert len({id(m.router) for m in models}) == 1
 
 
@@ -48,14 +48,13 @@ def test_fallbacks_go_from_openai_to_claude_in_each_tier() -> None:
     assert router.settings().fallbacks == [
         {"router-fast": ["router-fast-claude"]},
         {"agent-default": ["agent-default-claude"]},
-        {"agent-smart": ["agent-smart-claude"]},
     ]
 
 
 def test_no_sampling_or_thinking_parameters_reach_claude() -> None:
     claude = [d["litellm_params"] for d in _deployments() if "claude" in d["model_name"]]
 
-    assert len(claude) == 3
+    assert len(claude) == 2
     assert all(not {"temperature", "thinking", "reasoning_effort"} & p.keys() for p in claude)
     assert create_gateway(SETTINGS).chat("agent-default")._default_params["temperature"] is None
 

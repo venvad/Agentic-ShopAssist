@@ -1,6 +1,6 @@
 # Working rules for coding agents
 
-Architectural decisions live in [`docs/decisions.md`](docs/decisions.md) and planned post-v1 work in [`docs/backlog.md`](docs/backlog.md) (the original M0–M9 build spec is archived at [`docs/archive/spec.md`](docs/archive/spec.md)).
+Architectural decisions live in [`docs/decisions.md`](docs/decisions.md) and planned post-v1 work in [`docs/backlog.md`](docs/backlog.md).
 
 ## Scope
 - Build only what the task asks for (or, for planned work, the items in `docs/backlog.md`). No extra features, flags or "future-proofing".

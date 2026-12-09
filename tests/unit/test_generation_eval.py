@@ -86,34 +86,32 @@ async def test_run_row_asks_a_follow_up_on_shown_products_and_has_the_judge_grad
         "1. Voltix Buds Pro ($49.99)\nShopper: How long does its battery last?"
     )
     assert (reply, rubric) == ("About 30 hours.", ROW.rubric)
-    assert scores(result) == {"correctness": 1.0, "completeness": 1.0, "faithfulness": 1.0}
+    assert scores(result) == {"correctness": 1.0, "faithfulness": 1.0}
 
 
-def test_a_claimless_answer_dodges_an_answerable_question_but_not_a_missing_spec() -> None:
+def test_scores_cover_only_what_applies_to_the_row() -> None:
     dodge = RowResult(ROW, "1. Voltix", "I couldn't find that detail.", [], [], False)
     abstain = RowResult(MISSING, "1. Voltix", "The listing doesn't say.", [], [], True)
     unsupported = Claim(claim="it is waterproof", supported=False)
     guess = RowResult(MISSING, "1. Voltix", "Yes, IPX7.", ["ctx"], [unsupported], False)
 
-    assert scores(dodge) == {"correctness": 0.0, "completeness": 0.0}
+    assert scores(dodge) == {"correctness": 0.0}
     assert scores(abstain) == {"correctness": 1.0}
     assert scores(guess) == {"correctness": 0.0, "faithfulness": 0.0}
     assert metrics([dodge, abstain, guess]) == {
         "correctness": 1 / 3,
-        "completeness": 0.0,
         "faithfulness": 0.0,
     }
     report = format_report([dodge, abstain, guess])
     assert "| fact | 1 | 0.000 |" in report
     assert "| missing_spec | 2 | 0.500 |" in report
-    assert "answerable questions answered without a factual claim:\n- [fact]" in report
     assert "unsupported claims:\n- Is it waterproof?\n  it is waterproof" in report
 
 
 def test_an_ungraded_rubric_is_left_out_of_correctness() -> None:
     ungraded = RowResult(ROW, "1. Voltix", "30 hours.", [], [SUPPORTED], None)
 
-    assert scores(ungraded) == {"completeness": 1.0, "faithfulness": 1.0}
+    assert scores(ungraded) == {"faithfulness": 1.0}
 
 
 def test_verdict_records_list_every_judge_verdict_with_what_a_person_needs_to_check_it() -> None:
