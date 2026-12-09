@@ -64,10 +64,11 @@ DATASET_FILES = {
     "tool_calls": DATASETS / "tool_calls.jsonl",
     "generation": DATASETS / "generation.jsonl",
     # Not in SUITES: these run only when named with --suite-filter. A default run never scores
-    # the frozen held-out sets (docs/decisions.md, held-out evals), and `turns` measures cost
-    # and latency rather than quality.
+    # the frozen held-out sets or the frozen benchmark (docs/decisions.md, held-out evals and
+    # evals v2), and `turns` measures cost and latency rather than quality.
     "routing_holdout": DATASETS / "routing_holdout.jsonl",
     "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
+    "routing_benchmark": DATASETS / "routing_benchmark.jsonl",
     "turns": DATASETS / "turns.jsonl",
 }
 # The smoke suite runs the first N rows of each dataset (None: every row).
@@ -78,6 +79,7 @@ SMOKE_ROWS: dict[str, int | None] = {
     "generation": 30,
     "routing_holdout": 60,
     "tool_calls_holdout": 45,
+    "routing_benchmark": None,
     "turns": None,
 }
 SEED_ROWS = {"retrieval": 150, "generation": 100}
@@ -194,7 +196,12 @@ async def run_routing(
     run_row = partial(routing.run_row, graph, create_judge(settings).declines)
     results, experiment_name = await run_rows(rows, run_row, routing.scores, experiment)
     return _suite_result(
-        name, routing.metrics(results), routing.format_report(results), experiment_name, len(rows)
+        name,
+        routing.metrics(results),
+        routing.format_report(results),
+        experiment_name,
+        len(rows),
+        routing.metric_rows(results),
     )
 
 
@@ -210,7 +217,14 @@ async def run_tool_calls(
     run_row = partial(tool_calls.run_row, workers)
     results, experiment_name = await run_rows(rows, run_row, tool_calls.scores, experiment)
     report = tool_calls.format_report(results)
-    return _suite_result(name, tool_calls.metrics(results), report, experiment_name, len(rows))
+    return _suite_result(
+        name,
+        tool_calls.metrics(results),
+        report,
+        experiment_name,
+        len(rows),
+        tool_calls.metric_rows(results),
+    )
 
 
 async def run_generation(
@@ -236,7 +250,12 @@ async def run_generation(
         results, experiment_name = await run_rows(rows, run_row, generation.scores, experiment)
     report = generation.format_report(results)
     return _suite_result(
-        "generation", generation.metrics(results), report, experiment_name, len(rows)
+        "generation",
+        generation.metrics(results),
+        report,
+        experiment_name,
+        len(rows),
+        generation.metric_rows(results),
     )
 
 
@@ -284,10 +303,16 @@ def _gateway(settings: Settings) -> LLMGateway:
 
 
 def _suite_result(
-    name: str, metrics: dict[str, float], report: str, experiment: str | None, rows: int
+    name: str,
+    metrics: dict[str, float],
+    report: str,
+    experiment: str | None,
+    rows: int,
+    metric_rows: dict[str, int] | None = None,
 ) -> SuiteResult:
     prefixed = {f"{name}.{metric}": value for metric, value in metrics.items()}
-    return SuiteResult(name, prefixed, f"{rows} rows\n\n{report}", experiment)
+    prefixed_rows = {f"{name}.{metric}": n for metric, n in (metric_rows or {}).items()}
+    return SuiteResult(name, prefixed, f"{rows} rows\n\n{report}", experiment, prefixed_rows)
 
 
 async def run_retrieval(
@@ -333,19 +358,21 @@ async def generate_seed(settings: Settings, kind: str, rows: int | None) -> str:
         msg = "generate-seed calls the real seed model: set OPENAI_API_KEY"
         raise MissingAPIKeyError(msg)
     count = rows or SEED_ROWS[kind]
+    dropped = 0
     async with (
         AsyncOpenAI(api_key=api_key, max_retries=OPENAI_RETRIES) as client,
         db.create_pool(settings.db) as pool,
     ):
         catalog, model = CatalogRepository(pool), settings.evals.seed_model
-        drafted: Sequence[BaseModel] = (
-            await draft_retrieval_rows(catalog, client, model, count)
-            if kind == "retrieval"
-            else await draft_generation_rows(catalog, client, model, count)
-        )
+        drafted: Sequence[BaseModel]
+        if kind == "retrieval":
+            drafted, dropped = await draft_retrieval_rows(catalog, client, model, count)
+        else:
+            drafted = await draft_generation_rows(catalog, client, model, count)
     path = DATASET_FILES[kind]
     path.write_text("".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8")
-    return json.dumps({"rows": len(drafted), "path": str(path)})
+    # `dropped`: products whose every draft gave the product away (evals/seed.py, `leak`).
+    return json.dumps({"rows": len(drafted), "dropped": dropped, "path": str(path)})
 
 
 def _product_search(service: CatalogService) -> SearchFn:

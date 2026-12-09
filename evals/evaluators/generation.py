@@ -85,6 +85,11 @@ def metrics(results: Sequence[RowResult]) -> dict[str, float]:
     return values
 
 
+def metric_rows(results: Sequence[RowResult]) -> dict[str, int]:
+    """Rows behind the pass rates; faithfulness is a mean of fractions, so it has no entry."""
+    return {"reference_hit": len(results)}
+
+
 def format_report(results: Sequence[RowResult]) -> str:
     """The metrics, then every row that missed its product or made an unsupported claim."""
     values = metrics(results)

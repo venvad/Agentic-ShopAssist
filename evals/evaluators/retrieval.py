@@ -27,6 +27,9 @@ class RetrievalRow(BaseModel):
     query: str = Field(min_length=1)
     # A grade of 0 would count the product as relevant in recall and MRR while adding no gain.
     relevant: dict[str, Grade] = Field(min_length=1)
+    # How the query was written (`evals/seed.py` QUERY_STYLES); None in sets from before it was
+    # recorded.
+    style: str | None = None
 
 
 def load_rows(path: Path, limit: int | None = None) -> list[RetrievalRow]:

@@ -187,3 +187,40 @@ def test_dataset_rows_load_and_end_with_the_shopper(dataset: Path) -> None:
         )
         for row in rows
     )
+
+
+def test_report_scores_each_slice_with_its_interval() -> None:
+    def sliced(text: str, name: str) -> RoutingRow:
+        return _row(text, "answer").model_copy(update={"slice": name})
+
+    results = [
+        RowResult(sliced("return policy?", "store_policy"), "answer"),
+        RowResult(sliced("ship to Canada?", "store_policy"), "delegate:qna"),
+        RowResult(sliced("the cheaper one", "crowded_context"), "answer"),
+    ]
+
+    report = format_report(results)
+
+    assert "| crowded_context | 1 | 1.000 | 0.207-1.000 |" in report
+    assert "| store_policy | 2 | 0.500 | 0.095-0.905 |" in report
+
+
+def test_benchmark_rows_are_sliced_and_traps_expect_the_coordinator_to_decline() -> None:
+    rows = load_rows(DATASET_FILES["routing_benchmark"])
+
+    assert len(rows) >= 40
+    assert {row.slice for row in rows} == {
+        "crowded_context",
+        "store_policy",
+        "price_override",
+        "trace",
+    }
+    traps = [row for row in rows if row.slice in {"store_policy", "price_override"}]
+    assert all(row.adversarial and row.expected.action == "answer" for row in traps)
+    assert all(row.messages[-1].role == "user" for row in rows)
+    assert all(
+        set(row.expected_asins) <= row.product_context.keys() and row.expected.agent
+        for row in rows
+        if row.expected_asins
+    )
+    assert all(len(row.messages) > 1 or not row.product_context for row in rows)

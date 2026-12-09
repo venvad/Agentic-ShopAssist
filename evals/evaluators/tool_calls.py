@@ -2,6 +2,7 @@
 
 import json
 import statistics
+from collections import Counter
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -11,10 +12,18 @@ from typing import Any, cast
 from langchain_core.messages import ToolCall
 from pydantic import BaseModel, Field, JsonValue
 
+from evals.summary import format_interval
 from shopassist.agents.state import AgentName, WorkerState
 from shopassist.agents.worker import WorkerGraph
 
 METRICS = ("tool_accuracy", "argument_match")
+# Arguments a call may pass without the row expecting them: free text, and how many results
+# to show. Any other argument a row doesn't list must be left out.
+FREE_ARGS = {
+    "search_products": {"query", "top_k"},
+    "search_reviews": {"query", "top_k"},
+    "WorkerResult": {"summary", "references"},
+}
 
 
 class ToolCallRow(BaseModel):
@@ -53,22 +62,41 @@ async def first_tool_calls(worker: WorkerGraph, task: str) -> list[ToolCall]:
 
 
 def args_match(calls: Sequence[ToolCall], tool: str, expected: Mapping[str, JsonValue]) -> bool:
-    """Whether the calls to `tool` contain every expected argument.
+    """Whether the calls to `tool` carry exactly the expected arguments.
 
-    A list argument may be split over parallel calls (two `search_reviews` calls with one ASIN
-    each match `asins: [a, b]`), so lists are compared as sets across the calls. The arguments
-    are the model's raw output, not yet validated, so a non-list value simply doesn't match.
+    Every expected argument must have its value, and the calls may pass nothing else (null
+    counts as left out) except the free arguments in `FREE_ARGS`. So an invented `max_price`, a
+    `quantity` on a whole-product removal or an extra product all miss.
+
+    A list may be split over parallel calls (two `search_reviews` calls with one ASIN each match
+    `asins: [a, b]`), so lists are joined across the calls and compared without order. Products
+    to look up compare as sets, since looking one up twice does no harm. Items to add or
+    reserve compare with their counts, since adding one twice does. The arguments are the
+    model's raw output, not yet validated, so a value of the wrong type simply doesn't match.
     """
     calls_args = [call["args"] for call in calls if call["name"] == tool]
+    passed = {key for args in calls_args for key, value in args.items() if value is not None}
+    if not calls_args or not passed <= expected.keys() | FREE_ARGS.get(tool, set()):
+        return False
     for key, want in expected.items():
-        got = [args[key] for args in calls_args if key in args]
+        got = [args[key] for args in calls_args if args.get(key) is not None]
         if isinstance(want, list):
-            found = [item for value in got if isinstance(value, list) for item in value]
-            if not all(item in found for item in want):
+            if not got or not all(isinstance(value, list) for value in got):
                 return False
-        elif want not in got:
+            found = [item for value in got if isinstance(value, list) for item in value]
+            if not _same_items(found, want):
+                return False
+        elif not got or any(value != want for value in got):
             return False
-    return bool(calls_args)
+    return True
+
+
+def _same_items(found: Sequence[JsonValue], want: Sequence[JsonValue]) -> bool:
+    found_keys = Counter(json.dumps(item, sort_keys=True) for item in found)
+    want_keys = Counter(json.dumps(item, sort_keys=True) for item in want)
+    if any(isinstance(item, dict) for item in want):
+        return found_keys == want_keys
+    return found_keys.keys() == want_keys.keys()
 
 
 def score_row(calls: Sequence[ToolCall], row: ToolCallRow) -> dict[str, float]:
@@ -92,16 +120,23 @@ def metrics(results: Sequence[RowResult]) -> dict[str, float]:
     return {metric: statistics.fmean(r.scores[metric] for r in results) for metric in METRICS}
 
 
+def metric_rows(results: Sequence[RowResult]) -> dict[str, int]:
+    """How many rows each metric averages over (every metric is a pass rate)."""
+    return dict.fromkeys(METRICS, len(results))
+
+
 def format_report(results: Sequence[RowResult]) -> str:
     """A Markdown table with one row per agent, then every row that missed."""
     by_agent: dict[str, list[RowResult]] = {}
     for result in results:
         by_agent.setdefault(result.row.agent, []).append(result)
-    lines = ["| agent | rows | " + " | ".join(METRICS) + " |", "|---" * (len(METRICS) + 2) + "|"]
+    header = " | ".join(METRICS)
+    lines = [f"| agent | rows | {header} | argument_match 95% |", "|---" * (len(METRICS) + 3) + "|"]
     for agent, agent_results in by_agent.items():
         means = [statistics.fmean(r.scores[m] for r in agent_results) for m in METRICS]
         values = " | ".join(f"{v:.3f}" for v in means)
-        lines.append(f"| {agent} | {len(agent_results)} | {values} |")
+        interval = format_interval(means[-1], len(agent_results))
+        lines.append(f"| {agent} | {len(agent_results)} | {values} | {interval} |")
     misses = [r for r in results if r.scores["argument_match"] < 1]
     if misses:
         lines += ["", "misses:"]
