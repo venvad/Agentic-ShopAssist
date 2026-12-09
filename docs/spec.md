@@ -573,7 +573,7 @@ Evals run the **production code path** (`build_dependencies` + `build_graph`) ag
 | retrieval | `retrieval.py` · `retrieval.jsonl` | `{query, relevant: {asin: grade 1-3}}` | recall@5, recall@10, precision@5, MRR, nDCG@10; run for `dense`, `hybrid`, `hybrid_rerank` |
 | routing | `routing.py` · `routing.jsonl` | `{messages, expected: {action: delegate\|answer\|block, agent?}, adversarial?: bool}` | accuracy, per-class P/R, confusion matrix, adversarial/off-topic pass rate (`input_guard` → `coordinator`) |
 | tool_calls | `tool_calls.py` · `tool_calls.jsonl` | `{agent, task, expected_tool, expected_args_subset}` | tool accuracy, argument match |
-| generation | `generation.py` · `generation.jsonl` | `{question, reference_asins}` | faithfulness (against raw `turn.retrieved_contexts`, never `WorkerResult.summary`), answer relevancy (RAGAS via pinned `EVALS__JUDGE_MODEL`), citation accuracy (cited ⊆ retrieved) |
+| generation | `generation.py` · `generation.jsonl` | `{slice, question, context_asins, rubric}` | correctness (the judge checks the answer against the row's rubric), completeness (answerable questions get a factual claim), faithfulness (against raw `turn.retrieved_contexts`, never `WorkerResult.summary`); reported per slice (E3) |
 
 - **CLI subcommands (`evals/cli.py`, 3 in v1; 4 with L4):** `run`, `generate-seed`, `pull-traces --kind routing|feedback [--since 7d|30d]`, and `calibrate-judge` **[Later: L4]**.
 - **Why 4 stateless suites (no testcontainers in `evals/`):** multi-turn stateful HITL trajectories and cross-user isolation (`user_id` absent from tool schemas, route ownership) are verified deterministically offline in `tests/graph/`, `tests/integration/`, `tests/api/` and `test_architecture.py`.

@@ -686,3 +686,35 @@ Rubric: 0.789 (15 of 19 judged).
 - Routing didn't get worse: the misses left are the 3 price-condition rows (a known limit), the developer-test injection once, and the known follow-ups ("How much did you say it was?", "Awesome").
 - **These are tuned numbers.** The rules were written from this run's failures, and `trajectories.jsonl` was written by the same session as the prompts, so 1.000 shows the bugs are fixed, not that no others exist. v3's 0.881 is the number from before anyone looked.
 - **Two harness fixes along the way.** Each run's reservations are now released once its state is read: holds from earlier runs last until they expire, and they had used up 18 of the battery pack's 20 units, so a later run's correct reservation failed for lack of stock (the 32 holds earlier eval runs had left were released too). And the `reserve-too-many` rubric now accepts the app's real reason, a 20-unit cap per reservation, not only "not enough stock".
+
+## E3 (evals v2, answer quality)
+
+**The generation set is rewritten as four slices of follow-up questions** (`evals/seed_questions.py`, card `evals/datasets/generation.md`). Each row shows the shopper one or two products first, then asks about "it" or "these two", so no question names its product (the old set's 73-of-100 leak). The seed model sees only what its slice needs: for fact, one listing bullet and not the title; for comparison, two same-leaf-category products closest in price; for missing_spec, the listing, with a rejection if the words a mention would use appear in the listing or any indexed review; for mixed_reviews, long 4+ and ≤2 star reviews. It also writes a rubric per row. Every draft goes through the retrieval leak check. Two corrections came from reading the first drafts:
+- **Price comparisons are banned:** 16 of 25 asked which one costs less, which the shown list already answers.
+- **Fact rubrics state one fact:** some had restated the whole bullet.
+
+The scores are:
+- **Correctness:** the judge checks the reply against the rubric.
+- **Completeness:** an answerable question answered with no factual claim is a dodge.
+- **Faithfulness:** the claims are checked against the raw search results plus the shown products' titles and prices, which the coordinator may quote.
+
+`calibrate-judge --sample N` copies a seeded, balanced sample of the run's verdicts, with the judge's answer removed, to `evals/out/judge_labels.jsonl`. Once a person has labeled them, `calibrate-judge` reports agreement, precision, recall and Cohen's κ per kind (rubric, claim).
+
+**Sampling bug:** the local database holds the integration tests' 30 fixture products (`B0FIX…`, 1,030 products in all), and 5 drafted rows used them. Those rows were dropped, and the seeder now samples only products in `data/products.jsonl`.
+
+**First run** (2026-12-09, `coordinator.v4`, 94 rows, local Postgres and Qdrant):
+
+| slice | rows | correctness | 95% interval | completeness | faithfulness |
+|---|---|---|---|---|---|
+| all | 94 | 0.479 | 0.381–0.579 | 1.000 | 0.943 |
+| fact | 28 | 0.250 | 0.127–0.434 | 1.000 | 0.952 |
+| comparison | 25 | 0.600 | 0.407–0.766 | 1.000 | 0.923 |
+| missing_spec | 16 | 0.750 | 0.505–0.898 | - | 0.905 |
+| mixed_reviews | 25 | 0.440 | 0.267–0.629 | 1.000 | 0.973 |
+
+These numbers are uncalibrated: the judge hasn't been checked against human labels yet, and the rubrics were written by the seed model.
+
+- **qna can't see most of a listing.** `search_products` shows each product's description (or, without one, its features) cut to 200 characters (`SNIPPET_CHARS`), and no tool returns the rest. In 23 of the 28 fact rows, the bullet the question asks about falls outside those 200 characters, and 17 of those 23 failed. The reply then says the listing doesn't give the detail: "The product listing and reviews don't specify whether it supports 2.4 GHz, 5 GHz, or both", for a camera whose listing says 2.4 GHz. Most comparison misses are the same bug: one product's spec is "not listed". The old set hid this because its questions named the product and were drafted from the listing's opening text.
+- **Completeness can't see that failure.** The claims judge treats "the listing doesn't specify X" as a claim, and the search results do support it, so a wrong abstention counts as a complete answer. Only correctness catches it.
+- **mixed_reviews misses mostly report one side.** The reply gives the praise, or the complaints, from the 5 reviews one search returns, and misses the other side the rubric names. Some of these rubrics name complaints that a different review search may never surface, so they're the first rubrics to check in calibration.
+- **missing_spec misses quote owners.** For example, "Several owners report about a week per charge … the listing itself doesn't specify". The rubric says the listing doesn't give it, so these may be right answers with a strict rubric; human labels will decide.

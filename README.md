@@ -157,7 +157,7 @@ flowchart LR
 | **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; `coordinator.v2`, before the store-policy fix; set is now spent |
 | **Tool choice** | Tool accuracy / Argument match (exact) | **1.000 / 0.976** | ≥ 0.90 / ≥ 0.90 | 84 tasks | Per-agent arg match: `qna` 0.951, `cart` 1.000, `inventory` 1.000; any unexpected argument or item fails |
 | **Tool choice (held-out)** | Argument match (3-run mean) | **0.933–0.978** | — | 45 tasks | `qna` 0.933, `cart` 0.978, `inventory` 0.933 before prompt fixes (spent) |
-| **Generation (E2E)** | Right product shown / Faithfulness | **0.970 / 0.942** | reported only | 100 synthetic questions | Faithfulness graded against raw retrieved contexts, not worker summaries; 73 of 100 questions name their product, so "right product shown" is inflated (rewritten in E3) |
+| **Answer quality (E2E)** | Correctness / Faithfulness | **0.479 / 0.943** | reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Uncalibrated judge and seed-written rubrics. Fact questions score 0.250 because qna sees only the first 200 characters of a listing (see `docs/decisions.md`, E3) |
 
 ### Cost and latency per turn
 

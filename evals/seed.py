@@ -1,10 +1,9 @@
 """`generate-seed`: draft eval rows from the catalog with the seed model (spec §13).
 
-Each row is written from one sampled product:
-- a retrieval query, which labels that product the only relevant result (grade 3). Other
-  products that would also satisfy the query count as misses, so absolute scores are a lower
-  bound, while comparisons between search modes stay fair;
-- a generation question, whose answer should show that product.
+Each retrieval row is written from one sampled product: a query, which labels that product the
+only relevant result (grade 3). Other products that would also satisfy the query count as
+misses, so absolute scores are a lower bound, while comparisons between search modes stay
+fair. The generation questions are drafted by `evals.seed_questions`.
 
 Retrieval drafts that give their product away (see `leak`) are sent back for a rewrite, and
 dropped if they still do. Rows are synthetic and need human review before they're trusted.
@@ -20,13 +19,11 @@ from dataclasses import dataclass
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 
-from evals.evaluators.generation import GenerationRow
 from evals.evaluators.retrieval import RetrievalRow
 from shopassist.domain.models import Product
 from shopassist.infra.repositories.catalog import CatalogRepository
 
 RETRIEVAL_SAMPLE_SEED = 2026
-GENERATION_SAMPLE_SEED = 2027  # a different sample, so the two sets cover more of the catalog
 CONCURRENCY = 8
 # Rotating styles mixes exact lookups, where BM25 does well, with paraphrases, where dense
 # search does, so the eval shows what each half of hybrid search contributes. Rows record
@@ -40,14 +37,6 @@ QUERY_STYLES = {
 }
 # A model-number query is meant to pick out one product, so the leak check would only reject it.
 LEAK_EXEMPT_STYLES = {"model"}
-# Spec questions are answered from the catalog, the others mostly from reviews.
-QUESTION_STYLES = {
-    "spec": "asks about one specific spec or feature",
-    "reviews": (
-        "asks what buyers say about one aspect, such as comfort, battery life or build quality"
-    ),
-    "use": "asks whether it suits a particular use",
-}
 # The first version asked for a query that made this product "the best match in the catalog",
 # and the model met that by copying the title's rarest word; other matches are fine now.
 RETRIEVAL_INSTRUCTIONS = """\
@@ -55,13 +44,6 @@ You write test queries for the product search of an online electronics shop with
 products. Given one product, write one search query that a shopper who wants this kind of
 product would type. Other products may match it too. Use 3 to 12 words of plain shopper
 language, without quotes, and don't copy the title word for word."""
-GENERATION_INSTRUCTIONS = """\
-You write test questions for the chat assistant of an online electronics shop with about 1,000
-products. Given one product, write one question a shopper would ask the assistant about it, in
-one sentence of plain shopper language. Name the product the way a shopper would (the brand and
-the kind of product, or the model), so the assistant can find it, without copying the title
-word for word. The question must be answerable from the product's details or its reviews."""
-
 # A word found in this many products or fewer all but names the product on its own (the
 # 2026-12-08 audit: half the first retrieval set had a word found in one product only).
 RARE_WORD_MAX_PRODUCTS = 3
@@ -138,19 +120,6 @@ async def draft_retrieval_rows(
     )
     rows = [RetrievalRow(query=d.text, relevant={d.asin: 3}, style=d.style) for d in drafts if d]
     return rows, len(drafts) - len(rows)
-
-
-async def draft_generation_rows(
-    catalog: CatalogRepository, client: AsyncOpenAI, model: str, count: int
-) -> list[GenerationRow]:
-    """Write a shopper's question for each of `count` sampled products (the same every run)."""
-    asins = await _sample(catalog, count, GENERATION_SAMPLE_SEED)
-    drafts = await draft(
-        await catalog.get_many(asins),
-        _openai_writer(client, model, GENERATION_INSTRUCTIONS),
-        QUESTION_STYLES,
-    )
-    return [GenerationRow(question=d.text, reference_asins=[d.asin]) for d in drafts if d]
 
 
 async def _sample(catalog: CatalogRepository, count: int, seed: int) -> list[str]:

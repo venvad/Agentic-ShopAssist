@@ -2,10 +2,14 @@
 
 python -m evals.cli run [--suite smoke|full] [--suite-filter NAME ...] [--collection-version N]
 python -m evals.cli generate-seed [--kind retrieval|generation] [--rows N]
+python -m evals.cli calibrate-judge [--sample N]
 
 `run` writes `evals/out/summary.md` and exits 1 when a metric is below its minimum in
 `evals/thresholds.yaml`. With `LANGSMITH_API_KEY` set, the model suites are also uploaded as
 LangSmith experiments. `run --suite-filter turns` measures cost and latency per kind of turn.
+`calibrate-judge --sample N` copies N of the last generation run's judge verdicts to
+`evals/out/judge_labels.jsonl` for a person to label (and the verdicts to `judge_key.jsonl`,
+which later runs leave alone); `calibrate-judge` then compares them.
 """
 
 import argparse
@@ -15,6 +19,7 @@ import sys
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -22,6 +27,7 @@ from langsmith import Client
 from openai import AsyncOpenAI
 from pydantic import BaseModel, SecretStr
 
+from evals import calibration
 from evals.evaluators import generation, routing, tool_calls, trajectories, turns
 from evals.evaluators.retrieval import (
     TOP_K,
@@ -36,7 +42,13 @@ from evals.evaluators.retrieval import (
 )
 from evals.experiments import Experiment, run_rows
 from evals.judge import create_judge
-from evals.seed import draft_generation_rows, draft_retrieval_rows
+from evals.seed import document_frequency, draft_retrieval_rows
+from evals.seed_questions import (
+    draft_questions,
+    leaf_categories,
+    openai_question_writer,
+    plan_seeds,
+)
 from evals.summary import SuiteResult, check_gates, format_summary, load_minimums
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_versions
@@ -45,6 +57,7 @@ from shopassist.agents.worker import build_worker
 from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
+from shopassist.ingestion.loaders import load_reviews
 from shopassist.llm.gateway import LLMGateway, create_gateway, prepare_litellm_import
 from shopassist.main import build_dependencies, search_providers
 from shopassist.observability.logging import configure_logging
@@ -58,6 +71,11 @@ DATASETS = EVALS / "datasets"
 THRESHOLDS = EVALS / "thresholds.yaml"
 SUMMARY = EVALS / "out" / "summary.md"
 SEARCH_QUERIES = EVALS / "out" / "search_queries.jsonl"  # the trajectories' searches, for E4
+# Every judge verdict of the last generation run, and a person's labels for a sample of them.
+JUDGE_VERDICTS = EVALS / "out" / "judge_verdicts.jsonl"
+JUDGE_LABELS = EVALS / "out" / "judge_labels.jsonl"
+# The sampled verdicts, kept apart: a later generation run rewrites JUDGE_VERDICTS.
+JUDGE_KEY = EVALS / "out" / "judge_key.jsonl"
 SUITES = ("retrieval", "routing", "tool_calls", "generation")
 DATASET_FILES = {
     "retrieval": DATASETS / "retrieval.jsonl",
@@ -98,8 +116,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "run":
             return asyncio.run(run(settings, args))
-        output = asyncio.run(generate_seed(settings, args.kind, args.rows))
-    except MissingAPIKeyError as exc:
+        if args.command == "calibrate-judge":
+            output = calibrate_judge(args.sample)
+        else:
+            output = asyncio.run(generate_seed(settings, args.kind, args.rows))
+    except (MissingAPIKeyError, CalibrationInputError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
     sys.stdout.write(output + "\n")
@@ -142,7 +163,49 @@ def _build_parser() -> argparse.ArgumentParser:
     seed_cmd = commands.add_parser("generate-seed", help="draft a dataset from the catalog")
     seed_cmd.add_argument("--kind", choices=list(SEED_ROWS), default="retrieval")
     seed_cmd.add_argument("--rows", type=_parse_positive_int, help="default: 150 or 100")
+
+    calibrate_cmd = commands.add_parser(
+        "calibrate-judge", help="compare the judge's verdicts with a person's labels"
+    )
+    calibrate_cmd.add_argument(
+        "--sample",
+        type=_parse_positive_int,
+        help="write N unlabeled verdicts to label instead of comparing",
+    )
     return parser
+
+
+class CalibrationInputError(Exception):
+    """The verdicts or labels `calibrate-judge` needs are missing or incomplete."""
+
+
+def calibrate_judge(sample: int | None) -> str:
+    """Write a labeling sample, or compare a finished one with the judge's verdicts."""
+    if sample is not None:
+        if not JUDGE_VERDICTS.exists():
+            msg = f"no {JUDGE_VERDICTS}: run --suite-filter generation first"
+            raise CalibrationInputError(msg)
+        if JUDGE_LABELS.exists():
+            msg = f"{JUDGE_LABELS} exists; move it away to draw a new sample"
+            raise CalibrationInputError(msg)
+        records = _read_jsonl(JUDGE_VERDICTS)
+        items = calibration.sample_items(records, sample)
+        sampled = {item["id"] for item in items}
+        key = [r for r in records if r["id"] in sampled]
+        JUDGE_KEY.write_text("".join(json.dumps(r) + "\n" for r in key), encoding="utf-8")
+        JUDGE_LABELS.write_text("".join(json.dumps(i) + "\n" for i in items), encoding="utf-8")
+        return f"wrote {len(items)} items to {JUDGE_LABELS}: set each `human` to true or false"
+    if not JUDGE_LABELS.exists() or not JUDGE_KEY.exists():
+        msg = f"no {JUDGE_LABELS}: draw a sample with --sample N and label it first"
+        raise CalibrationInputError(msg)
+    try:
+        return calibration.format_report(_read_jsonl(JUDGE_KEY), _read_jsonl(JUDGE_LABELS))
+    except ValueError as exc:
+        raise CalibrationInputError(str(exc)) from exc
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
 def _parse_positive_int(value: str) -> int:
@@ -252,8 +315,11 @@ async def run_generation(
         def new_context() -> RequestContext:
             return deps.request_context(EVAL_USER, uuid4())
 
-        run_row = partial(generation.run_row, graph, new_context, judge.claims)
+        run_row = partial(generation.run_row, graph, new_context, judge.claims, judge.meets_rubric)
         results, experiment_name = await run_rows(rows, run_row, generation.scores, experiment)
+    records = generation.verdict_records(results)
+    JUDGE_VERDICTS.parent.mkdir(exist_ok=True)
+    JUDGE_VERDICTS.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     report = generation.format_report(results)
     return _suite_result(
         "generation",
@@ -432,11 +498,26 @@ async def generate_seed(settings: Settings, kind: str, rows: int | None) -> str:
         if kind == "retrieval":
             drafted, dropped = await draft_retrieval_rows(catalog, client, model, count)
         else:
-            drafted = await draft_generation_rows(catalog, client, model, count)
+            drafted, dropped = await _draft_generation_rows(settings, catalog, client, count)
     path = DATASET_FILES[kind]
     path.write_text("".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8")
-    # `dropped`: products whose every draft gave the product away (evals/seed.py, `leak`).
+    # `dropped`: rows whose every draft failed its checks (evals/seed.py and seed_questions.py).
     return json.dumps({"rows": len(drafted), "dropped": dropped, "path": str(path)})
+
+
+async def _draft_generation_rows(
+    settings: Settings, catalog: CatalogRepository, client: AsyncOpenAI, count: int
+) -> tuple[list[generation.GenerationRow], int]:
+    """The answer-quality questions, from the catalog and the same reviews the index holds."""
+    products = await catalog.get_many(await catalog.list_asins())
+    reviews = load_reviews(
+        Path(settings.data.reviews_path), settings.ingest.max_reviews_per_product
+    ).by_product
+    seeds = plan_seeds(products, reviews, leaf_categories(Path(settings.data.products_path)), count)
+    write = openai_question_writer(client, settings.evals.seed_model)
+    drafts = await draft_questions(seeds, write, document_frequency(products.values()))
+    rows = [row for row in drafts if row is not None]
+    return rows, len(drafts) - len(rows)
 
 
 def _product_search(service: CatalogService) -> SearchFn:
