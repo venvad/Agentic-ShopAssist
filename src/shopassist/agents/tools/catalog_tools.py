@@ -1,4 +1,4 @@
-"""Product and review search, and full listings by ASIN (spec §10.5).
+"""Product and review search, and full listings by ASIN.
 
 Docstrings and field descriptions are prompts.
 """

@@ -1,4 +1,4 @@
-"""The worker subgraph every agent runs, configured by its `AgentSpec` (spec §10.1, §10.3).
+"""The worker subgraph every agent runs, configured by its `AgentSpec`.
 
 START → worker_llm ─(WorkerResult, plain text or refusal)→ END
              └─(tool calls)→ approval_gate → execute_tools ─→ worker_llm  (under max_steps)
@@ -167,7 +167,7 @@ def _total_tokens(reply: AIMessage) -> int:
 
 def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult | None:
     """The worker's result if this reply ends the run, or None if it asks for tools."""
-    # A provider safety refusal is a final answer, not an error to retry (spec §9).
+    # A provider safety refusal is a final answer, not an error to retry.
     if reply.response_metadata.get("finish_reason") == "content_filter":
         return WorkerResult(status="failed", summary="declined")
     for call in reply.tool_calls:

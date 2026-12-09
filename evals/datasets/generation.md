@@ -12,7 +12,7 @@
   - mixed_reviews: up to three long reviews of 4+ stars and three of 2 or fewer. The rubric: report both the praise and the complaints about one aspect.
   
   Every draft also goes through the retrieval leak check (`evals.seed.leak`: a word only 3 or fewer products have, or mostly title words). A rejected draft goes back with the reason, twice at most.
-- **What it measures:** correctness (the judge, `EVALS__JUDGE_MODEL`, checks the reply against the rubric), completeness (an answerable question answered with no factual claim is a dodge; missing_spec is exempt) and faithfulness (the share of claims supported by the turn's raw search results or the shown products' titles and prices). Reported per slice, not gated until the judge is calibrated (`calibrate-judge`).
+- **What it measures:** correctness (the judge, `EVALS__JUDGE_MODEL`, checks the reply against the rubric), completeness (an answerable question answered with no factual claim is a dodge; missing_spec is exempt) and faithfulness (the share of claims supported by the turn's raw search results or the shown products' titles and prices). Reported per slice, not gated until the judge is calibrated (`calibrate-judge`; `docs/backlog.md`, L4).
 - **Known limitations:** the writer also writes the rubric, so a wrong rubric scores a right answer as wrong. The missing_spec check matches words, so a listing that gives the detail in other words slips through. The rows are a seeded sample and the same every run.
 - **Contents:** questions, rubrics and product IDs. A rubric may restate one listing detail (fact, comparison); no review text is copied.
 - **Review status:** needs human review, rubrics first.

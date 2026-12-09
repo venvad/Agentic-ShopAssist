@@ -1,4 +1,4 @@
--- Role and schema bootstrap (docs/spec.md §6.2). Run once per database as a superuser
+-- Role and schema bootstrap. Run once per database as a superuser
 -- (rds_superuser on RDS), before any Alembic migration: compose mounts it as an init script,
 -- the integration tests run it on their container, and docs/ops.md runs it on RDS.
 --

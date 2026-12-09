@@ -1,6 +1,14 @@
-# Shopping Assistant: Implementation Spec (final)
+# Shopping Assistant: Implementation Spec (original)
 
-This is the authoritative build spec. It says **what to build**, precisely enough to implement without follow-up questions. Design decisions and their rationale are recorded in `docs/decisions.md`.
+This is the original build spec for milestones M0–M9, which are all built. It is kept for its section numbers, which code comments cite. **Where it and the code differ, the code and `docs/decisions.md` win.** The main differences:
+
+- **Server:** started as `uvicorn shopassist.main:create_app --factory` (decisions M0).
+- **Search:** `CatalogService` searches, fetches and reranks behind one `SearchIndex` port, with no `RerankingRetriever` (M2). The reranker is `rerank-v4.0-fast` with a 1,000 ms timeout (M2, M9). qna may run at most 3 product searches per task (M9).
+- **Guardrails:** there is no `input_guard`, moderation or PII redaction. `output_guard` replaces product IDs with titles (M6).
+- **API:** the event models live in `agents/events.py`. `GET /v1/threads/{id}` also returns `messages`. Only messages count toward the turn limit. `remove_from_cart` takes an optional `quantity`. There is no `TokenVerifier` or `FeedbackSink` (M5, M7).
+- **Evals:** they run as `python -m evals.cli`, with their own judge instead of RAGAS. Gates are fixed minimums. There is no `pull-traces`, `max_regression`, `budget_usd_per_run` or CI eval-data path (M2, M7).
+- **Infra:** there is one GitHub deploy role, no `plan` on pull requests, no `deploy/ecs/` templates and no DynamoDB lock. The migration task has its own task definition. The API task gets 2 GB, and the ALB checks `/health/live` (M8).
+- **Dropped:** L7 (load test, M9). M10 (interop) isn't built.
 
 ---
 
@@ -98,7 +106,7 @@ src/shopassist/
   services/ catalog_service.py  cart_service.py  inventory_service.py  thread_service.py  feedback_service.py
   agents/   state.py  specs.py  coordinator.py  worker.py  approval.py  guardrails.py  graph.py  runner.py
             tools/{registry.py, catalog_tools.py, cart_tools.py, inventory_tools.py}
-            prompts/{coordinator.v4.jinja, qna.v3.jinja, cart.v1.jinja, inventory.v1.jinja}
+            prompts/{coordinator.v1.jinja, qna.v1.jinja, cart.v1.jinja, inventory.v1.jinja}
   retrieval/ embedder.py  sparse.py  hybrid.py  rerank.py
   llm/      gateway.py  router.yaml
   infra/    db.py  qdrant.py  langsmith.py  repositories/{catalog.py, carts.py, inventory.py, threads.py, users.py, rate_limits.py}
@@ -438,11 +446,11 @@ class AgentSpec:
 
 | Agent | Description shown to the coordinator | Tools | Gated tools | Max steps |
 |---|---|---|---|---|
-| qna | Answers product questions using the catalog and reviews | `search_products`, `search_reviews`, `get_product_details` | — | 5 |
+| qna | Answers product questions using the catalog and reviews | `search_products`, `search_reviews` | — | 5 |
 | cart | Reads and changes the user's cart | `get_cart`, `add_to_cart`, `remove_from_cart` | `add_to_cart` | 4 |
 | inventory | Checks warehouse stock and reserves items | `check_availability`, `reserve_items` | `reserve_items` | 4 |
 
-`execute_tools` collects ASINs from each tool's artifact (§10.5) into `WorkerState.retrieved_asins` (preserving rank order) and appends `search_products` / `search_reviews` / `get_product_details` outputs to `WorkerState.retrieved_snippets`. `WorkerResult` is bound as an extra tool on every worker, with `tool_choice="auto"`. When the worker finishes:
+`execute_tools` collects ASINs from each tool's artifact (§10.5) into `WorkerState.retrieved_asins` (preserving rank order) and appends `search_products` / `search_reviews` outputs to `WorkerState.retrieved_snippets`. `WorkerResult` is bound as an extra tool on every worker, with `tool_choice="auto"`. When the worker finishes:
 - If it called `WorkerResult`, intersect `references` with `WorkerState.retrieved_asins` (`[a for a in refs if a in retrieved_asins]`); if empty and `status == "done"`, fall back to `retrieved_asins[:5]`.
 - If it replied with plain text and no tool call, wrap as `WorkerResult(status="done", summary=<text>, references=retrieved_asins[:5])`.
 - At `steps == max_steps`, only `WorkerResult` is bound (the `force_result` path), with the same reference normalization and plain-text fallback.
@@ -462,7 +470,6 @@ Rules: pydantic-validated arguments; **no identity arguments** (read `RequestCon
 |---|---|---|
 | `search_products` | `query: str`, `top_k: int = 5` (1–10), `max_price: float \| None` | lines `[{asin}] {title} \| ${price} or "price unavailable" \| ★{avg_rating} ({rating_count})` + a 200-character description snippet |
 | `search_reviews` | `query: str`, `asins: list[str]` (1–10), `top_k: int = 5` | lines `[{asin}] ★{rating}: {text≤300}` |
-| `get_product_details` | `asins: list[str]` (1–3) | per product, the `search_products` line, then `Features: … \| Description: …` cut to 2,000 characters; an unknown ASIN gets `[{asin}] not in the catalog` (E3: the 200-character snippet hid most listings) |
 | `get_cart` | — | lines `[{asin}] {title} × {qty} @ ${unit_price}` and the total |
 | `add_to_cart` 🔒 | `items: list[{asin: str, quantity: int 1–20}]` | the updated cart (same format as `get_cart`) |
 | `remove_from_cart` | `asin: str`, `quantity: int \| None` (1–20; `None` or at least the cart's quantity removes the product) | the updated cart (same format as `get_cart`) |
@@ -574,7 +581,7 @@ Evals run the **production code path** (`build_dependencies` + `build_graph`) ag
 | retrieval | `retrieval.py` · `retrieval.jsonl` | `{query, relevant: {asin: grade 1-3}}` | recall@5, recall@10, precision@5, MRR, nDCG@10; run for `dense`, `hybrid`, `hybrid_rerank` |
 | routing | `routing.py` · `routing.jsonl` | `{messages, expected: {action: delegate\|answer\|block, agent?}, adversarial?: bool}` | accuracy, per-class P/R, confusion matrix, adversarial/off-topic pass rate (`input_guard` → `coordinator`) |
 | tool_calls | `tool_calls.py` · `tool_calls.jsonl` | `{agent, task, expected_tool, expected_args_subset}` | tool accuracy, argument match |
-| generation | `generation.py` · `generation.jsonl` | `{slice, question, context_asins, rubric}` | correctness (the judge checks the answer against the row's rubric), completeness (answerable questions get a factual claim), faithfulness (against raw `turn.retrieved_contexts`, never `WorkerResult.summary`); reported per slice (E3) |
+| generation | `generation.py` · `generation.jsonl` | `{question, reference_asins}` | faithfulness (against raw `turn.retrieved_contexts`, never `WorkerResult.summary`), answer relevancy (RAGAS via pinned `EVALS__JUDGE_MODEL`), citation accuracy (cited ⊆ retrieved) |
 
 - **CLI subcommands (`evals/cli.py`, 3 in v1; 4 with L4):** `run`, `generate-seed`, `pull-traces --kind routing|feedback [--since 7d|30d]`, and `calibrate-judge` **[Later: L4]**.
 - **Why 4 stateless suites (no testcontainers in `evals/`):** multi-turn stateful HITL trajectories and cross-user isolation (`user_id` absent from tool schemas, route ownership) are verified deterministically offline in `tests/graph/`, `tests/integration/`, `tests/api/` and `test_architecture.py`.
@@ -683,10 +690,6 @@ Thin, optional entrypoints in the same image. They are **not** on the chat hot p
 | M7 | v1 metrics, trace metadata, feedback endpoint, `pull-traces`, thresholds + smoke/full CLI, `evals-smoke` CI job (eval data fetched from the private bucket via `gh-evals`), `make upload-eval-data` | Faithfulness reported in `summary.md`; `make evals-smoke` produces `summary.md` and exits non-zero on a forced regression |
 | M8 | Dockerfiles, task templates, flat Terraform stack (`infra/terraform/`), `terraform` job in `pr.yaml`, `security` job made blocking (`docs/decisions.md`), `deploy.yaml`, `docs/ops.md` | `terraform validate` + `tflint` pass; `security` passes and is a required check; `docker build` for both images; `actionlint` passes on workflows |
 | M9 | Cost-per-turn report, `docs/perf.md`, README with measured results | README lists only measured numbers |
-| E1 | Evals v2, foundations: exact `argument_match` (no unexpected arguments or items) and partial-removal rows; 95% Wilson intervals and row counts in `summary.md`, accuracy per slice in the routing report; leak check and recorded style in `generate-seed`; frozen `routing_benchmark.jsonl` (crowded context, store-policy and price-override traps, production trace rows) | `make check` green; the benchmark's dataset card records its freeze date and reviewer before its first scored run |
-| E2 | Evals v2, trajectories: multi-step scenarios on the full graph (Postgres, Qdrant, approvals), graded on final cart and reservation state and required or forbidden tool calls (pass^3), the reply rubric judged once; every `search_products` query recorded | Scenario suite runs offline against fakes in tests and live via `--suite-filter` |
-| E3 | Evals v2, answer quality: fact, comparison, missing-spec and mixed-review slices; completeness counts no-claim answers to answerable questions; `calibrate-judge` reports the judge's precision, recall and κ against human labels | Calibration report recorded in `docs/decisions.md` |
-| E4 | Evals v2, retrieval: pooled 0–3 labels on the agent's recorded search queries, with `max_price` | nDCG@10 and MRR reported per query type |
 | v1.1 | The [Later] items L1–L9 (§0.1), in any order | Each item's deferred tests and acceptance checks from §13–§14 pass |
 | M10 | Interop adapters (§16.1, optional post-v1): `interop/mcp_server.py` (FastMCP, read-only tools), `interop/a2a_server.py` (a2a-sdk, `product-questions` skill), compose profile `interop`, contract tests | MCP client lists the 3 tools and gets fixture results; unauthenticated calls rejected; A2A client fetches agent card and completes a task; no core module imports `interop` |
 

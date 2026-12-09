@@ -1,14 +1,14 @@
 # Working rules for coding agents
 
-The build spec is [`docs/spec.md`](docs/spec.md). Decisions not covered by the spec are recorded in [`docs/decisions.md`](docs/decisions.md).
+Architectural decisions live in [`docs/decisions.md`](docs/decisions.md) and planned post-v1 work in [`docs/backlog.md`](docs/backlog.md) (the original M0–M9 build spec is archived at [`docs/archive/spec.md`](docs/archive/spec.md)).
 
 ## Scope
-- Build only what the current milestone in `docs/spec.md` §17 lists. No extra features, flags or "future-proofing".
-- Where the spec is silent, choose the simplest option that meets its contracts and record it in `docs/decisions.md`.
-- Run `make check` before calling a milestone done. All tests run offline, with no API keys.
+- Build only what the task asks for (or, for planned work, the items in `docs/backlog.md`). No extra features, flags or "future-proofing".
+- Record non-obvious architectural tradeoffs in `docs/decisions.md`.
+- Run `make check` before calling a change done. All tests run offline, with no API keys.
 
 ## Code
-- Respect the import rules in `docs/spec.md` §3; `lint-imports` enforces them.
+- Respect the layer import rules in `pyproject.toml` (`[tool.importlinter]`); `lint-imports` enforces them.
 - No new abstraction (class, `Protocol`, factory) unless there are two real implementations or a test fake needs it. Prefer a plain function.
 - Rule of three: duplicate code twice before extracting a helper.
 - No `utils.py`, `helpers.py`, `common.py`, `misc.py`, `base.py`, no `abc.ABC`, no inheritance deeper than one level.
@@ -18,6 +18,6 @@ The build spec is [`docs/spec.md`](docs/spec.md). Decisions not covered by the s
 - No side effects at import time: clients are created in the FastAPI lifespan, env vars are read only in `config.py`.
 
 ## Changes
-- One milestone per branch and pull request; keep pull requests reviewable.
+- One change per branch and pull request; keep pull requests reviewable.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
 - Never commit secrets or real dataset content (`data/`, eval snapshots); see `.gitignore`.

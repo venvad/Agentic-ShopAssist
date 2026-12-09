@@ -1,4 +1,4 @@
-"""Evaluation command line (spec §13): a composition root, like the `shopassist` CLI.
+"""Evaluation command line: a composition root, like the `shopassist` CLI.
 
 python -m evals.cli run [--suite smoke|full] [--suite-filter NAME ...] [--collection-version N]
 python -m evals.cli generate-seed [--kind retrieval|generation] [--rows N]

@@ -1,4 +1,4 @@
-"""Sign-in and bearer tokens: app-issued HS256 JWTs for demo users (spec §11)."""
+"""Sign-in and bearer tokens: app-issued HS256 JWTs for demo users."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta

@@ -1,4 +1,4 @@
-"""`inventory.warehouses`, `inventory.stock` and `inventory.reservations` (spec §6.3)."""
+"""`inventory.warehouses`, `inventory.stock` and `inventory.reservations`."""
 
 from collections.abc import Sequence
 from datetime import timedelta

@@ -1,4 +1,4 @@
-"""The coordinator: delegates the shopper's request to agents, then answers (spec §10.4)."""
+"""The coordinator: delegates the shopper's request to agents, then answers."""
 
 from importlib.resources import files
 
@@ -58,7 +58,7 @@ class Coordinator:
             strategy="last",
             start_on="human",
         )
-        # Keep the latest message even if it alone exceeds history_tokens (spec §10.2).
+        # Keep the latest message even if it alone exceeds history_tokens.
         messages = [
             self._system,
             SystemMessage(_render_products(state)),
@@ -67,7 +67,7 @@ class Coordinator:
         ]
         model = self._model if must_answer else self._model_with_delegate
         reply = await call_model(model, messages)
-        # A provider safety refusal is a final answer, not an error to retry (spec §9).
+        # A provider safety refusal is a final answer, not an error to retry.
         refused = reply.response_metadata.get("finish_reason") == "content_filter"
         delegate = None if (must_answer or refused) else _first_delegate(reply)
         if delegate:

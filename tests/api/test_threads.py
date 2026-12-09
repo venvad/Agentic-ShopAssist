@@ -1,4 +1,4 @@
-"""Threads, the message stream, ownership, the run lease and turn limits (spec §11, §14)."""
+"""Threads, the message stream, ownership, the run lease and turn limits."""
 
 import asyncio
 import json

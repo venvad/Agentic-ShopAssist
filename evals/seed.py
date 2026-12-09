@@ -1,4 +1,4 @@
-"""`generate-seed`: draft eval rows from the catalog with the seed model (spec §13).
+"""`generate-seed`: draft eval rows from the catalog with the seed model.
 
 Each retrieval row is written from one sampled product: a query, which labels that product the
 only relevant result (grade 3). Other products that would also satisfy the query count as

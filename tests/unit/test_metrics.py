@@ -1,4 +1,4 @@
-"""EMF metric lines, and the LiteLLM callback that writes the LLM metrics (spec §12)."""
+"""EMF metric lines, and the LiteLLM callback that writes the LLM metrics."""
 
 import json
 from typing import Any

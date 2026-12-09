@@ -1,4 +1,4 @@
-"""Warehouse stock and reservations (spec §6.3)."""
+"""Warehouse stock and reservations."""
 
 from collections.abc import Sequence
 from datetime import timedelta

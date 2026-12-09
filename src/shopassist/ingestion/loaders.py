@@ -1,4 +1,4 @@
-"""Read and validate the products and reviews JSONL files (spec §6.1).
+"""Read and validate the products and reviews JSONL files.
 
 Bad rows are counted by reason in the result's `rejected` and skipped; they never stop a run.
 A reason is `<pydantic error type>:<field>`, for example `missing:title`.

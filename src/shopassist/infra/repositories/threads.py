@@ -1,4 +1,4 @@
-"""`app.threads`: conversation ownership and the fenced run lease (spec §11)."""
+"""`app.threads`: conversation ownership and the fenced run lease."""
 
 from datetime import timedelta
 from typing import Any

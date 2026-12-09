@@ -1,4 +1,4 @@
-"""Stock and reservation tools (spec §10.5). Docstrings and field descriptions are prompts."""
+"""Stock and reservation tools. Docstrings and field descriptions are prompts."""
 
 from datetime import UTC
 from typing import Annotated

@@ -1,4 +1,4 @@
-"""Threads, users and rate limits in Postgres, as the `app` role (spec §6.2, §11)."""
+"""Threads, users and rate limits in Postgres, as the `app` role."""
 
 from datetime import timedelta
 from uuid import uuid4

@@ -1,4 +1,4 @@
-"""Ingestion runs (spec §7): catalog rows into Postgres, embeddings into versioned collections."""
+"""Ingestion runs: catalog rows into Postgres, embeddings into versioned collections."""
 
 import asyncio
 import time

@@ -1,0 +1,28 @@
+# Backlog (post-v1)
+
+Planned v1.1 items deferred from the original build ([`docs/archive/spec.md`](archive/spec.md) §0.1), plus the optional interop milestone. Nothing here is built yet.
+
+## v1.1 items
+
+| Item | Planned scope | Current v1 behavior |
+|---|---|---|
+| **L1. Token streaming** | Stream coordinator tokens (`answer.delta`, `answer.retracted`), `PreambleGuard` (40-char buffer), and `StreamingRedactor`. | Progress events stream live, then `output_guard` runs once and `answer.completed` delivers the final answer. |
+| **L2. Per-IP login limiting** | `TRUSTED_PROXY_CIDRS`, rightmost untrusted `X-Forwarded-For` parsing, UI header forwarding. | `/v1/auth/token` rate-limits per `username` only (10/min in-memory LRU). |
+| **L3. Ingestion change detection** | Fetch existing Qdrant `content_hash` payloads and skip re-embedding unchanged points on `--version N` re-runs. | Re-runs re-embed accepted rows and upsert by deterministic point ID (no duplicates); Postgres `catalog.products` skips unchanged hashes. |
+| **L4. Judge calibration gate** | `calibrate-judge` subcommand, human-labeled calibration set (Cohen's κ ≥ 0.65), then gate PRs on faithfulness. | `calibrate-judge` is built and the first 50 verdicts await human labels; correctness and faithfulness are reported in `summary.md` but not gated. |
+| **L5. Nightly & forced-fallback evals** | Scheduled full eval workflow and routing/tool-calls runs with the Claude fallback group forced. | PR smoke runs `routing` and `tool_calls`; `make evals-full` is run manually. |
+| **L6. Full metrics & alarms set** | Emit remaining latency/error/guardrail/approval/SSE EMF metrics and alarms (turn p95, fallback rate, `llm_unavailable`, unhealthy hosts). | Emits `turn.duration_ms`, `turn.outcome`, `llm.cost_usd`, `llm.fallback`; alarms on 5xx > 2% and daily LLM cost. |
+| **L8. ECS autoscaling** | CPU / ALB-request-per-target scaling on `ecs.tf` (also switch Service Connect to HTTP mode with `per_request_timeout_seconds = 0` before scaling API > 1 task). | Fixed `var.desired_count`. |
+| **L9. Cookie-backed UI login** | Persist the JWT across browser reloads via a cookie component (clearing on sign-out or `401`). | Token lives only in `st.session_state`; reloads require re-signing in (`?thread=` restores messages and pending approvals). |
+
+*(L7, the `LLM__FAKE=true` k6 load test, was dropped rather than deferred; see [`decisions.md`](decisions.md#infrastructure--operations).)*
+
+## Evals v2, E4: retrieval on the agent's own queries
+
+E1–E3 are built (see [`decisions.md`](decisions.md#evals--observability)). E4 would replace `retrieval.jsonl`, whose queries give their answers away, with the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`), labelled with pooled 0–3 grades and reported as nDCG@10 and MRR per query type. Until then, retrieval scores aren't quoted.
+
+## Optional: Interop adapters (M10)
+
+Standalone, off-hot-path entrypoints in `src/shopassist/interop/` (not deployed to ECS in v1, run locally via a Compose `interop` profile):
+- **MCP server** (`fastmcp`, streamable HTTP, port 8100): read-only tools (`search_products`, `search_reviews`, `check_availability`) reusing service methods and JWT auth.
+- **A2A server** (`a2a-sdk`, port 8200): agent card (`/.well-known/agent-card.json`) exposing a `product-questions` skill backed by the `qna` worker subgraph, with JWT auth.

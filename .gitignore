@@ -17,7 +17,7 @@ build/
 .env.*
 !.env.example
 
-# Real dataset content is never committed (see docs/spec.md §6.1); any data/ folder, at any depth
+# Real dataset content is never committed; any data/ folder, at any depth
 data/
 evals/inbox/
 catalog_snapshot.jsonl

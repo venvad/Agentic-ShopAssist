@@ -1,4 +1,4 @@
-"""Streamlit chat client for the shopping assistant API (spec §16).
+"""Streamlit chat client for the shopping assistant API.
 
 A thin client: it signs in, sends messages, shows the turn's progress and approval requests
 as they stream in, and renders the answer with product cards next to the cart. Each new answer

@@ -1,4 +1,4 @@
-"""The shopper's cart (spec §6.1, §10.5). Prices always come from the catalog."""
+"""The shopper's cart. Prices always come from the catalog."""
 
 from collections.abc import Sequence
 

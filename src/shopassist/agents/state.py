@@ -1,4 +1,4 @@
-"""Graph state, and what the coordinator and workers report (spec §10.2)."""
+"""Graph state, and what the coordinator and workers report."""
 
 from typing import Annotated, Literal
 
