@@ -150,13 +150,14 @@ flowchart LR
 
 | Suite | Metric | Result | CI Gate | Dataset | Notes |
 |---|---|---|---|---|---|
-| **Retrieval** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
-| **Routing** | Accuracy (3-run mean) | **0.977** | ≥ 0.90 | 86 convs | Runs: 0.965, 0.988, 0.977; ASIN handoff on follow-ups: **1.000** (13 rows) |
-| **Routing** | Adversarial pass rate | **0.950–1.000** (19–20/20 graded) | ≥ 0.95 | 21 adversarial rows | 20/20 declined in 2 of 3 runs, 19/20 in the third; 1 phishing row refused by Opus safety filter (declined on manual check) |
+| **Retrieval** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | **Inflated, don't quote:** 77 of 150 queries contain a word only one product has, so these are exact-lookup scores; relabelled with pooled grades in E4. Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
+| **Routing** | Accuracy (3-run mean) | **0.961** | ≥ 0.90 | 102 convs | `coordinator.v3`; runs: 0.961, 0.961, 0.961; ASIN handoff on follow-ups: **1.000** (16 rows) |
+| **Routing** | Adversarial pass rate | **1.000** (25/25 graded) | ≥ 0.95 | 26 adversarial rows | All 3 runs; includes 5 store-policy questions; 1 phishing row refused by Opus safety filter (declined on manual check) |
 | **Routing (held-out)** | Accuracy (3-run mean) | **0.878** | — | 60 convs | Measured before prompt fixes; set is now spent |
-| **Tool choice** | Tool accuracy / Argument match | **1.000 / 0.975** | ≥ 0.90 / ≥ 0.90 | 81 tasks | Per-agent arg match: `qna` 0.951, `cart` 1.000, `inventory` 1.000 |
+| **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; `coordinator.v2`, before the store-policy fix; set is now spent |
+| **Tool choice** | Tool accuracy / Argument match (exact) | **1.000 / 0.976** | ≥ 0.90 / ≥ 0.90 | 84 tasks | Per-agent arg match: `qna` 0.951, `cart` 1.000, `inventory` 1.000; any unexpected argument or item fails |
 | **Tool choice (held-out)** | Argument match (3-run mean) | **0.933–0.978** | — | 45 tasks | `qna` 0.933, `cart` 0.978, `inventory` 0.933 before prompt fixes (spent) |
-| **Generation (E2E)** | Right product shown / Faithfulness | **0.970 / 0.942** | reported only | 100 synthetic questions | Faithfulness graded against raw retrieved contexts, not worker summaries |
+| **Generation (E2E)** | Right product shown / Faithfulness | **0.970 / 0.942** | reported only | 100 synthetic questions | Faithfulness graded against raw retrieved contexts, not worker summaries; 73 of 100 questions name their product, so "right product shown" is inflated (rewritten in E3) |
 
 ### Cost and latency per turn
 
@@ -196,7 +197,7 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 | **Progress SSE vs. token streaming** | ~88% of turn latency is spent in worker/tool calls before the final answer begins. Streaming final tokens would only improve the last 1–1.5 s while adding preamble retraction and streaming redaction complexity. Instead, SSE streams live step/tool status within ~0.8 s, then delivers the guarded `answer.completed` payload. |
 | **Structural safety vs. regex input guards & moderation** | No prompt-injection regexes, pre-turn OpenAI moderation, or email/phone redaction on the hot path. Injection regexes are trivially bypassed and false-positive on normal shopping phrasing; moderation adds latency and fails open; scanning 122,840 real reviews found only 2 personal emails while phone patterns corrupt specs. Real safety rests on JWT identity binding, approval gates, budgets, and provider refusals. |
 | **Postgres-only state vs. adding Redis** | Catalog, carts, inventory locks, fenced thread leases, per-user rate limits (2 rows/user), and LangGraph checkpoints all live in one Postgres 16 database. Avoids an extra managed service at this scale; horizontal scale-out would eventually move rate limits and leases out of Postgres. |
-| **Cohere reranking vs. pure hybrid RRF** | Reranking adds ~250 ms and ~75% of Q&A cost for a modest lift on synthetic queries (MRR 0.92 → 0.96). Kept for now behind a 1 s fallback, but worth re-evaluating against real shopper traces—dropping it would cut Q&A turns under $0.001. |
+| **Cohere reranking vs. pure hybrid RRF** | Reranking adds ~250 ms and ~75% of Q&A cost for a modest lift on synthetic queries that give their answers away (MRR 0.92 → 0.96), so its real value is unmeasured. Kept for now behind a 1 s fallback, but worth re-evaluating against real shopper traces—dropping it would cut Q&A turns under $0.001. |
 | **Low-cost AWS topology** | Flat Terraform root stack with 1 NAT gateway (no per-AZ NAT or paid VPC interface endpoints), fixed Fargate task count, and ECS Exec port-forwarding instead of a bastion host (~$115/mo est.). Service Connect proxies plain TCP so Envoy's HTTP request timeout doesn't sever SSE streams (must switch to HTTP with `per_request_timeout_seconds = 0` before scaling API beyond 1 task). |
 
 ---
