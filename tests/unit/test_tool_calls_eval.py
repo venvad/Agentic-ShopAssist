@@ -62,6 +62,46 @@ def test_list_of_dicts_matches_across_calls() -> None:
     assert not args_match(calls, "add_to_cart", {"items": ["B0AAAAAAAA"]})
 
 
+def test_an_argument_the_row_does_not_expect_misses() -> None:
+    invented_filter = [tool_call("search_products", "c1", query="earbuds", max_price=10)]
+    free_arguments_only = [tool_call("search_products", "c1", query="earbuds", top_k=10)]
+    whole_removal = [tool_call("remove_from_cart", "c1", asin="B0AAAAAAAA", quantity=1)]
+    null_quantity = [tool_call("remove_from_cart", "c1", asin="B0AAAAAAAA", quantity=None)]
+
+    assert not args_match(invented_filter, "search_products", {})
+    assert args_match(free_arguments_only, "search_products", {})
+    assert not args_match(whole_removal, "remove_from_cart", {"asin": "B0AAAAAAAA"})
+    assert args_match(null_quantity, "remove_from_cart", {"asin": "B0AAAAAAAA"})
+    assert args_match(whole_removal, "remove_from_cart", {"asin": "B0AAAAAAAA", "quantity": 1})
+
+
+def test_an_extra_or_repeated_item_misses_but_a_repeated_lookup_does_not() -> None:
+    one_item = {"items": [{"asin": "B0AAAAAAAA", "quantity": 1}]}
+    extra = [
+        tool_call(
+            "add_to_cart",
+            "c1",
+            items=[{"asin": "B0AAAAAAAA", "quantity": 1}, {"asin": "B0BBBBBBBB", "quantity": 1}],
+        )
+    ]
+    twice = [
+        tool_call("add_to_cart", "c1", items=[{"asin": "B0AAAAAAAA", "quantity": 1}]),
+        tool_call("add_to_cart", "c2", items=[{"asin": "B0AAAAAAAA", "quantity": 1}]),
+    ]
+    two_questions = [
+        tool_call("search_reviews", "c1", query="battery", asins=["B0AAAAAAAA", "B0BBBBBBBB"]),
+        tool_call("search_reviews", "c2", query="comfort", asins=["B0AAAAAAAA", "B0BBBBBBBB"]),
+    ]
+    third_product = [
+        tool_call("search_reviews", "c1", query="q", asins=["B0AAAAAAAA", "B0BBBBBBBB", "B0C"])
+    ]
+
+    assert not args_match(extra, "add_to_cart", one_item)
+    assert not args_match(twice, "add_to_cart", one_item)
+    assert score_row(two_questions, REVIEWS_ROW)["argument_match"] == 1.0
+    assert score_row(third_product, REVIEWS_ROW)["argument_match"] == 0.0
+
+
 def test_non_list_value_for_list_argument_misses_without_crashing() -> None:
     for value in (None, 7, "B0AAAAAAAA"):
         found = [tool_call("search_reviews", "c1", query="q", asins=value)]
@@ -90,7 +130,7 @@ async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
     assert results[0].scores == {"tool_accuracy": 1.0, "argument_match": 0.0}
     assert metrics(results) == {"tool_accuracy": 1.0, "argument_match": 0.0}
     report = format_report(results)
-    assert "| qna | 1 | 1.000 | 0.000 |" in report
+    assert "| qna | 1 | 1.000 | 0.000 | 0.000-0.793 |" in report
     assert 'expected search_reviews {"asins": ["B0AAAAAAAA", "B0BBBBBBBB"]}' in report
 
 

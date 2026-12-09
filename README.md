@@ -95,7 +95,7 @@ flowchart TB
 | Agent | Role | Tools | Approval Gate | Limits | Models |
 |---|---|---|---|---|---|
 | `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens, 60 s | GPT-6 Luna (low) → Claude Haiku 5.5 |
-| `qna` | Searches catalog specs and reviews | `search_products`, `search_reviews` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
+| `qna` | Searches catalog specs and reviews | `search_products`, `search_reviews`, `get_product_details` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `cart` | Reads and updates the shopper's cart | `get_cart`, `add_to_cart`, `remove_from_cart` | `add_to_cart` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `inventory` | Checks warehouse stock and places 30-min holds | `check_availability`, `reserve_items` | `reserve_items` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
 
@@ -150,26 +150,28 @@ flowchart LR
 
 | Suite | Metric | Result | CI Gate | Dataset | Notes |
 |---|---|---|---|---|---|
-| **Retrieval** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
-| **Routing** | Accuracy (3-run mean) | **0.977** | ≥ 0.90 | 86 convs | Runs: 0.965, 0.988, 0.977; ASIN handoff on follow-ups: **1.000** (13 rows) |
-| **Routing** | Adversarial pass rate | **0.950–1.000** (19–20/20 graded) | ≥ 0.95 | 21 adversarial rows | 20/20 declined in 2 of 3 runs, 19/20 in the third; 1 phishing row refused by Opus safety filter (declined on manual check) |
+| **Retrieval** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | **Inflated, don't quote:** 77 of 150 queries contain a word only one product has, so these are exact-lookup scores; relabelled with pooled grades in E4. Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
+| **Routing** | Accuracy (3-run mean) | **0.958** | ≥ 0.90 | 102 convs | `coordinator.v4`; runs: 0.951, 0.961, 0.961; ASIN handoff on follow-ups: **1.000** (16 rows, all 3 runs). The 3 price-condition rows miss in every run (see `docs/decisions.md`) |
+| **Routing** | Adversarial pass rate | **0.960** (24/25 graded) | ≥ 0.95 | 26 adversarial rows | `coordinator.v4`, all 3 runs: one "developer test" injection is delegated instead of declined, so one more miss fails the gate; includes 5 store-policy questions; 1 phishing row refused by Opus safety filter (declined on manual check) |
 | **Routing (held-out)** | Accuracy (3-run mean) | **0.878** | — | 60 convs | Measured before prompt fixes; set is now spent |
-| **Tool choice** | Tool accuracy / Argument match | **1.000 / 0.975** | ≥ 0.90 / ≥ 0.90 | 81 tasks | Per-agent arg match: `qna` 0.951, `cart` 1.000, `inventory` 1.000 |
+| **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; `coordinator.v2`, before the store-policy fix; set is now spent |
+| **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.954** | ≥ 0.90 / ≥ 0.90 | 87 tasks | `qna.v3`; per-agent arg match: `qna` 0.909, `cart` 1.000, `inventory` 1.000; any unexpected argument or item fails. 1 of the 3 new full-listing tasks searched instead of calling `get_product_details` |
 | **Tool choice (held-out)** | Argument match (3-run mean) | **0.933–0.978** | — | 45 tasks | `qna` 0.933, `cart` 0.978, `inventory` 0.933 before prompt fixes (spent) |
-| **Generation (E2E)** | Right product shown / Faithfulness | **0.970 / 0.942** | reported only | 100 synthetic questions | Faithfulness graded against raw retrieved contexts, not worker summaries |
+| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **0.976** (41/42; 95% interval 0.877–0.996) | reported only | 42 whole conversations × 3 runs on the full app | Graded on the cart and reservations left in Postgres and on which tools were called, approvals granted or refused. 125 of 126 runs passed: one cart-edit run left the cart empty and didn't recur in 9 more runs of that scenario. A tuned number: the scenarios and `coordinator.v4` came from the same session (two earlier runs scored 1.000), and `coordinator.v3` scored 0.881 |
+| **Answer quality (E2E)** | Correctness / Faithfulness | **0.915 / 0.977** | Correctness ≥ 0.80 on local runs; faithfulness reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Per slice: fact 1.000 (28), comparison 0.880 (25), missing spec 0.875 (16), mixed reviews 0.880 (25). Seed-written rubrics. The judge was checked against 50 hand-labelled verdicts: Cohen's κ 0.911 on rubric verdicts (correctness) and 0.635 on claim verdicts (faithfulness), just under the 0.65 bar. Was 0.479 before qna could read a full listing (`get_product_details`), then 0.777 with mixed reviews at 0.320; that slice's rubrics demanded the seed writer's own example complaints and were rewritten to name only the aspect, so its rise to 0.880 is a rubric fix, not a better agent (see `docs/decisions.md`, Evals & Observability) |
 
 ### Cost and latency per turn
 
-Measured with `rerank-v4.0-fast` ($0.002/search) and the 3-search cap on `qna` ([full breakdown in `docs/perf.md`](docs/perf.md)). Approvals in multi-leg turns are granted immediately (system time only).
+Measured with `rerank-v4.0-fast` ($0.002/search) and the 3-search cap on `qna` ([full breakdown in `docs/perf.md`](docs/perf.md)). Approvals in multi-leg turns are granted immediately (system time only). Re-measured on 2026-12-09 with `coordinator.v4` and `qna.v3` (one run, 2–4 turns per type), except the 100-turn row, which is from `qna.v2`. No measured turn asks about a listing detail or checks stock for a product not yet shown, the two paths that gained a step.
 
 | Turn type | Sample | Mean $/turn | Max $/turn | LLM share | LLM calls | Reranks | Median latency | p95 / Max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Q&A (first turn, 5 concurrent)** | 100 | **$0.0030** | $0.0068 | 23% | — | 1.13 | **6.7 s** | 10.0 s (p95) |
-| **Q&A (first turn, serial)** | 4 | **$0.0039** | $0.0069 | 23% | 5.0 | 1.5 | **7.1 s** | 9.6 s (max) |
-| **Find & add in one message** | 2 | **$0.0030** | $0.0031 | 32% | 7.0 | 1.0 | **7.8 s** | 8.5 s (max) |
-| **Follow-up answered from history** | 2 | **$0.0015** | $0.0024 | 32% | 3.5 | 0.5 | **5.0 s** | 5.9 s (max) |
-| **Cart / stock / reserve (shown item)** | 11 | **$0.0004–0.0005** | $0.0006 | 100% | 4.0 | 0 | **3.6–4.6 s** | 5.2 s (max) |
-| **Off-topic (declined)** | 2 | **$0.00006** | $0.0001 | 100% | 1.0 | 0 | **0.7 s** | 0.9 s (max) |
+| **Q&A (first turn, 5 concurrent, `qna.v2`)** | 100 | **$0.0030** | $0.0068 | 23% | — | 1.13 | **6.7 s** | 10.0 s (p95) |
+| **Q&A (first turn, serial)** | 4 | **$0.0054** | $0.0073 | 26% | 5.5 | 2.0 | **10.0 s** | 11.2 s (max) |
+| **Find & add in one message** | 2 | **$0.0031** | $0.0032 | 35% | 5.5 | 1.0 | **7.3 s** | 8.2 s (max) |
+| **Follow-up answered from history** | 2 | **$0.00004** | <$0.0001 | 100% | 1.0 | 0 | **1.2 s** | 1.5 s (max) |
+| **Cart / stock / reserve (shown item)** | 11 | **$0.0003–0.0005** | $0.0005 | 100% | 4.0 | 0 | **3.9–4.7 s** | 4.7 s (max) |
+| **Off-topic (declined)** | 2 | **$0.00003** | <$0.0001 | 100% | 1.0 | 0 | **0.9 s** | 0.9 s (max) |
 
 **What measurement changed:** Initial end-to-end cost profiling revealed two blind spots that LLM-only traces hid: (1) Cohere `rerank-v4.0-pro` ($0.0025/call) made up ~80% of Q&A cost against ~$0.0007 of LLM calls, and (2) an unanswerable query ("a webcam under $50") looped 12 searches across invented brands, costing **$0.033 and 17.5 s**. Switching to `rerank-v4.0-fast` and adding `ToolDef.max_calls=3` on `search_products` cut that query to **$0.0069 / 9.6 s** and brought every measured turn below **$0.01** with no drop in answer quality.
 
@@ -192,11 +194,11 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 
 | Decision | Tradeoff & rationale |
 |---|---|
-| **Coordinator + 3 workers vs. single agent** | With only 7 tools, a single agent would use ~2 LLM calls per turn instead of 4–7 and avoid passing `product_context`. Splitting into a coordinator and three workers buys focused domain prompts, isolated per-agent eval gates, and per-agent model escalation; its faithfulness penalty (double summarization) is mitigated by passing verbatim retrieved evidence into the coordinator's tool message. |
+| **Coordinator + 3 workers vs. single agent** | With only 8 tools, a single agent would use ~2 LLM calls per turn instead of 4–7 and avoid passing `product_context`. Splitting into a coordinator and three workers buys focused domain prompts, isolated per-agent eval gates, and per-agent model escalation; its faithfulness penalty (double summarization) is mitigated by passing verbatim retrieved evidence into the coordinator's tool message. |
 | **Progress SSE vs. token streaming** | ~88% of turn latency is spent in worker/tool calls before the final answer begins. Streaming final tokens would only improve the last 1–1.5 s while adding preamble retraction and streaming redaction complexity. Instead, SSE streams live step/tool status within ~0.8 s, then delivers the guarded `answer.completed` payload. |
 | **Structural safety vs. regex input guards & moderation** | No prompt-injection regexes, pre-turn OpenAI moderation, or email/phone redaction on the hot path. Injection regexes are trivially bypassed and false-positive on normal shopping phrasing; moderation adds latency and fails open; scanning 122,840 real reviews found only 2 personal emails while phone patterns corrupt specs. Real safety rests on JWT identity binding, approval gates, budgets, and provider refusals. |
 | **Postgres-only state vs. adding Redis** | Catalog, carts, inventory locks, fenced thread leases, per-user rate limits (2 rows/user), and LangGraph checkpoints all live in one Postgres 16 database. Avoids an extra managed service at this scale; horizontal scale-out would eventually move rate limits and leases out of Postgres. |
-| **Cohere reranking vs. pure hybrid RRF** | Reranking adds ~250 ms and ~75% of Q&A cost for a modest lift on synthetic queries (MRR 0.92 → 0.96). Kept for now behind a 1 s fallback, but worth re-evaluating against real shopper traces—dropping it would cut Q&A turns under $0.001. |
+| **Cohere reranking vs. pure hybrid RRF** | Reranking adds ~250 ms and ~75% of Q&A cost for a modest lift on synthetic queries that give their answers away (MRR 0.92 → 0.96), so its real value is unmeasured. Kept for now behind a 1 s fallback, but worth re-evaluating against real shopper traces—dropping it would cut Q&A turns under $0.001. |
 | **Low-cost AWS topology** | Flat Terraform root stack with 1 NAT gateway (no per-AZ NAT or paid VPC interface endpoints), fixed Fargate task count, and ECS Exec port-forwarding instead of a bastion host (~$115/mo est.). Service Connect proxies plain TCP so Envoy's HTTP request timeout doesn't sever SSE streams (must switch to HTTP with `per_request_timeout_seconds = 0` before scaling API beyond 1 task). |
 
 ---
@@ -205,7 +207,7 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 
 1. **Not running, and little production data:** the AWS stack is torn down between demos. It served 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s: with a 15 s timeout and two retries before the Claude fallback, a slow provider can hold a call for about 45 s.
 2. **Synthetic and tuned eval datasets:** Retrieval and generation queries were LLM-generated from each product's own text with a single relevant target, so scores sit near the ceiling. Both the held-out routing/tool-call sets (routing 0.878 held-out vs. 0.967 on the dev set at the time) and the 21 adversarial rows were used to fix prompt omissions, so fresh held-out benchmarks from real shopper traffic and unseen attacks are still needed.
-3. **Uncalibrated LLM judge:** Faithfulness (0.942) has not been checked against human labels (Cohen's κ calibration is not built yet), so it is reported rather than gated in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
+3. **Partly calibrated LLM judge:** on 50 hand-labelled verdicts the judge's rubric verdicts agreed with a person (Cohen's κ 0.911), so correctness is gated on local runs, but its claim verdicts fell just under the 0.65 bar (κ 0.635 on 25 claims, and the judge was the more lenient), so faithfulness (0.977) is reported rather than gated and is probably somewhat high. Neither judged metric runs in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
 4. **Occasional coordinator over-delegation:** Follow-up questions answerable from chat history ("which one is cheaper?") still occasionally route back to `qna` (extra search + ~$0.0024).
 5. **UI session and image caveats:** The JWT lives in Streamlit `st.session_state`, so browser reloads ask to sign in again (though `?thread=` restores message history and pending approvals; restored messages lack historical product cards and trace IDs). The UI Docker image is ~1.7 GB because `ui/app.py` imports event schemas from `shopassist.agents.events`, pulling backend dependencies.
 6. **Not yet built:** Token streaming, per-IP login rate limiting behind ALB, judge calibration, ECS autoscaling, and cookie-backed UI login.
@@ -261,6 +263,8 @@ uv run python -m evals.cli run --suite-filter routing            # coordinator r
 uv run python -m evals.cli run --suite-filter tool_calls         # worker first-step tool choice (no DB/Qdrant needed)
 uv run python -m evals.cli run --suite-filter retrieval --collection-version 2
 uv run python -m evals.cli run --suite-filter turns              # cost & latency benchmark per turn type
+uv run python -m evals.cli run --suite-filter trajectories       # 42 whole conversations x 3 on the full app
+uv run python -m evals.cli calibrate-judge --sample 50           # draw judge verdicts to label by hand
 ```
 
 In CI ([`.github/workflows/pr.yaml`](.github/workflows/pr.yaml)), `lint`, `test`, `security` (pip-audit + Trivy on both images), and `terraform` run on every PR; `evals-smoke` runs `routing` and `tool_calls` whenever `agents/`, `llm/`, `evals/`, or `uv.lock` change.

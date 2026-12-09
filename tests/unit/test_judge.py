@@ -68,3 +68,24 @@ async def test_verdicts_are_parsed_and_a_refusal_leaves_a_decline_ungraded(
         await judge.claims("Price?", ["$6"], "It costs $5.")
     assert (sent[0]["model"], sent[0]["api_key"]) == ("anthropic/claude-opus-5-5", "key")
     assert "[1] $6" in sent[2]["messages"][1]["content"]
+
+
+async def test_rubric_verdict_is_parsed_and_a_refusal_leaves_it_ungraded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepare_litellm_import()
+    import litellm
+
+    replies = [_reply("stop", '{"meets": false}'), _reply("content_filter", None)]
+    sent: list[dict[str, Any]] = []
+
+    async def acompletion(**kwargs: Any) -> SimpleNamespace:
+        sent.append(kwargs)
+        return replies.pop(0)
+
+    monkeypatch.setattr(litellm, "acompletion", acompletion)
+    judge = Judge("anthropic/claude-opus-5-5", "key")
+
+    assert await judge.meets_rubric("Shopper: Add it", "Added.", "Names the product") is False
+    assert await judge.meets_rubric("Shopper: Add it", "Added.", "Names the product") is None
+    assert "Rubric:\nNames the product" in sent[0]["messages"][1]["content"]

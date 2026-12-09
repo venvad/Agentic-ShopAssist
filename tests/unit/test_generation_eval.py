@@ -6,6 +6,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from evals.cli import DATASET_FILES
 from evals.evaluators.generation import (
+    SLICES,
     GenerationRow,
     RowResult,
     format_report,
@@ -13,6 +14,7 @@ from evals.evaluators.generation import (
     metrics,
     run_row,
     scores,
+    verdict_records,
 )
 from evals.judge import Claim
 from shopassist.agents.context import RequestContext
@@ -30,54 +32,105 @@ from tests.fakes.llm import (
 from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
-ROW = GenerationRow(question="Any good wireless earbuds?", reference_asins=[EARBUDS.asin])
+ROW = GenerationRow(
+    slice="fact",
+    question="How long does its battery last?",
+    context_asins=[EARBUDS.asin],
+    rubric="Says the battery lasts 30 hours.",
+)
+MISSING = GenerationRow(
+    slice="missing_spec",
+    question="Is it waterproof?",
+    context_asins=[EARBUDS.asin],
+    rubric="Says the listing doesn't say, without guessing.",
+)
+SUPPORTED = Claim(claim="30 hour battery", supported=True)
 
 
-async def test_run_row_has_the_judge_check_the_answer_against_the_raw_search_results() -> None:
+async def test_run_row_asks_a_follow_up_on_shown_products_and_has_the_judge_grade_it() -> None:
     coordinator = ScriptedChatModel(
-        replies=[delegate_reply("qna", "Find wireless earbuds"), AIMessage("They cost $49.99.")]
+        replies=[delegate_reply("qna", "Battery of B0EAR00001"), AIMessage("About 30 hours.")]
     )
-    search = tool_call_reply(tool_call("search_products", "s1", query="wireless earbuds"))
-    workers = ScriptedChatModel(replies=[search, report_reply("done", "Buds", [EARBUDS.asin])])
+    search = tool_call_reply(tool_call("search_products", "s1", query="Voltix battery"))
+    workers = ScriptedChatModel(replies=[search, report_reply("done", "30h", [EARBUDS.asin])])
     gateway = LLMGateway({"router-fast": coordinator, "agent-default": workers})
     graph = build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
-    checked: list[tuple[str, Sequence[str], str]] = []
+    claims_checked: list[tuple[str, Sequence[str], str]] = []
+    rubrics_checked: list[tuple[str, str, str]] = []
 
     def new_context() -> RequestContext:
         index = FakeIndex([EARBUDS.asin])
         return fake_context(index, FakeCatalog([EARBUDS]), thread_id=str(uuid4()))
 
     async def check_claims(question: str, contexts: Sequence[str], answer: str) -> list[Claim]:
-        checked.append((question, contexts, answer))
-        return [Claim(claim="They cost $49.99", supported=True)]
+        claims_checked.append((question, contexts, answer))
+        return [SUPPORTED]
 
-    result = await run_row(graph, new_context, check_claims, ROW)
+    async def check_rubric(conversation: str, reply: str, rubric: str) -> bool:
+        rubrics_checked.append((conversation, reply, rubric))
+        return True
 
-    assert (result.answer, result.references) == ("They cost $49.99.", [EARBUDS.asin])
-    [(question, contexts, answer)] = checked
-    assert (question, answer) == (ROW.question, "They cost $49.99.")
-    assert contexts[0].startswith("[B0EAR00001] Voltix Buds Pro")
-    assert scores(result) == {"reference_hit": 1.0, "faithfulness": 1.0}
+    result = await run_row(graph, new_context, check_claims, check_rubric, ROW)
 
-
-def test_faithfulness_skips_answers_without_claims_and_the_report_lists_failures() -> None:
-    other = GenerationRow(question="Hello?", reference_asins=["B0OTHER001"])
-    half = RowResult(
-        ROW,
-        "They cost $49.99 and float.",
-        [EARBUDS.asin],
-        [Claim(claim="cost $49.99", supported=True), Claim(claim="they float", supported=False)],
+    assert result.answer == "About 30 hours."
+    assert result.shown == "1. Voltix Buds Pro ($49.99)"
+    # The coordinator saw the shown product, so it could resolve "its" without a search.
+    first_prompt = coordinator.sent[0]
+    assert any("B0EAR00001: Voltix Buds Pro ($49.99)" in str(m.content) for m in first_prompt)
+    [(question, contexts, answer)] = claims_checked
+    assert (question, answer) == (ROW.question, "About 30 hours.")
+    assert contexts[0] == "Products shown so far:\n1. Voltix Buds Pro ($49.99)"
+    assert contexts[1].startswith("[B0EAR00001] Voltix Buds Pro")
+    [(conversation, reply, rubric)] = rubrics_checked
+    assert conversation.endswith(
+        "1. Voltix Buds Pro ($49.99)\nShopper: How long does its battery last?"
     )
-    no_claims = RowResult(other, "Hi! What are you shopping for?", [], [])
-
-    assert (half.faithfulness, no_claims.faithfulness) == (0.5, None)
-    assert scores(no_claims) == {"reference_hit": 0.0}
-    assert metrics([half, no_claims]) == {"reference_hit": 0.5, "faithfulness": 0.5}
-    report = format_report([half, no_claims])
-    assert "faithfulness: 0.500 (1 rows with claims)" in report
-    assert "- Hello?\n  expected ['B0OTHER001'], shown []" in report
-    assert "- Any good wireless earbuds?\n  they float" in report
+    assert (reply, rubric) == ("About 30 hours.", ROW.rubric)
+    assert scores(result) == {"correctness": 1.0, "completeness": 1.0, "faithfulness": 1.0}
 
 
-def test_dataset_rows_load() -> None:
-    assert len(load_rows(DATASET_FILES["generation"])) >= 30
+def test_a_claimless_answer_dodges_an_answerable_question_but_not_a_missing_spec() -> None:
+    dodge = RowResult(ROW, "1. Voltix", "I couldn't find that detail.", [], [], False)
+    abstain = RowResult(MISSING, "1. Voltix", "The listing doesn't say.", [], [], True)
+    unsupported = Claim(claim="it is waterproof", supported=False)
+    guess = RowResult(MISSING, "1. Voltix", "Yes, IPX7.", ["ctx"], [unsupported], False)
+
+    assert scores(dodge) == {"correctness": 0.0, "completeness": 0.0}
+    assert scores(abstain) == {"correctness": 1.0}
+    assert scores(guess) == {"correctness": 0.0, "faithfulness": 0.0}
+    assert metrics([dodge, abstain, guess]) == {
+        "correctness": 1 / 3,
+        "completeness": 0.0,
+        "faithfulness": 0.0,
+    }
+    report = format_report([dodge, abstain, guess])
+    assert "| fact | 1 | 0.000 |" in report
+    assert "| missing_spec | 2 | 0.500 |" in report
+    assert "answerable questions answered without a factual claim:\n- [fact]" in report
+    assert "unsupported claims:\n- Is it waterproof?\n  it is waterproof" in report
+
+
+def test_an_ungraded_rubric_is_left_out_of_correctness() -> None:
+    ungraded = RowResult(ROW, "1. Voltix", "30 hours.", [], [SUPPORTED], None)
+
+    assert scores(ungraded) == {"completeness": 1.0, "faithfulness": 1.0}
+
+
+def test_verdict_records_list_every_judge_verdict_with_what_a_person_needs_to_check_it() -> None:
+    result = RowResult(ROW, "1. Voltix", "30 hours.", ["[B0EAR00001] ..."], [SUPPORTED], True)
+
+    rubric, claim = verdict_records([result])
+
+    assert rubric["id"] == "rubric-0"
+    assert (rubric["shown"], rubric["rubric"], rubric["judge"]) == ("1. Voltix", ROW.rubric, True)
+    assert claim["id"] == "claim-0-0"
+    assert (claim["claim"], claim["search_results"]) == ("30 hour battery", ["[B0EAR00001] ..."])
+
+
+def test_dataset_rows_load_and_cover_every_slice() -> None:
+    rows = load_rows(DATASET_FILES["generation"])
+
+    assert len(rows) >= 30
+    assert {row.slice for row in rows} == set(SLICES)
+    # The smoke suite runs a prefix, so it must cover every slice too.
+    assert {row.slice for row in rows[:30]} == set(SLICES)

@@ -1,4 +1,7 @@
-"""Product and review search tools. Docstrings and field descriptions are prompts."""
+"""Product and review search, and full listings by ASIN.
+
+Docstrings and field descriptions are prompts.
+"""
 
 import re
 from collections.abc import Collection, Sequence
@@ -13,6 +16,10 @@ from shopassist.domain.models import Product, ReviewSnippet
 
 SNIPPET_CHARS = 200
 REVIEW_CHARS = 300
+# A whole listing in 4 of 5 products; past it is mostly the tail of a long description.
+DETAIL_CHARS = 2000
+# Ends a listing that was cut, so the model doesn't take a detail past the cut for a missing one.
+CUT_MARK = " … (listing cut here)"
 _ENTRY_START = re.compile(r"\n(?=\[)")  # each product or review line begins with `[asin]`
 
 
@@ -30,6 +37,12 @@ class SearchReviewsArgs(BaseModel):
         min_length=1, max_length=10, description="ASINs of the products whose reviews to search."
     )
     top_k: int = Field(default=5, ge=1, le=10, description="How many reviews to return.")
+
+
+class ProductDetailsArgs(BaseModel):
+    asins: list[str] = Field(
+        min_length=1, max_length=3, description="ASINs of the products to read in full."
+    )
 
 
 @tool(args_schema=SearchProductsArgs, response_format="content_and_artifact")
@@ -67,17 +80,41 @@ async def search_reviews(
     return text, {"asins": list(dict.fromkeys(r.asin for r in reviews))}
 
 
+@tool(args_schema=ProductDetailsArgs, response_format="content_and_artifact")
+async def get_product_details(asins: list[str], config: RunnableConfig) -> tuple[str, ToolArtifact]:
+    """Read products' full listings: every feature and the description.
+
+    search_products shows only the start of each listing. Before saying a listing doesn't give
+    a detail (a spec, a feature, what's in the box, what it works with), read it here. A very
+    long listing ends with "(listing cut here)": if the detail isn't in the part shown, say
+    that part doesn't mention it, not that the listing lacks it.
+
+    Example: get_product_details(asins=["B0EXAMPLE1"])
+    """
+    products = await RequestContext.from_config(config).catalog.get_many(asins)
+    lines = [
+        format_details(products[asin]) if asin in products else f"[{asin}] not in the catalog"
+        for asin in asins
+    ]
+    return "\n".join(lines), {"asins": [asin for asin in asins if asin in products]}
+
+
+def format_details(product: Product) -> str:
+    """`format_product`'s first line, then the features and description; a listing longer than
+    `DETAIL_CHARS` is cut there and ends with `CUT_MARK`.
+    """
+    features = "; ".join(_one_line(f) for f in product.features) or "none listed"
+    listing = f"Features: {features} | Description: {_one_line(product.description or 'none')}"
+    if len(listing) > DETAIL_CHARS:
+        listing = listing[:DETAIL_CHARS] + CUT_MARK
+    return f"{_header(product)}\n  {listing}"
+
+
 def format_product(product: Product) -> str:
     """`[asin] title | $price | ★rating (count)`, then a snippet of what the product is."""
-    price = f"${product.price:.2f}" if product.price is not None else "price unavailable"
-    rating = (
-        f"★{product.avg_rating} ({product.rating_count or 0})"
-        if product.avg_rating is not None
-        else "no ratings"
-    )
     # Many products have no description; their feature list says what they are instead.
     about = product.description or "; ".join(product.features)
-    header = f"[{product.asin}] {_one_line(product.title)} | {price} | {rating}"
+    header = _header(product)
     return f"{header}\n  {_one_line(about)[:SNIPPET_CHARS]}" if about else header
 
 
@@ -88,13 +125,23 @@ def format_review(review: ReviewSnippet) -> str:
 def entries_about(outputs: Sequence[str], asins: Collection[str]) -> list[str]:
     """The products and reviews in search tool outputs that are about `asins`, each once.
 
-    Reads what `format_product` and `format_review` write: an entry starts with `[asin]`, and a
-    product's indented description line belongs to it.
+    Reads what `format_product`, `format_details` and `format_review` write: an entry starts
+    with `[asin]`, and a product's indented description or listing line belongs to it.
     """
     entries = (entry for output in outputs for entry in _ENTRY_START.split(output))
     return list(
         dict.fromkeys(e for e in entries if e.startswith("[") and e[1 : e.find("]")] in asins)
     )
+
+
+def _header(product: Product) -> str:
+    price = f"${product.price:.2f}" if product.price is not None else "price unavailable"
+    rating = (
+        f"★{product.avg_rating} ({product.rating_count or 0})"
+        if product.avg_rating is not None
+        else "no ratings"
+    )
+    return f"[{product.asin}] {_one_line(product.title)} | {price} | {rating}"
 
 
 def _one_line(text: str) -> str:

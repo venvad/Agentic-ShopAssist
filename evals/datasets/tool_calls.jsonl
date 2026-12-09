@@ -79,3 +79,9 @@
 {"agent": "qna", "task": "What do reviewers say about temperatures of the AMD Ryzen 5 5600 (B0BGJGW69N) with its stock cooler?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BGJGW69N"]}}
 {"agent": "qna", "task": "Compare what reviewers say about the typing feel of the Perixx PERIBOARD-215B (B0BFX6HSM6) and the CHERRY Stream TKL (B0C4FSWH6G).", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BFX6HSM6", "B0C4FSWH6G"]}}
 {"agent": "qna", "task": "The shopper said: 'I want the one my friend has.' No product was named.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
+{"agent": "cart", "task": "The shopper has 3 of B09PNGXK83 in the cart and wants to keep 1. Remove 2.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B09PNGXK83", "quantity": 2}}
+{"agent": "cart", "task": "Remove one unit of B0CDQ4NVQP (Lightning to HDMI cable) from the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0CDQ4NVQP", "quantity": 1}}
+{"agent": "cart", "task": "Take 2 of the B0BCC2QRJ3 tablet cases out of the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0BCC2QRJ3", "quantity": 2}}
+{"agent": "qna", "task": "What video resolution does the REDTIGER T700 mirror dash cam (B09PNGXK83) record in?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
+{"agent": "qna", "task": "What comes in the box with the CalDigit TS4 dock (B09GK8LBWS)?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B09GK8LBWS"]}}
+{"agent": "qna", "task": "Which has more keys, the Perixx PERIBOARD-215B (B0BFX6HSM6) or the CHERRY Stream TKL (B0C4FSWH6G)?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B0BFX6HSM6", "B0C4FSWH6G"]}}
