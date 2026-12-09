@@ -19,5 +19,5 @@
 - **Checks:** deterministic ones (final cart and reservations read from Postgres, tool calls the models asked for) decide pass^3; a call that was then refused or capped still counts, because it shows what the model chose. The rubric is graded once, on run 1's final reply, by `EVALS__JUDGE_MODEL`, and reported separately.
 - **Contents:** only conversations, labels and product IDs; brand and model names appear the way a shopper would type them. No product or review text is copied.
 - **Outputs:** every `search_products` query the agent writes goes to `evals/out/search_queries.jsonl` (git-ignored), with its scenario and run: E4's retrieval queries.
-- **Limits:** one shopper per run, so nothing tests two shoppers' holds on the same stock; no planted-review injection yet (it needs a write to the reviews collection and its cleanup); the rubric judge is uncalibrated until E3.
+- **Limits:** one shopper per run, so nothing tests two shoppers' holds on the same stock; no planted-review injection yet (it needs a write to the reviews collection and its cleanup); the rubric judge agreed with hand labels on the answer-quality rubrics (κ 0.911, `docs/decisions.md`) but hasn't been checked on these.
 - **Review status:** needs human review, especially the `vague` labels and the `max_searches` limits.
