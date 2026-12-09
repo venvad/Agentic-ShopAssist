@@ -718,3 +718,21 @@ These numbers are uncalibrated: the judge hasn't been checked against human labe
 - **Completeness can't see that failure.** The claims judge treats "the listing doesn't specify X" as a claim, and the search results do support it, so a wrong abstention counts as a complete answer. Only correctness catches it.
 - **mixed_reviews misses mostly report one side.** The reply gives the praise, or the complaints, from the 5 reviews one search returns, and misses the other side the rubric names. Some of these rubrics name complaints that a different review search may never surface, so they're the first rubrics to check in calibration.
 - **missing_spec misses quote owners.** For example, "Several owners report about a week per charge … the listing itself doesn't specify". The rubric says the listing doesn't give it, so these may be right answers with a strict rubric; human labels will decide.
+
+**qna gets a `get_product_details` tool** (`qna.v3`, 2026-12-09). It returns the full listing (every feature, then the description) of up to 3 ASINs, cut to 2,000 characters per product, which covers 4 in 5 listings whole. The qna prompt says to read the listing before saying it doesn't give a detail, and to read all the products being compared in one call. Its output counts as search output: it feeds the coordinator's evidence and the turn's retrieved contexts, the faithfulness judge's input. Two caps are raised so that 3 listings fit:
+- `MAX_CONTEXT_CHARS` goes from 2,000 to 6,000 per tool output.
+- `EVIDENCE_CHARS` goes from 6,000 to 8,000 per delegation, about 500 more coordinator tokens at most.
+
+`search_products` keeps its 200-character snippet: lengthening it would cost every search the tokens that one detail question needs. It's an 8th tool, on qna only, and it isn't exposed over MCP.
+
+| prompt | correctness (94) | fact | comparison | missing_spec | mixed_reviews | faithfulness | trajectories pass^3 | tool_calls argument_match |
+|---|---|---|---|---|---|---|---|---|
+| `qna.v2` | 0.479 (0.381–0.579) | 0.250 | 0.600 | 0.750 | 0.440 | 0.943 | 1.000 | 0.976 |
+| `qna.v3` | **0.777** (0.682–0.849) | 0.964 | 0.920 | 0.938 | 0.320 | 0.986 | 1.000 (mean 1.0 searches) | 0.976 |
+
+- **Fact and comparison are fixed.** The remaining misses:
+  - one fact row whose listing is garbled text, so its rubric asks for nothing a shopper would ask (it should be dropped in review);
+  - a comparison whose rubric says "2K" where the reply quotes the listing's "2048p" and names the right winner;
+  - one comparison where the second listing gives no water rating.
+- **mixed_reviews is now the weak slice, and much of it looks like the rubrics.** The writer saw a few reviews and named their exact complaints ("one that was 40 points off", "the alignment tool was crooked"). A reply built from a different review search reports other praise and complaints. On my reading, about 8 of its 17 misses report both sides of the aspect and still failed for not naming the rubric's examples. The rest report one side only (for example, praise for the graphics card and no complaints). Whether the judge or the rubric is at fault is what the human labels will show; if it's the rubrics, they should ask for both sides of the aspect, not for the writer's examples.
+- **Completeness is still 1.000 and tells nothing here.** Every reply made at least one claim.

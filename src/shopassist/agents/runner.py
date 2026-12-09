@@ -44,6 +44,7 @@ WORKER_SUFFIX = "_worker"
 TOOL_SUMMARIES = {
     "search_products": "Searching the catalog",
     "search_reviews": "Reading reviews",
+    "get_product_details": "Reading product details",
     "get_cart": "Checking the cart",
     "add_to_cart": "Adding to the cart",
     "remove_from_cart": "Removing from the cart",

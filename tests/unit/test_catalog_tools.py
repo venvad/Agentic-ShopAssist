@@ -1,14 +1,18 @@
 from dataclasses import replace
 
 from shopassist.agents.tools.catalog_tools import (
+    DETAIL_CHARS,
     REVIEW_CHARS,
     SNIPPET_CHARS,
     entries_about,
+    format_details,
     format_product,
     format_review,
+    get_product_details,
 )
 from shopassist.domain.models import ReviewSnippet
-from tests.fakes.ports import make_product
+from tests.fakes.context import fake_context
+from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
 
@@ -57,3 +61,34 @@ def test_entries_about_keeps_whole_entries_for_the_named_products_once() -> None
     entries = entries_about([products, reviews, products, "No products found."], {earbuds.asin})
 
     assert entries == [format_product(earbuds), f"[{earbuds.asin}] ★5: Great [really] battery"]
+
+
+def test_details_give_every_feature_and_the_description_cut_to_the_limit() -> None:
+    product = replace(EARBUDS, description="Small\nand light. " + "z" * 5000)
+
+    header, listing = format_details(product).split("\n")
+
+    assert header == "[B0EAR00001] Voltix Buds Pro | $49.99 | ★4.5 (120)"
+    assert listing.startswith(
+        "  Features: Bluetooth 5.3; 30 hour battery | Description: Small and light. zzz"
+    )
+    assert len(listing) == len("  ") + DETAIL_CHARS
+
+
+async def test_get_product_details_reads_listings_by_asin_and_flags_unknown_ones() -> None:
+    context = fake_context(FakeIndex([]), FakeCatalog([EARBUDS]))
+
+    message = await get_product_details.ainvoke(
+        {
+            "type": "tool_call",
+            "id": "c1",
+            "name": "get_product_details",
+            "args": {"asins": [EARBUDS.asin, "B0MISSING1"]},
+        },
+        context.to_config(),
+    )
+
+    assert message.content == f"{format_details(EARBUDS)}\n[B0MISSING1] not in the catalog"
+    assert message.artifact == {"asins": [EARBUDS.asin]}
+    # The coordinator's evidence picks the listing out by ASIN, like a search result.
+    assert entries_about([message.content], {EARBUDS.asin}) == [format_details(EARBUDS)]

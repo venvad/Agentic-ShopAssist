@@ -27,12 +27,17 @@ from pydantic import ValidationError
 from shopassist.agents.approval import request_approval
 from shopassist.agents.specs import AgentSpec
 from shopassist.agents.state import WorkerResult, WorkerState
-from shopassist.agents.tools.catalog_tools import search_products, search_reviews
+from shopassist.agents.tools.catalog_tools import (
+    get_product_details,
+    search_products,
+    search_reviews,
+)
 from shopassist.agents.tools.registry import ToolDef, run_tool, tool_error
 from shopassist.llm.gateway import ChatRunnable, LLMGateway, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
-SEARCH_TOOLS = {search_products.name, search_reviews.name}  # their output feeds evals and traces
+# Catalog reads: their output feeds the coordinator's evidence, evals and traces.
+SEARCH_TOOLS = {search_products.name, search_reviews.name, get_product_details.name}
 WorkerGraph = CompiledStateGraph[WorkerState, None, WorkerState, WorkerState]
 
 

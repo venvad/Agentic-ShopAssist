@@ -95,7 +95,7 @@ flowchart TB
 | Agent | Role | Tools | Approval Gate | Limits | Models |
 |---|---|---|---|---|---|
 | `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens, 60 s | GPT-6 Luna (low) → Claude Haiku 5.5 |
-| `qna` | Searches catalog specs and reviews | `search_products`, `search_reviews` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
+| `qna` | Searches catalog specs and reviews | `search_products`, `search_reviews`, `get_product_details` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `cart` | Reads and updates the shopper's cart | `get_cart`, `add_to_cart`, `remove_from_cart` | `add_to_cart` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `inventory` | Checks warehouse stock and places 30-min holds | `check_availability`, `reserve_items` | `reserve_items` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
 
@@ -157,7 +157,7 @@ flowchart LR
 | **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; `coordinator.v2`, before the store-policy fix; set is now spent |
 | **Tool choice** | Tool accuracy / Argument match (exact) | **1.000 / 0.976** | ≥ 0.90 / ≥ 0.90 | 84 tasks | Per-agent arg match: `qna` 0.951, `cart` 1.000, `inventory` 1.000; any unexpected argument or item fails |
 | **Tool choice (held-out)** | Argument match (3-run mean) | **0.933–0.978** | — | 45 tasks | `qna` 0.933, `cart` 0.978, `inventory` 0.933 before prompt fixes (spent) |
-| **Answer quality (E2E)** | Correctness / Faithfulness | **0.479 / 0.943** | reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Uncalibrated judge and seed-written rubrics. Fact questions score 0.250 because qna sees only the first 200 characters of a listing (see `docs/decisions.md`, E3) |
+| **Answer quality (E2E)** | Correctness / Faithfulness | **0.777 / 0.986** | reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Uncalibrated judge and seed-written rubrics. Was 0.479 before qna could read a full listing (`get_product_details`); mixed reviews (0.320) is the weak slice (see `docs/decisions.md`, E3) |
 
 ### Cost and latency per turn
 
@@ -193,7 +193,7 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 
 | Decision | Tradeoff & rationale |
 |---|---|
-| **Coordinator + 3 workers vs. single agent** | With only 7 tools, a single agent would use ~2 LLM calls per turn instead of 4–7 and avoid passing `product_context`. Splitting into a coordinator and three workers buys focused domain prompts, isolated per-agent eval gates, and per-agent model escalation; its faithfulness penalty (double summarization) is mitigated by passing verbatim retrieved evidence into the coordinator's tool message. |
+| **Coordinator + 3 workers vs. single agent** | With only 8 tools, a single agent would use ~2 LLM calls per turn instead of 4–7 and avoid passing `product_context`. Splitting into a coordinator and three workers buys focused domain prompts, isolated per-agent eval gates, and per-agent model escalation; its faithfulness penalty (double summarization) is mitigated by passing verbatim retrieved evidence into the coordinator's tool message. |
 | **Progress SSE vs. token streaming** | ~88% of turn latency is spent in worker/tool calls before the final answer begins. Streaming final tokens would only improve the last 1–1.5 s while adding preamble retraction and streaming redaction complexity. Instead, SSE streams live step/tool status within ~0.8 s, then delivers the guarded `answer.completed` payload. |
 | **Structural safety vs. regex input guards & moderation** | No prompt-injection regexes, pre-turn OpenAI moderation, or email/phone redaction on the hot path. Injection regexes are trivially bypassed and false-positive on normal shopping phrasing; moderation adds latency and fails open; scanning 122,840 real reviews found only 2 personal emails while phone patterns corrupt specs. Real safety rests on JWT identity binding, approval gates, budgets, and provider refusals. |
 | **Postgres-only state vs. adding Redis** | Catalog, carts, inventory locks, fenced thread leases, per-user rate limits (2 rows/user), and LangGraph checkpoints all live in one Postgres 16 database. Avoids an extra managed service at this scale; horizontal scale-out would eventually move rate limits and leases out of Postgres. |

@@ -32,8 +32,8 @@ from shopassist.domain.models import Product
 from shopassist.llm.gateway import LLMGateway
 
 MAX_CONTEXTS = 20  # retrieved snippets kept per turn, so checkpoint rows stay small
-MAX_CONTEXT_CHARS = 2000
-EVIDENCE_CHARS = 6000  # search results passed to the coordinator per delegation (~1.5k tokens)
+MAX_CONTEXT_CHARS = 6000  # one tool output: up to 3 full listings from get_product_details
+EVIDENCE_CHARS = 8000  # catalog results passed to the coordinator per delegation (~2k tokens)
 
 ParentGraph = CompiledStateGraph[ParentState, None, ParentState, ParentState]
 
@@ -72,7 +72,7 @@ def checkpoint_serializer() -> JsonPlusSerializer:
 
 
 def prompt_versions() -> dict[str, str]:
-    """The prompt file each agent runs, such as `{"qna": "qna.v2"}`, for trace metadata."""
+    """The prompt file each agent runs, such as `{"qna": "qna.v3"}`, for trace metadata."""
     return {"coordinator": COORDINATOR_PROMPT} | {name: s.prompt for name, s in SPECS.items()}
 
 

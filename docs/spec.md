@@ -98,7 +98,7 @@ src/shopassist/
   services/ catalog_service.py  cart_service.py  inventory_service.py  thread_service.py  feedback_service.py
   agents/   state.py  specs.py  coordinator.py  worker.py  approval.py  guardrails.py  graph.py  runner.py
             tools/{registry.py, catalog_tools.py, cart_tools.py, inventory_tools.py}
-            prompts/{coordinator.v4.jinja, qna.v2.jinja, cart.v1.jinja, inventory.v1.jinja}
+            prompts/{coordinator.v4.jinja, qna.v3.jinja, cart.v1.jinja, inventory.v1.jinja}
   retrieval/ embedder.py  sparse.py  hybrid.py  rerank.py
   llm/      gateway.py  router.yaml
   infra/    db.py  qdrant.py  langsmith.py  repositories/{catalog.py, carts.py, inventory.py, threads.py, users.py, rate_limits.py}
@@ -438,11 +438,11 @@ class AgentSpec:
 
 | Agent | Description shown to the coordinator | Tools | Gated tools | Max steps |
 |---|---|---|---|---|
-| qna | Answers product questions using the catalog and reviews | `search_products`, `search_reviews` | — | 5 |
+| qna | Answers product questions using the catalog and reviews | `search_products`, `search_reviews`, `get_product_details` | — | 5 |
 | cart | Reads and changes the user's cart | `get_cart`, `add_to_cart`, `remove_from_cart` | `add_to_cart` | 4 |
 | inventory | Checks warehouse stock and reserves items | `check_availability`, `reserve_items` | `reserve_items` | 4 |
 
-`execute_tools` collects ASINs from each tool's artifact (§10.5) into `WorkerState.retrieved_asins` (preserving rank order) and appends `search_products` / `search_reviews` outputs to `WorkerState.retrieved_snippets`. `WorkerResult` is bound as an extra tool on every worker, with `tool_choice="auto"`. When the worker finishes:
+`execute_tools` collects ASINs from each tool's artifact (§10.5) into `WorkerState.retrieved_asins` (preserving rank order) and appends `search_products` / `search_reviews` / `get_product_details` outputs to `WorkerState.retrieved_snippets`. `WorkerResult` is bound as an extra tool on every worker, with `tool_choice="auto"`. When the worker finishes:
 - If it called `WorkerResult`, intersect `references` with `WorkerState.retrieved_asins` (`[a for a in refs if a in retrieved_asins]`); if empty and `status == "done"`, fall back to `retrieved_asins[:5]`.
 - If it replied with plain text and no tool call, wrap as `WorkerResult(status="done", summary=<text>, references=retrieved_asins[:5])`.
 - At `steps == max_steps`, only `WorkerResult` is bound (the `force_result` path), with the same reference normalization and plain-text fallback.
@@ -462,6 +462,7 @@ Rules: pydantic-validated arguments; **no identity arguments** (read `RequestCon
 |---|---|---|
 | `search_products` | `query: str`, `top_k: int = 5` (1–10), `max_price: float \| None` | lines `[{asin}] {title} \| ${price} or "price unavailable" \| ★{avg_rating} ({rating_count})` + a 200-character description snippet |
 | `search_reviews` | `query: str`, `asins: list[str]` (1–10), `top_k: int = 5` | lines `[{asin}] ★{rating}: {text≤300}` |
+| `get_product_details` | `asins: list[str]` (1–3) | per product, the `search_products` line, then `Features: … \| Description: …` cut to 2,000 characters; an unknown ASIN gets `[{asin}] not in the catalog` (E3: the 200-character snippet hid most listings) |
 | `get_cart` | — | lines `[{asin}] {title} × {qty} @ ${unit_price}` and the total |
 | `add_to_cart` 🔒 | `items: list[{asin: str, quantity: int 1–20}]` | the updated cart (same format as `get_cart`) |
 | `remove_from_cart` | `asin: str`, `quantity: int \| None` (1–20; `None` or at least the cart's quantity removes the product) | the updated cart (same format as `get_cart`) |

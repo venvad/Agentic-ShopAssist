@@ -151,7 +151,12 @@ async def test_step_cap_forces_result_with_only_worker_result_bound() -> None:
     state, model = await _run([*searches, AIMessage(content="Best I found: Voltix Buds Pro.")])
 
     assert len(model.sent) == QNA.max_steps + 1
-    assert model.bound_tools[0] == ["search_products", "search_reviews", "WorkerResult"]
+    assert model.bound_tools[0] == [
+        "search_products",
+        "search_reviews",
+        "get_product_details",
+        "WorkerResult",
+    ]
     assert model.bound_tools[-1] == ["WorkerResult"]
     assert state["result"].summary == "Best I found: Voltix Buds Pro."
 
