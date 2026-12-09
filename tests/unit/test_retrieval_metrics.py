@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from evals.cli import DATASET_FILES
 from evals.evaluators.retrieval import (
     RetrievalRow,
     TimedReranker,
@@ -39,6 +40,8 @@ def test_ndcg_matches_a_hand_computed_value() -> None:
 
     assert ndcg_at(RANKED, RELEVANT, 10) == pytest.approx(dcg / ideal)
     assert ndcg_at(["a", "b", "c", "d"], RELEVANT, 10) == pytest.approx(1.0)
+    # At 5, "c" in sixth place earns nothing.
+    assert ndcg_at(RANKED, RELEVANT, 5) == pytest.approx((dcg - 1 / math.log2(7)) / ideal)
 
 
 async def test_evaluate_averages_each_metric_over_the_rows() -> None:
@@ -73,10 +76,10 @@ def test_load_rows_reads_jsonl_and_applies_the_limit(tmp_path: Path) -> None:
 
 
 def test_format_table_has_a_row_per_mode() -> None:
-    values = {"recall_at_5": 0.5, "recall_at_10": 0.75, "precision_at_5": 0.1, "mrr": 0.4}
-    table = format_table({"dense": values | {"ndcg_at_10": 0.3}})
+    values = {"recall_at_5": 0.5, "recall_at_10": 0.75, "precision_at_5": 0.1, "ndcg_at_5": 0.2}
+    table = format_table({"dense": values | {"mrr": 0.4, "ndcg_at_10": 0.3}})
 
-    assert table.splitlines()[2] == "| dense | 0.500 | 0.750 | 0.100 | 0.400 | 0.300 |"
+    assert table.splitlines()[2] == "| dense | 0.500 | 0.750 | 0.100 | 0.200 | 0.400 | 0.300 |"
 
 
 async def test_timed_reranker_records_every_call_that_has_documents() -> None:
@@ -103,3 +106,10 @@ async def test_timed_reranker_records_every_call_that_has_documents() -> None:
 def test_retrieval_rows_reject_bad_grades_and_empty_fields(row: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         RetrievalRow.model_validate(row)
+
+
+def test_the_hand_labelled_set_loads_with_grades_of_1_or_2() -> None:
+    rows = load_rows(DATASET_FILES["retrieval_needs"])
+
+    assert len(rows) >= 30
+    assert {grade for row in rows for grade in row.relevant.values()} == {1, 2}

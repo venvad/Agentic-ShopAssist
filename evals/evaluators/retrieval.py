@@ -1,4 +1,4 @@
-"""Product retrieval metrics, computed per search mode over `retrieval.jsonl`."""
+"""Product retrieval metrics, computed per search mode over a retrieval dataset."""
 
 import math
 import statistics
@@ -14,7 +14,7 @@ from shopassist.domain.ports import Embedder, Reranker
 from shopassist.retrieval.hybrid import DENSE_VECTOR
 
 TOP_K = 10  # every mode returns this many results; the metrics look at the top 5 and 10
-METRICS = ("recall_at_5", "recall_at_10", "precision_at_5", "mrr", "ndcg_at_10")
+METRICS = ("recall_at_5", "recall_at_10", "precision_at_5", "ndcg_at_5", "mrr", "ndcg_at_10")
 
 SearchFn = Callable[[str], Awaitable[list[str]]]
 
@@ -69,6 +69,7 @@ def score_query(ranked: Sequence[str], relevant: Mapping[str, int]) -> dict[str,
         "recall_at_5": recall_at(ranked, relevant, 5),
         "recall_at_10": recall_at(ranked, relevant, 10),
         "precision_at_5": precision_at(ranked, relevant, 5),
+        "ndcg_at_5": ndcg_at(ranked, relevant, 5),
         "mrr": reciprocal_rank(ranked, relevant),
         "ndcg_at_10": ndcg_at(ranked, relevant, 10),
     }

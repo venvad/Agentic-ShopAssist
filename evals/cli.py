@@ -82,10 +82,12 @@ DATASET_FILES = {
     "tool_calls": DATASETS / "tool_calls.jsonl",
     "generation": DATASETS / "generation.jsonl",
     # Not in SUITES: these run only when named with --suite-filter. A default run never scores
-    # the spent benchmark (docs/decisions.md, evals v2), `turns` measures cost and latency
-    # rather than quality, and `trajectories` runs every scenario three times on the full
-    # app, too slow and costly for every run.
+    # the spent benchmark (docs/decisions.md, evals v2), `retrieval_needs` is a small
+    # hand-labelled set with no gate, `turns` measures cost and latency rather than quality,
+    # and `trajectories` runs every scenario three times on the full app, too slow and costly
+    # for every run.
     "routing_benchmark": DATASETS / "routing_benchmark.jsonl",
+    "retrieval_needs": DATASETS / "retrieval_needs.jsonl",
     "turns": DATASETS / "turns.jsonl",
     "trajectories": DATASETS / "trajectories.jsonl",
 }
@@ -96,6 +98,7 @@ SMOKE_ROWS: dict[str, int | None] = {
     "tool_calls": 60,
     "generation": 30,
     "routing_benchmark": None,
+    "retrieval_needs": None,
     "turns": None,
     "trajectories": None,
 }
@@ -214,11 +217,11 @@ def _parse_positive_int(value: str) -> int:
 async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) -> SuiteResult:  # noqa: PLR0911 - one return per suite
     limit = SMOKE_ROWS[name] if args.suite == "smoke" else None
     path = DATASET_FILES[name]
-    if name == "retrieval":
+    if name.startswith("retrieval"):
         rows = load_rows(path, limit)
         modes, report = await run_retrieval(settings, rows, args.collection_version)
         metrics = {
-            f"retrieval.{mode}.{k}": v for mode, values in modes.items() for k, v in values.items()
+            f"{name}.{mode}.{k}": v for mode, values in modes.items() for k, v in values.items()
         }
         return SuiteResult(name, metrics, f"{len(rows)} queries\n\n{report}")
     if settings.llm.fake:
