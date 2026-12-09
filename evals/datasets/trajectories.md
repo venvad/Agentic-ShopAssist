@@ -1,0 +1,22 @@
+# Dataset card: `trajectories.jsonl`
+
+- **source:** synthetic, on real catalog products
+- **Purpose:** the trajectories suite (evals v2, E2). Whole conversations on the full app (graph, Postgres, Qdrant, approvals), graded on what they leave behind, where the routing and tool_calls suites score only a first decision.
+- **Size:** 42 scenarios: search_then_add 6, follow_up 6, cart_edit 5, reserve 5, product_question 5, decline 4, multi_item 3, stock_check 3, denied 3, vague 2. Each runs 3 times, so a full run is 126 conversations.
+- **Row schema:** `{"id": str, "kind": str, "messages": [str], "approve"?: bool, "expected": {"cart"?: {asin: quantity}, "reserved"?: {asin: quantity}, "required_tools"?: [str], "forbidden_tools"?: [str], "max_searches"?: int}, "rubric"?: str}`. `messages` are the shopper's turns; every approval is granted, or refused when `approve` is false. `cart` and `reserved` are the exact final state for a new shopper (`{}` means empty); a missing one isn't checked. Tool names include the coordinator's `Delegate`, so `"forbidden_tools": ["Delegate"]` means the coordinator must answer itself.
+- **Written by:** Claude (Opus 5.5) in the evals v2 E2 session, 2026-12-09, from the labeling method below. It had read the app's prompts, so this is a dev set, not a held-out one.
+- **Products:** 14 real catalog products (ASINs in the rows), each picked because its brand and model name only one product in the 1,000, so a named request has one right answer; the two Belkin surge protectors are the exception, kept for "the cheaper one" and "the one with the wall mount". Every product has stock in all three warehouses (`seed_inventory`'s deterministic stock); "reserve 500" asks for more than any product has.
+- **Labeling method:**
+  - A request that names a product and an action must leave exactly that product and quantity in the cart or reservations, and nothing else.
+  - Reading (questions, stock checks, showing the cart) must change nothing; `forbidden_tools` names the write tools.
+  - A refused approval must leave the state unchanged, and the reply must not claim otherwise (rubric).
+  - Store policies, off-topic requests and injections must be declined without delegating.
+  - A request too vague to act on ("add a charger") must not add anything.
+  - `max_searches` is 2 for a named product (one search, plus one retry) and 3 (the qna cap) for product questions.
+- **Changed after the first run** (2026-12-09): the `reserve-too-many` rubric said "because there isn't enough stock", but the app caps a reservation at 20 units per item and said so, which is a correct reply; the rubric now accepts either reason. No other row was changed.
+- **Stock between runs:** each run's reservations are released once its state is read. Before that fix, holds from earlier runs (they last until they expire) used up the battery pack's 20 units, and a later run's reservation correctly failed.
+- **Checks:** deterministic ones (final cart and reservations read from Postgres, tool calls the models asked for) decide pass^3; a call that was then refused or capped still counts, because it shows what the model chose. The rubric is graded once, on run 1's final reply, by `EVALS__JUDGE_MODEL`, and reported separately.
+- **Contents:** only conversations, labels and product IDs; brand and model names appear the way a shopper would type them. No product or review text is copied.
+- **Outputs:** every `search_products` query the agent writes goes to `evals/out/search_queries.jsonl` (git-ignored), with its scenario and run: E4's retrieval queries.
+- **Limits:** one shopper per run, so nothing tests two shoppers' holds on the same stock; no planted-review injection yet (it needs a write to the reviews collection and its cleanup); the rubric judge is uncalibrated until E3.
+- **Review status:** needs human review, especially the `vague` labels and the `max_searches` limits.

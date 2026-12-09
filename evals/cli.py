@@ -22,7 +22,7 @@ from langsmith import Client
 from openai import AsyncOpenAI
 from pydantic import BaseModel, SecretStr
 
-from evals.evaluators import generation, routing, tool_calls, turns
+from evals.evaluators import generation, routing, tool_calls, trajectories, turns
 from evals.evaluators.retrieval import (
     TOP_K,
     RetrievalRow,
@@ -57,6 +57,7 @@ EVALS = Path(__file__).parent
 DATASETS = EVALS / "datasets"
 THRESHOLDS = EVALS / "thresholds.yaml"
 SUMMARY = EVALS / "out" / "summary.md"
+SEARCH_QUERIES = EVALS / "out" / "search_queries.jsonl"  # the trajectories' searches, for E4
 SUITES = ("retrieval", "routing", "tool_calls", "generation")
 DATASET_FILES = {
     "retrieval": DATASETS / "retrieval.jsonl",
@@ -65,11 +66,13 @@ DATASET_FILES = {
     "generation": DATASETS / "generation.jsonl",
     # Not in SUITES: these run only when named with --suite-filter. A default run never scores
     # the frozen held-out sets or the frozen benchmark (docs/decisions.md, held-out evals and
-    # evals v2), and `turns` measures cost and latency rather than quality.
+    # evals v2), `turns` measures cost and latency rather than quality, and `trajectories` runs
+    # every scenario three times on the full app, too slow and costly for every run.
     "routing_holdout": DATASETS / "routing_holdout.jsonl",
     "tool_calls_holdout": DATASETS / "tool_calls_holdout.jsonl",
     "routing_benchmark": DATASETS / "routing_benchmark.jsonl",
     "turns": DATASETS / "turns.jsonl",
+    "trajectories": DATASETS / "trajectories.jsonl",
 }
 # The smoke suite runs the first N rows of each dataset (None: every row).
 SMOKE_ROWS: dict[str, int | None] = {
@@ -81,6 +84,7 @@ SMOKE_ROWS: dict[str, int | None] = {
     "tool_calls_holdout": 45,
     "routing_benchmark": None,
     "turns": None,
+    "trajectories": None,
 }
 SEED_ROWS = {"retrieval": 150, "generation": 100}
 EVAL_USER = "user:evals"  # the generation suite's turns run as this user, on new threads
@@ -149,7 +153,7 @@ def _parse_positive_int(value: str) -> int:
     return number
 
 
-async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) -> SuiteResult:
+async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) -> SuiteResult:  # noqa: PLR0911 - one return per suite
     limit = SMOKE_ROWS[name] if args.suite == "smoke" else None
     path = DATASET_FILES[name]
     if name == "retrieval":
@@ -168,6 +172,8 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
         return await run_tool_calls(settings, name, tool_calls.load_rows(path, limit), experiment)
     if name == "turns":
         return await run_turns(settings, turns.load_rows(path, limit), experiment)
+    if name == "trajectories":
+        return await run_trajectories(settings, trajectories.load_rows(path, limit), experiment)
     return await run_generation(settings, generation.load_rows(path, limit), experiment)
 
 
@@ -285,6 +291,64 @@ async def run_turns(
         )
     report = turns.format_report(results, timed.latencies_ms)
     return _suite_result("turns", turns.metrics(results), report, experiment_name, len(rows))
+
+
+async def run_trajectories(
+    settings: Settings, rows: Sequence[trajectories.ScenarioRow], experiment: Experiment | None
+) -> SuiteResult:
+    """Run each scenario on the whole production app, three times, and grade the cart and
+    reservations it leaves in Postgres; writes every product search to `SEARCH_QUERIES`.
+    """
+    judge = create_judge(settings)
+    async with (
+        db.create_pool(settings.db) as pool,
+        qdrant.create_client(settings.qdrant) as qdrant_client,
+        search_providers(settings) as providers,
+    ):
+        checkpointer = InMemorySaver(serde=checkpoint_serializer())
+        graph = build_graph(_gateway(settings), settings.agent, checkpointer)
+        deps = build_dependencies(settings, pool, qdrant_client, providers, graph)
+
+        def new_context() -> RequestContext:
+            # A new shopper per run, so every cart starts empty and holds no reservations.
+            return deps.request_context(f"user:trajectory-{uuid4().hex[:12]}", uuid4())
+
+        async def read_and_release(user_id: str) -> trajectories.FinalState:
+            """The run's final state; then its holds are released, or the stock they take
+            would make a later run's reservation fail (they last until they expire).
+            """
+            cart = await deps.carts.get(user_id)
+            async with pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute(_ACTIVE_RESERVATIONS, (user_id,))
+                held = {row["asin"]: int(row["quantity"]) for row in await cur.fetchall()}
+                await cur.execute(_RELEASE_RESERVATIONS, (user_id,))
+            return trajectories.FinalState({i.asin: i.quantity for i in cart.items}, held)
+
+        run_row = partial(
+            trajectories.run_row, graph, new_context, read_and_release, judge.meets_rubric
+        )
+        results, experiment_name = await run_rows(rows, run_row, trajectories.scores, experiment)
+    records = trajectories.search_query_records(results)
+    SEARCH_QUERIES.parent.mkdir(exist_ok=True)
+    SEARCH_QUERIES.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    return _suite_result(
+        "trajectories",
+        trajectories.metrics(results),
+        trajectories.format_report(results),
+        experiment_name,
+        len(rows),
+        trajectories.metric_rows(results),
+    )
+
+
+# A shopper's live holds, per product, summed over warehouses.
+_ACTIVE_RESERVATIONS = """
+SELECT asin, SUM(quantity) AS quantity FROM inventory.reservations
+WHERE user_id = %s AND status = 'active' AND expires_at > now() GROUP BY asin
+"""
+_RELEASE_RESERVATIONS = """
+UPDATE inventory.reservations SET status = 'released' WHERE user_id = %s AND status = 'active'
+"""
 
 
 def _rerank_usd_per_call() -> float:

@@ -1,0 +1,266 @@
+"""Whole conversations on the full app, graded on what they leave behind (evals v2, E2).
+
+Each scenario is a short conversation for a new shopper. Every approval it raises is granted, or
+every one refused when the scenario says so. A run passes when the cart and reservations it
+leaves in Postgres are the expected ones and its tool calls keep to the scenario's rules: tools
+that must or must not be called, and a cap on product searches. Each scenario runs `ATTEMPTS`
+times; pass^k counts a scenario only when every run passes, since a shopper meets each run
+once. The judge grades the first run's final reply against the scenario's rubric, once:
+a judge's verdict isn't deterministic, so it stays out of pass^k.
+"""
+
+import statistics
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from langchain_core.callbacks import AsyncCallbackHandler
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, LLMResult
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command
+from pydantic import BaseModel, Field
+
+from evals.summary import format_interval
+from shopassist.agents.approval import ApprovalRequest, Decision
+from shopassist.agents.context import RequestContext
+from shopassist.agents.graph import ParentGraph
+from shopassist.agents.state import ParentState, TurnContext
+
+ATTEMPTS = 3
+METRICS = ("pass_rate", "pass_hat_3", "rubric_pass_rate")
+
+
+class Expected(BaseModel):
+    cart: dict[str, int] | None = None  # the exact final cart (ASIN: quantity); None: unchecked
+    reserved: dict[str, int] | None = None  # units held per ASIN at the end; None: unchecked
+    required_tools: list[str] = []
+    forbidden_tools: list[str] = []
+    max_searches: int | None = None  # search_products calls the model asked for, in all turns
+
+
+class ScenarioRow(BaseModel):
+    id: str = Field(min_length=1)
+    kind: str = Field(min_length=1)  # the report groups by it
+    messages: list[str] = Field(min_length=1)  # the shopper's turns, in order
+    approve: bool = True  # grant every approval, or refuse every one
+    expected: Expected
+    rubric: str | None = None  # what the final reply must do, for the judge
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    name: str
+    args: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    calls: tuple[ToolCall, ...]
+    reply: str
+    cart: dict[str, int]
+    reserved: dict[str, int]
+    failures: tuple[str, ...]  # the checks it failed; empty when it passed
+
+    @property
+    def passed(self) -> bool:
+        return not self.failures
+
+    @property
+    def search_queries(self) -> list[str]:
+        return [str(c.args.get("query", "")) for c in self.calls if c.name == "search_products"]
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioResult:
+    row: ScenarioRow
+    attempts: tuple[Attempt, ...]
+    rubric_passed: bool | None = None  # None: no rubric, or the judge wouldn't grade it
+
+    @property
+    def passed_all(self) -> bool:
+        return all(attempt.passed for attempt in self.attempts)
+
+
+@dataclass(frozen=True, slots=True)
+class FinalState:
+    cart: dict[str, int] = field(default_factory=dict)
+    reserved: dict[str, int] = field(default_factory=dict)
+
+
+type ReadState = Callable[[str], Awaitable[FinalState]]
+type RubricCheck = Callable[[str, str, str], Awaitable[bool | None]]
+
+
+class ToolCallRecorder(AsyncCallbackHandler):
+    """Every tool call any model in the run asked for, the coordinator's and workers' alike.
+
+    A call that was then refused (by the shopper, or the search cap) still counts: it shows what
+    the model decided, which is what the rules are about.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[ToolCall] = []
+
+    async def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
+        for generation in (g for gs in response.generations for g in gs):
+            message = generation.message if isinstance(generation, ChatGeneration) else None
+            if isinstance(message, AIMessage):
+                self.calls += [ToolCall(c["name"], c["args"]) for c in message.tool_calls]
+
+
+def load_rows(path: Path, limit: int | None = None) -> list[ScenarioRow]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    rows = [ScenarioRow.model_validate_json(line) for line in lines if line.strip()]
+    return rows[:limit]
+
+
+async def run_row(
+    graph: ParentGraph,
+    new_context: Callable[[], RequestContext],
+    read_state: ReadState,
+    rubric_check: RubricCheck,
+    row: ScenarioRow,
+    attempts: int = ATTEMPTS,
+) -> ScenarioResult:
+    """Run the scenario `attempts` times, each for a new shopper, and judge the first reply."""
+    results = [await run_attempt(graph, new_context(), read_state, row) for _ in range(attempts)]
+    rubric_passed = None
+    if row.rubric is not None:
+        conversation = "\n".join(f"Shopper: {text}" for text in row.messages)
+        rubric_passed = await rubric_check(conversation, results[0].reply, row.rubric)
+    return ScenarioResult(row, tuple(results), rubric_passed)
+
+
+async def run_attempt(
+    graph: ParentGraph, context: RequestContext, read_state: ReadState, row: ScenarioRow
+) -> Attempt:
+    recorder = ToolCallRecorder()
+    config: RunnableConfig = {**context.to_config(), "callbacks": [recorder]}
+    reply = ""
+    for text in row.messages:
+        reply = await _send(graph, config, text, approve=row.approve)
+    state = await read_state(context.user_id)
+    calls = tuple(recorder.calls)
+    return Attempt(calls, reply, state.cart, state.reserved, check(row.expected, calls, state))
+
+
+def check(expected: Expected, calls: Sequence[ToolCall], state: FinalState) -> tuple[str, ...]:
+    """The rules this run broke, each said in a few words for the report."""
+    names = [call.name for call in calls]
+    failures = []
+    if expected.cart is not None and state.cart != expected.cart:
+        failures.append(f"cart {state.cart}, expected {expected.cart}")
+    if expected.reserved is not None and state.reserved != expected.reserved:
+        failures.append(f"reserved {state.reserved}, expected {expected.reserved}")
+    failures += [f"never called {tool}" for tool in expected.required_tools if tool not in names]
+    failures += [f"called {tool}" for tool in expected.forbidden_tools if tool in names]
+    searches = names.count("search_products")
+    if expected.max_searches is not None and searches > expected.max_searches:
+        failures.append(f"{searches} searches, at most {expected.max_searches} allowed")
+    return tuple(failures)
+
+
+async def _send(graph: ParentGraph, config: RunnableConfig, text: str, *, approve: bool) -> str:
+    """One shopper message run to the end of its turn; returns the assistant's reply."""
+    graph_input: ParentState | Command[str] = ParentState(
+        messages=[HumanMessage(text)], turn=TurnContext(turn_id=str(uuid4()))
+    )
+    while True:
+        await graph.ainvoke(graph_input, config)
+        state = await graph.aget_state(config)
+        if not state.interrupts:
+            turn: TurnContext = state.values["turn"]
+            return turn.answer or ""
+        request = ApprovalRequest.model_validate(state.interrupts[0].value)
+        decision = Decision(approved=approve).model_dump()
+        graph_input = Command(resume={action.action_id: decision for action in request.actions})
+
+
+def scores(result: ScenarioResult) -> dict[str, float]:
+    values = {
+        "pass_rate": statistics.fmean(a.passed for a in result.attempts),
+        "pass_hat_3": float(result.passed_all),
+    }
+    if result.rubric_passed is not None:
+        values["rubric_pass"] = float(result.rubric_passed)
+    return values
+
+
+def metrics(results: Sequence[ScenarioResult]) -> dict[str, float]:
+    """pass_rate over every run, pass_hat_3 over scenarios, rubric_pass_rate over judged ones."""
+    attempts = [a for r in results for a in r.attempts]
+    graded = [r.rubric_passed for r in results if r.rubric_passed is not None]
+    values = {
+        "pass_rate": statistics.fmean(a.passed for a in attempts),
+        "pass_hat_3": statistics.fmean(r.passed_all for r in results),
+    }
+    if graded:
+        values["rubric_pass_rate"] = statistics.fmean(graded)
+    return values
+
+
+def metric_rows(results: Sequence[ScenarioResult]) -> dict[str, int]:
+    return {
+        "pass_rate": sum(len(r.attempts) for r in results),
+        "pass_hat_3": len(results),
+        "rubric_pass_rate": sum(r.rubric_passed is not None for r in results),
+    }
+
+
+def format_report(results: Sequence[ScenarioResult]) -> str:
+    """A table per kind, then each failed run's broken rules and each failed rubric."""
+    lines = [
+        "| kind | scenarios | pass rate | pass^3 | 95% interval (pass^3) | rubric |",
+        "|---|---|---|---|---|---|",
+    ]
+    for kind, group in _by_kind(results).items():
+        values = metrics(group)
+        rubric = f"{values['rubric_pass_rate']:.3f}" if "rubric_pass_rate" in values else "-"
+        lines.append(
+            f"| {kind} | {len(group)} | {values['pass_rate']:.3f} | {values['pass_hat_3']:.3f} "
+            f"| {format_interval(values['pass_hat_3'], len(group))} | {rubric} |"
+        )
+    failed = [r for r in results if not r.passed_all]
+    if failed:
+        lines += ["", "failed runs:"]
+        for result in failed:
+            lines.append(f"- {result.row.id}: {result.row.messages[-1]}")
+            lines += [
+                f"  run {i}: {'; '.join(a.failures)}"
+                for i, a in enumerate(result.attempts, 1)
+                if not a.passed
+            ]
+    rubric_misses = [r for r in results if r.rubric_passed is False]
+    if rubric_misses:
+        lines += ["", "replies that missed their rubric (run 1):"]
+        lines += [
+            f"- {r.row.id} ({r.row.rubric}): {r.attempts[0].reply[:300]}" for r in rubric_misses
+        ]
+    searches = [len(a.search_queries) for r in results for a in r.attempts]
+    if searches:
+        lines += [
+            "",
+            f"product searches per run: mean {statistics.fmean(searches):.1f}, "
+            f"max {max(searches)}; at 3 (the cap) in {searches.count(3)} of {len(searches)} runs",
+        ]
+    return "\n".join(lines)
+
+
+def search_query_records(results: Sequence[ScenarioResult]) -> list[dict[str, Any]]:
+    """Every product search the agent wrote, with its scenario: E4's retrieval queries."""
+    return [
+        {"scenario": r.row.id, "attempt": i, "query": query}
+        for r in results
+        for i, a in enumerate(r.attempts, 1)
+        for query in a.search_queries
+    ]
+
+
+def _by_kind(results: Sequence[ScenarioResult]) -> dict[str, list[ScenarioResult]]:
+    groups: dict[str, list[ScenarioResult]] = {}
+    for result in results:
+        groups.setdefault(result.row.kind, []).append(result)
+    return groups

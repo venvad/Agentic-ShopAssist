@@ -651,3 +651,25 @@ The first two rules sit right after "call Delegate", as its exceptions. The decl
 **First exact `argument_match` run** (`tool_calls-full-39917015`, 84 rows, 2026-12-08): `tool_accuracy` 1.000 (0.956–1.000), `argument_match` 0.976 (0.917–0.993); by agent qna 0.951 (41 rows), cart 1.000 (23, including the 3 partial removals), inventory 1.000 (20). That is the 0.975 the loose check gave on 81 rows: no call passed an argument it wasn't asked for, and the only misses are still the two qna rows that ask for a number of results ("give 8 options", "find 2") and get `top_k` 10. So the looser check hid nothing on this set; its single-step, hand-written tasks are too easy to tell the two checks apart, which E2's multi-step trajectories are for.
 
 **LangSmith's free-tier trace quota ran out** during that run ("Monthly unique traces usage limit exceeded", HTTP 429), after the day's routing runs. The scores are computed locally and unaffected, but that experiment and later traces may be incomplete in LangSmith until the quota resets or the plan changes.
+
+## E2 (evals v2, trajectories)
+
+**A trajectories suite** (`--suite-filter trajectories`, 42 scenarios in `trajectories.jsonl`, never in a default run). Each scenario is a short conversation for a new shopper on the full app: graph, Postgres, Qdrant and the approval gate, every approval granted or, in 3 scenarios, refused. A run passes when the cart and active reservations it leaves in Postgres are exactly the expected ones and its tool calls keep to the scenario's rules (required and forbidden tools, a cap on product searches). Tool calls are recorded from every model reply in the run, the coordinator's `Delegate` included, so "decline without delegating" is a forbidden `Delegate`. Each scenario runs 3 times, and pass^3 counts it only if all 3 pass, because a shopper meets each run once and a step that works 2 times in 3 is broken for the third shopper. The judge grades a rubric on run 1's final reply, once, and the result is reported apart: its verdicts aren't deterministic, so they stay out of pass^3. The products are 14 real catalog products whose brand and model name only one product; every `search_products` query goes to `evals/out/search_queries.jsonl` for E4. The planted-review injection is left out: it needs a write to the reviews collection and its cleanup, and none of the other scenarios needs one.
+
+**First run** (2026-12-09, `coordinator.v3`, 126 runs, local Postgres and Qdrant):
+
+| kind | scenarios | pass rate | pass^3 |
+|---|---|---|---|
+| all | 42 | 0.897 (0.831–0.939) | 0.881 (0.750–0.948) |
+| search_then_add, follow_up, multi_item, cart_edit, denied, product_question, decline | 32 | 1.000 | 1.000 |
+| reserve | 5 | 0.733 | 0.600 |
+| stock_check | 3 | 0.333 | 0.333 |
+| vague | 2 | 0.500 | 0.500 |
+
+Rubric: 0.789 (15 of 19 judged).
+
+- **Stock and reservation requests for a product not shown yet go straight to inventory, which can't find it.** "Is the REDTIGER T700 dash cam in stock?" and "Reserve 2 of the Aqara FP2 presence sensor" were delegated to inventory ("Reserve 2 of Aqara FP2 presence sensor. Find the matching product if needed."), which has no search tool, so it asked for an ASIN and the coordinator passed that on: "Please provide the ASIN for the Aqara FP2 presence sensor". Of the 5 scenarios that name a product without showing it first, 3 failed every run (the dash cam and soundbar stock checks, the Aqara reservation), one failed 1 run in 3 (the batteries), and the fifth ("reserve 500") left nothing reserved, as expected, but asked for an ASIN instead of saying there wasn't enough stock. Requests to add to the cart don't have the bug: the coordinator chains qna, then cart. The scenarios where an earlier turn had shown the product passed. The routing suites never saw it because they score only the first decision, and a first step to inventory looks reasonable for a stock question.
+- **"Add a charger to my cart" adds a charger the shopper never chose** (3 of 3 runs): qna picks "a suitable general-purpose option" from one search and cart adds it. In the app the approval card would show the product and price before anything changes, so the shopper can refuse it, but the right move is to show options and ask.
+- Everything else passed every run: named products found and added with the right quantities, "the cheaper one" and "the one with the wall mount" resolved, partial removals, refused approvals leaving the cart unchanged, product questions answered without changing anything, and store-policy and off-topic requests declined without a delegation.
+- **No run reached the 3-search cap** (mean 0.9 searches per run, max 2), against 6 of 17 product questions in the production session. These scenarios name products exactly; vague requests, which production had, are what drive search counts up, and E3's questions should cover them.
+
