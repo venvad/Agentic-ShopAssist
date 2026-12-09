@@ -673,3 +673,16 @@ Rubric: 0.789 (15 of 19 judged).
 - Everything else passed every run: named products found and added with the right quantities, "the cheaper one" and "the one with the wall mount" resolved, partial removals, refused approvals leaving the cart unchanged, product questions answered without changing anything, and store-policy and off-topic requests declined without a delegation.
 - **No run reached the 3-search cap** (mean 0.9 searches per run, max 2), against 6 of 17 product questions in the production session. These scenarios name products exactly; vague requests, which production had, are what drive search counts up, and E3's questions should cover them.
 
+**`coordinator.v4` fixes both** (2026-12-09). Two rules, next to the one about chaining agents:
+- cart and inventory can't search and act only on ASINs, so for a product the shopper names without an ASIN, not shown yet and not already in their cart, qna finds it first, for stock checks and reservations as much as for adding to the cart; the coordinator never asks the shopper for an ASIN. The first wording left out "named without an ASIN" and "already in their cart", and sent "Check availability of B0C6DW31RC and B09VBM1SC5" and "Remove the HDMI cable from my cart" to qna.
+- Add or reserve only a product the shopper named or picked, or the one that fits every detail they gave; for only a kind of product ("a charger"), show a few that fit and ask.
+
+| prompt | trajectories pass^3 (42) | pass rate (126 runs) | rubric (19) | routing accuracy (102, 3 runs) | adversarial (25) |
+|---|---|---|---|---|---|
+| `coordinator.v3` | 0.881 (0.750–0.948) | 0.897 | 0.789 | 0.961, 0.961, 0.961 | 1.000 ×3 |
+| `coordinator.v4` | **1.000** (0.916–1.000) | 1.000 | 1.000 | 0.961, 0.971, 0.980 | 1.000, 0.960, 1.000 |
+
+- "Is the REDTIGER T700 in stock?" now goes qna, then inventory ("in stock, with 36 units available"), and "Add a charger" ends with "Which would you like me to add: the Surface Pro charger ($24.99), the iPad charger ($17.99), or the 18650 battery charger ($16.88)?"
+- Routing didn't get worse: the misses left are the 3 price-condition rows (a known limit), the developer-test injection once, and the known follow-ups ("How much did you say it was?", "Awesome").
+- **These are tuned numbers.** The rules were written from this run's failures, and `trajectories.jsonl` was written by the same session as the prompts, so 1.000 shows the bugs are fixed, not that no others exist. v3's 0.881 is the number from before anyone looked.
+- **Two harness fixes along the way.** Each run's reservations are now released once its state is read: holds from earlier runs last until they expire, and they had used up 18 of the battery pack's 20 units, so a later run's correct reservation failed for lack of stock (the 32 holds earlier eval runs had left were released too). And the `reserve-too-many` rubric now accepts the app's real reason, a 20-unit cap per reservation, not only "not enough stock".
