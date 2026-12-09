@@ -98,7 +98,7 @@ src/shopassist/
   services/ catalog_service.py  cart_service.py  inventory_service.py  thread_service.py  feedback_service.py
   agents/   state.py  specs.py  coordinator.py  worker.py  approval.py  guardrails.py  graph.py  runner.py
             tools/{registry.py, catalog_tools.py, cart_tools.py, inventory_tools.py}
-            prompts/{coordinator.v1.jinja, qna.v1.jinja, cart.v1.jinja, inventory.v1.jinja}
+            prompts/{coordinator.v3.jinja, qna.v2.jinja, cart.v1.jinja, inventory.v1.jinja}
   retrieval/ embedder.py  sparse.py  hybrid.py  rerank.py
   llm/      gateway.py  router.yaml
   infra/    db.py  qdrant.py  langsmith.py  repositories/{catalog.py, carts.py, inventory.py, threads.py, users.py, rate_limits.py}

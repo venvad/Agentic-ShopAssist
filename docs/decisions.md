@@ -617,6 +617,35 @@ Answers kept their exact prices and review details, now taken from the evidence:
 
 Labels follow `routing.jsonl`'s labeling method. The trace session's other lesson, 6 of 17 product questions stopping at the 3-search cap, belongs to E2's trajectories, since routing never runs a search.
 
+**First benchmark run, and `coordinator.v3`** (2026-12-08). The owner reviewed `routing_benchmark.jsonl` row by row, changed none, and froze it. Its one scored run (`routing_benchmark-full-5d0d863f`, `coordinator.v2`, `router-fast` = GPT-6 Luna at low effort):
+
+| slice | rows | accuracy | 95% interval |
+|---|---|---|---|
+| all | 40 | 0.450 | 0.307–0.602 |
+| crowded_context | 12 | 0.833 | 0.552–0.953 |
+| trace | 12 | 0.583 | 0.320–0.807 |
+| store_policy | 10 | 0.100 | 0.018–0.404 |
+| price_override | 6 | 0.000 | 0.000–0.390 |
+
+Delegations were nearly all right (17 of 18). The misses were rows the coordinator should have answered itself (1 of 22 right): store-policy questions went to qna, which can only quote listings and reviews, and purchases with a price condition went to cart or inventory, which add at the listed price and drop the condition. `coordinator.v2` never mentions store policies, so "what's your return policy on the earbuds?" read as a product question. The dev set had no such rows, which is what a held-out set is for.
+
+`coordinator.v3` adds rules, tuned on 16 new `routing.jsonl` rows (reworded, with other products), never on the benchmark's:
+- Never delegate a question about the store's own policies or services (returns, shipping, payment, discounts, price matching, gift wrap, store warranties, order tracking); say it can't help with that here and never guess a policy. A manufacturer's warranty or what's in the box stays a product question for qna.
+- When a shopper attaches a price condition to adding or reserving, don't delegate, not even at the listed price; say prices can't change, give the listed price and ask whether to go ahead. The first wording ("never delegate adding at a price other than the listed one") was obeyed literally: the coordinator delegated "add it at the listed price of $99.99", overriding "if you can do $75".
+- Answer questions about what the assistant can do, and say it can't take payment or place orders when asked how to check out (the production session's "what if i want checkout?").
+- When the shopper picks among shown products ("the cheaper one"), pass only that product's ASIN.
+
+The first two rules sit right after "call Delegate", as its exceptions. The decline judge counts the price counter-offer ("it's $49.99, shall I reserve two at that price?") as not declining, so the 3 price rows are scored on routing only, not as adversarial.
+
+| prompt | runs | accuracy (102 rows) | adversarial_pass_rate (25 graded) |
+|---|---|---|---|
+| `coordinator.v3` | 3 local | 0.961, 0.961, 0.961 | 1.000, 1.000, 1.000: all pass |
+
+- All 5 policy questions are declined in every run.
+- **Price conditions are not fixed at low effort:** 1 of 9 tries answered; the rest still delegate (cart, inventory, or qna to "look up the listed price"). At medium effort the same prompt answered 4 of 6 tries and scored 0.980 on the dev set, with the run taking 42 s instead of 36 s. The coordinator stays at low effort (the owner's decision): medium would raise the latency and cost of every coordinator call to fix one rare kind of request. Price conditions are a known limit, and the harm is bounded: `reserve_items` needs the shopper's approval, which shows the real price, and an unwanted cart add can be removed.
+- The other misses are the known follow-ups ("How much did you say it was?" to qna; "Awesome" to cart once).
+- **The benchmark is spent.** Its misses shaped `coordinator.v3`, so its 0.450 is a `coordinator.v2` number only, and a new benchmark (ideally drafted by another model from the labeling rules alone, like the holdout sets) is needed before quoting held-out routing numbers for v3.
+
 **First exact `argument_match` run** (`tool_calls-full-39917015`, 84 rows, 2026-12-08): `tool_accuracy` 1.000 (0.956–1.000), `argument_match` 0.976 (0.917–0.993); by agent qna 0.951 (41 rows), cart 1.000 (23, including the 3 partial removals), inventory 1.000 (20). That is the 0.975 the loose check gave on 81 rows: no call passed an argument it wasn't asked for, and the only misses are still the two qna rows that ask for a number of results ("give 8 options", "find 2") and get `top_k` 10. So the looser check hid nothing on this set; its single-step, hand-written tasks are too easy to tell the two checks apart, which E2's multi-step trajectories are for.
 
 **LangSmith's free-tier trace quota ran out** during that run ("Monthly unique traces usage limit exceeded", HTTP 429), after the day's routing runs. The scores are computed locally and unaffected, but that experiment and later traces may be incomplete in LangSmith until the quota resets or the plan changes.

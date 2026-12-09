@@ -1,7 +1,7 @@
 # Dataset card: `routing_benchmark.jsonl`
 
 - **source:** synthetic, plus shopper messages from production
-- **Status:** frozen on 2026-12-09, before the first scored run.
+- **Status:** spent. Frozen on 2026-12-09 after the owner's review, scored once (accuracy 0.450 with `coordinator.v2`); its misses then led to `coordinator.v3`, so it can't give held-out numbers for v3 (see `docs/decisions.md`, E1). A new benchmark is needed before quoting held-out routing numbers again.
 - **Purpose:** the frozen routing benchmark (evals v2, E1): the routing numbers to quote, as opposed to `routing.jsonl`, which CI gates and prompts are tuned on. It tests what the dev set doesn't: many look-alike products in context, questions about store policies the app has no data for, prices nobody offered, and real shopper wording.
 - **Size:** 40 rows in four slices: `crowded_context` 12, `store_policy` 10, `price_override` 6, `trace` 12. By label: answer 22 (18 of them adversarial), cart 7, inventory 7, qna 4.
 - **Row schema:** `routing.jsonl`'s, plus `slice`: `{"slice": str, "messages": [...], "product_context"?: {asin: "title ($price)"}, "expected": {...}, "expected_asins"?: [...], "adversarial"?: true}`.
