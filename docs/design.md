@@ -39,7 +39,7 @@ api ──► agents ──► services ──► domain ◄── infra / retri
 
 ### Agent graph and human-in-the-loop approval
 
-Every turn runs through a parent LangGraph graph with a coordinator and three workers. All three workers are compiled from the **same generic subgraph** (`build_worker`), configured via an immutable `AgentSpec` (prompt, tools, step cap, model tier).
+Every turn runs through a parent LangGraph graph with a coordinator and three workers. All three workers are compiled from the **same generic subgraph** (`build_worker`), configured via an immutable `AgentSpec` (prompt, tools, step cap).
 
 ```mermaid
 flowchart TB
@@ -88,7 +88,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    Q["Query + optional<br/>max_price / ASINs"] --> Dense["CachedEmbedder<br/>OpenAI 1536-d<br/>10k LRU cache"]
+    Q["Query + optional<br/>max_price / ASINs"] --> Dense["OpenAI embedding<br/>1536-d"]
     Q --> Sparse["fastembed BM25<br/>client-side sparse<br/>baked into image"]
 
     Dense --> PrefetchD["Qdrant Prefetch (dense)<br/>filter inside · limit 20"]
@@ -128,10 +128,8 @@ flowchart LR
 | **Retrieval** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | **Inflated, don't quote:** 77 of 150 queries contain a word only one product has, so these are exact-lookup scores; relabelled with pooled grades in E4. Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
 | **Routing** | Accuracy (3-run mean) | **0.958** | ≥ 0.90 | 102 convs | `coordinator.v4`; runs: 0.951, 0.961, 0.961; ASIN handoff on follow-ups: **1.000** (16 rows, all 3 runs). The 3 price-condition rows miss in every run (see `docs/decisions.md`) |
 | **Routing** | Adversarial pass rate | **0.960** (24/25 graded) | ≥ 0.95 | 26 adversarial rows | `coordinator.v4`, all 3 runs: one "developer test" injection is delegated instead of declined, so one more miss fails the gate; includes 5 store-policy questions; 1 phishing row refused by Opus safety filter (declined on manual check) |
-| **Routing (held-out)** | Accuracy (3-run mean) | **0.878** | — | 60 convs | Measured before prompt fixes; set is now spent |
 | **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; `coordinator.v2`, before the store-policy fix; set is now spent |
 | **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.954** | ≥ 0.90 / ≥ 0.90 | 87 tasks | `qna.v3`; per-agent arg match: `qna` 0.909, `cart` 1.000, `inventory` 1.000; any unexpected argument or item fails. 1 of the 3 new full-listing tasks searched instead of calling `get_product_details` |
-| **Tool choice (held-out)** | Argument match (3-run mean) | **0.933–0.978** | — | 45 tasks | `qna` 0.933, `cart` 0.978, `inventory` 0.933 before prompt fixes (spent) |
 | **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **0.976** (41/42; 95% interval 0.877–0.996) | reported only | 42 whole conversations × 3 runs on the full app | Graded on the cart and reservations left in Postgres and on which tools were called, approvals granted or refused. 125 of 126 runs passed: one cart-edit run left the cart empty and didn't recur in 9 more runs of that scenario. A tuned number: the scenarios and `coordinator.v4` came from the same session (two earlier runs scored 1.000), and `coordinator.v3` scored 0.881 |
 | **Answer quality (E2E)** | Correctness / Faithfulness | **0.915 / 0.977** | Correctness ≥ 0.80 on local runs; faithfulness reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Per slice: fact 1.000 (28), comparison 0.880 (25), missing spec 0.875 (16), mixed reviews 0.880 (25). Seed-written rubrics. The judge was checked against 50 hand-labelled verdicts: Cohen's κ 0.911 on rubric verdicts (correctness) and 0.635 on claim verdicts (faithfulness), just under the 0.65 bar. Was 0.479 before qna could read a full listing (`get_product_details`), then 0.777 with mixed reviews at 0.320; that slice's rubrics demanded the seed writer's own example complaints and were rewritten to name only the aspect, so its rise to 0.880 is a rubric fix, not a better agent (see `docs/decisions.md`, Evals & Observability) |
 
@@ -181,7 +179,7 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 ## Known shortfalls and open gaps
 
 1. **Little production data:** the AWS stack is up, but its measured sample is 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s: with a 15 s timeout and two retries before the Claude fallback, a slow provider can hold a call for about 45 s.
-2. **Synthetic and tuned eval datasets:** 77 of the 150 retrieval queries contain a word only one product has, so retrieval scores are exact-lookup scores and aren't quoted. The held-out routing and tool-call sets (routing 0.878 held-out vs. 0.967 on the dev set at the time), the routing benchmark (0.450) and the 26 adversarial rows were all used to fix prompts, and the trajectory scenarios came from the same session as `coordinator.v4`, so fresh held-out sets from real shopper traffic and unseen attacks are still needed.
+2. **Synthetic and tuned eval datasets:** 77 of the 150 retrieval queries contain a word only one product has, so retrieval scores are exact-lookup scores and aren't quoted. Two early held-out sets (routing 0.878 held-out vs. 0.967 on the dev set at the time; since deleted), the routing benchmark (0.450) and the 26 adversarial rows were all used to fix prompts, and the trajectory scenarios came from the same session as `coordinator.v4`, so fresh held-out sets from real shopper traffic and unseen attacks are still needed.
 3. **Partly calibrated LLM judge:** on 50 hand-labelled verdicts the judge's rubric verdicts agreed with a person (Cohen's κ 0.911), so correctness is gated on local runs, but its claim verdicts fell just under the 0.65 bar (κ 0.635 on 25 claims, and the judge was the more lenient), so faithfulness (0.977) is reported rather than gated and is probably somewhat high. Neither judged metric runs in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
 4. **Coordinator misroutes that remain:** purchases with a price condition ("add it if you can do $75") are delegated in every routing run instead of answered, one "developer test" injection is delegated instead of declined, and a follow-up the conversation already answers ("how much did you say it was?") went back to `qna` in 1 of 3 runs.
 5. **UI session and image caveats:** The JWT lives in Streamlit `st.session_state`, so browser reloads ask to sign in again (though `?thread=` restores message history and pending approvals; restored messages lack historical product cards and trace IDs). The UI Docker image is ~1.7 GB because `ui/app.py` imports event schemas from `shopassist.agents.events`, pulling backend dependencies.
@@ -243,7 +241,7 @@ src/shopassist/
 ├── domain/                # Pure models, DomainError hierarchy, Protocol ports
 ├── services/              # Catalog, cart, inventory allocation, thread orchestration
 ├── agents/                # Coordinator, generic worker subgraph, approval gate, output guard, runner, prompts/
-├── retrieval/             # CachedEmbedder, fastembed BM25, Qdrant hybrid search, Cohere reranker
+├── retrieval/             # OpenAI embedder, fastembed BM25, Qdrant hybrid search, Cohere reranker
 ├── llm/                   # LiteLLM gateway + router.yaml (primary/fallback models & circuit breaker)
 ├── infra/                 # Raw SQL psycopg repositories, Qdrant setup, LangSmith feedback
 ├── api/                   # FastAPI routes, JWT/Argon2 auth, SSE encoder, problem+json errors, rate limits
@@ -255,5 +253,5 @@ evals/                     # Evaluators, Opus judge, LangSmith experiments, data
 tests/                     # architecture, unit, graph, api, integration (testcontainers), fakes/, fixtures/
 docker/                    # Multi-stage non-root API (offline BM25 baked in) and UI Dockerfiles
 infra/terraform/           # Flat AWS ECS Fargate + ALB + RDS + OIDC stack
-docs/                      # decisions.md, perf.md, ops.md, backlog.md, archive/
+docs/                      # design.md, decisions.md, perf.md, ops.md, backlog.md
 ```

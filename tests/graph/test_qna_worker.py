@@ -28,7 +28,7 @@ async def _run(
     replies: list[AIMessage], asins: list[str] | None = None
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     model = ScriptedChatModel(replies=replies)
-    worker = build_worker(QNA, LLMGateway({QNA.model_group: model}))
+    worker = build_worker(QNA, LLMGateway({"agent-default": model}))
     context = _context(asins if asins is not None else [EARBUDS.asin, HEADPHONES.asin])
     state = await worker.ainvoke({"task": "Find wireless earbuds"}, context.to_config())
     assert model.replies == [], "every scripted reply should have been used"
@@ -124,7 +124,7 @@ async def test_product_searches_past_the_limit_are_refused_without_searching() -
             report_reply("done", "No webcam fits.", []),
         ]
     )
-    worker = build_worker(QNA, LLMGateway({QNA.model_group: model}))
+    worker = build_worker(QNA, LLMGateway({"agent-default": model}))
 
     await worker.ainvoke({"task": "Find a webcam under $50"}, context.to_config())
 
