@@ -18,6 +18,8 @@ SNIPPET_CHARS = 200
 REVIEW_CHARS = 300
 # A whole listing in 4 of 5 products; past it is mostly the tail of a long description.
 DETAIL_CHARS = 2000
+# Ends a listing that was cut, so the model doesn't take a detail past the cut for a missing one.
+CUT_MARK = " … (listing cut here)"
 _ENTRY_START = re.compile(r"\n(?=\[)")  # each product or review line begins with `[asin]`
 
 
@@ -83,7 +85,9 @@ async def get_product_details(asins: list[str], config: RunnableConfig) -> tuple
     """Read products' full listings: every feature and the description.
 
     search_products shows only the start of each listing. Before saying a listing doesn't give
-    a detail (a spec, a feature, what's in the box, what it works with), read it here.
+    a detail (a spec, a feature, what's in the box, what it works with), read it here. A very
+    long listing ends with "(listing cut here)": if the detail isn't in the part shown, say
+    that part doesn't mention it, not that the listing lacks it.
 
     Example: get_product_details(asins=["B0EXAMPLE1"])
     """
@@ -96,10 +100,14 @@ async def get_product_details(asins: list[str], config: RunnableConfig) -> tuple
 
 
 def format_details(product: Product) -> str:
-    """`format_product`'s first line, then the features and description, cut to `DETAIL_CHARS`."""
+    """`format_product`'s first line, then the features and description; a listing longer than
+    `DETAIL_CHARS` is cut there and ends with `CUT_MARK`.
+    """
     features = "; ".join(_one_line(f) for f in product.features) or "none listed"
     listing = f"Features: {features} | Description: {_one_line(product.description or 'none')}"
-    return f"{_header(product)}\n  {listing[:DETAIL_CHARS]}"
+    if len(listing) > DETAIL_CHARS:
+        listing = listing[:DETAIL_CHARS] + CUT_MARK
+    return f"{_header(product)}\n  {listing}"
 
 
 def format_product(product: Product) -> str:

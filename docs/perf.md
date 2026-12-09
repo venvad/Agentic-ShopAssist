@@ -26,6 +26,22 @@ Measured cost and latency by turn type. Local benchmarks ran before the first AW
 
 Cohere latency across all 29 calls (including setup turns): p50 265 ms, p95 503 ms (within the 1,000 ms timeout).
 
+**Re-measured on 2026-12-09** with `coordinator.v4` and `qna.v3` (`get_product_details`, evidence up to 8,000 characters), same command and dataset, one run, LangSmith upload off:
+
+| kind of turn | turns | $ per 1,000 turns | max $ per turn | LLM share of cost | LLM calls | Cohere calls | input tokens | cached | output tokens | median s | max s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| product question (first turn) | 4 | 5.42 | 0.0073 | 26% | 5.5 | 2.0 | 13,693 | 36% | 595 | 10.0 | 11.2 |
+| follow-up the conversation answers | 2 | 0.04 | <0.0001 | 100% | 1.0 | 0 | 1,369 | 92% | 24 | 1.2 | 1.5 |
+| add a product already shown | 3 | 0.46 | 0.0005 | 100% | 4.0 | 0 | 4,755 | 38% | 222 | 4.0 | 4.5 |
+| find and add in one message | 2 | 3.08 | 0.0032 | 35% | 5.5 | 1.0 | 8,003 | 13% | 497 | 7.3 | 8.2 |
+| cart read | 2 | 0.29 | 0.0003 | 100% | 4.0 | 0 | 4,542 | 60% | 148 | 4.7 | 4.7 |
+| remove from cart | 2 | 0.32 | 0.0003 | 100% | 4.0 | 0 | 4,711 | 59% | 194 | 3.9 | 4.1 |
+| stock check on a product shown | 2 | 0.44 | 0.0004 | 100% | 4.0 | 0 | 4,129 | 30% | 196 | 4.1 | 4.1 |
+| reserve a product shown | 2 | 0.51 | 0.0005 | 100% | 4.0 | 0 | 4,662 | 31% | 254 | 4.5 | 4.6 |
+| off-topic (declined) | 2 | 0.03 | <0.0001 | 100% | 1.0 | 0 | 1,087 | 99% | 28 | 0.9 | 0.9 |
+
+Cohere latency across all 32 calls: p50 250 ms, p95 350 ms. Two things moved. A follow-up the conversation answers is now one coordinator call (1.2 s, was 5.0 s), since the coordinator prompt now answers "which is cheapest" from the products shown instead of delegating. A first-turn product question got slower and dearer (10.0 s and $5.42 per 1,000, from 7.1 s and $3.89), with almost twice the input tokens and 2.0 Cohere calls a turn instead of 1.5 (two of the four turns hit the 3-search cap). With 4 turns and one run the size of the change is uncertain, and its cause isn't isolated. The set has no question about a listing detail and no stock check for a product not yet shown, the two paths `qna.v3` and `coordinator.v4` lengthen, so their cost is unmeasured.
+
 **100-turn Q&A sample** (`python -m evals.cli run --suite full --suite-filter generation`, 100 single-product first turns, concurrency 5; graph time excludes the offline judge):
 
 | run | reranker, search cap | LLM $ / turn | Cohere calls / turn | $ / turn: mean | median | p95 | max | graph time: median | p95 |

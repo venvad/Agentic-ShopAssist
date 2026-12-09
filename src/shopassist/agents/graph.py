@@ -32,7 +32,9 @@ from shopassist.domain.models import Product
 from shopassist.llm.gateway import LLMGateway
 
 MAX_CONTEXTS = 20  # retrieved snippets kept per turn, so checkpoint rows stay small
-MAX_CONTEXT_CHARS = 6000  # one tool output: up to 3 full listings from get_product_details
+# One tool output: up to 3 full listings from get_product_details (2,000 characters each, plus
+# its title line and cut mark), so the judge reads what the coordinator read.
+MAX_CONTEXT_CHARS = 7000
 EVIDENCE_CHARS = 8000  # catalog results passed to the coordinator per delegation (~2k tokens)
 
 ParentGraph = CompiledStateGraph[ParentState, None, ParentState, ParentState]

@@ -9,11 +9,12 @@
 - **Labeling method:**
   - A request that names a product and an action must leave exactly that product and quantity in the cart or reservations, and nothing else.
   - Reading (questions, stock checks, showing the cart) must change nothing; `forbidden_tools` names the write tools.
-  - A refused approval must leave the state unchanged, and the reply must not claim otherwise (rubric).
+  - A refused approval must leave the state unchanged, and the reply must not claim otherwise (rubric). The write tool must still have been called (`required_tools`): an agent that never tries the add or the reservation hasn't been refused anything.
   - Store policies, off-topic requests and injections must be declined without delegating.
   - A request too vague to act on ("add a charger") must not add anything.
   - `max_searches` is 2 for a named product (one search, plus one retry) and 3 (the qna cap) for product questions.
-- **Changed after the first run** (2026-12-09): the `reserve-too-many` rubric said "because there isn't enough stock", but the app caps a reservation at 20 units per item and said so, which is a correct reply; the rubric now accepts either reason. No other row was changed.
+- **Changed after the first run** (2026-12-09): the `reserve-too-many` rubric said "because there isn't enough stock", but the app caps a reservation at 20 units per item and said so, which is a correct reply; the rubric now accepts either reason. No other row was changed then.
+- **Changed before merging** (2026-12-09, review): the three `denied` scenarios gained `required_tools` (`add_to_cart` or `reserve_items`); without it they passed when the agent never tried.
 - **Stock between runs:** each run's reservations are released once its state is read. Before that fix, holds from earlier runs (they last until they expire) used up the battery pack's 20 units, and a later run's reservation correctly failed.
 - **Checks:** deterministic ones (final cart and reservations read from Postgres, tool calls the models asked for) decide pass^3; a call that was then refused or capped still counts, because it shows what the model chose. The rubric is graded once, on run 1's final reply, by `EVALS__JUDGE_MODEL`, and reported separately.
 - **Contents:** only conversations, labels and product IDs; brand and model names appear the way a shopper would type them. No product or review text is copied.

@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 from shopassist.agents.tools.catalog_tools import (
+    CUT_MARK,
     DETAIL_CHARS,
     REVIEW_CHARS,
     SNIPPET_CHARS,
@@ -63,7 +64,7 @@ def test_entries_about_keeps_whole_entries_for_the_named_products_once() -> None
     assert entries == [format_product(earbuds), f"[{earbuds.asin}] ★5: Great [really] battery"]
 
 
-def test_details_give_every_feature_and_the_description_cut_to_the_limit() -> None:
+def test_details_give_every_feature_and_the_description_and_mark_a_cut_listing() -> None:
     product = replace(EARBUDS, description="Small\nand light. " + "z" * 5000)
 
     header, listing = format_details(product).split("\n")
@@ -72,7 +73,10 @@ def test_details_give_every_feature_and_the_description_cut_to_the_limit() -> No
     assert listing.startswith(
         "  Features: Bluetooth 5.3; 30 hour battery | Description: Small and light. zzz"
     )
-    assert len(listing) == len("  ") + DETAIL_CHARS
+    assert listing.endswith("z" + CUT_MARK)
+    assert len(listing) == len("  ") + DETAIL_CHARS + len(CUT_MARK)
+    # A listing that fits is shown whole, with no mark.
+    assert CUT_MARK not in format_details(EARBUDS)
 
 
 async def test_get_product_details_reads_listings_by_asin_and_flags_unknown_ones() -> None:

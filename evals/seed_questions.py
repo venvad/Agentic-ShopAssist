@@ -76,8 +76,10 @@ SLICE_TASKS: dict[Slice, str] = {
     "mixed_reviews": (
         "Find one aspect (comfort, battery life, sound, fit, durability and the like) on which "
         "the good reviews and the bad reviews disagree, and ask what buyers say about it. The "
-        "rubric: the reply reports both the praise and the complaints about that aspect. Set "
-        "`usable` to false if the reviews don't disagree on any one aspect."
+        "rubric: the reply reports at least one positive experience and at least one complaint "
+        "about that aspect. Name the aspect only, never the particular praise or complaints in "
+        "these reviews: the assistant may find other reviews that say the same. Set `usable` "
+        "to false if the reviews don't disagree on any one aspect."
     ),
 }
 
