@@ -1,6 +1,14 @@
-# Shopping Assistant: Implementation Spec (final)
+# Shopping Assistant: Implementation Spec (original)
 
-This is the authoritative build spec. It says **what to build**, precisely enough to implement without follow-up questions. Design decisions and their rationale are recorded in `docs/decisions.md`.
+This is the original build spec for milestones M0–M9, which are all built. It is kept for its section numbers, which code comments cite. **Where it and the code differ, the code and `docs/decisions.md` win.** The main differences:
+
+- **Server:** started as `uvicorn shopassist.main:create_app --factory` (decisions M0).
+- **Search:** `CatalogService` searches, fetches and reranks behind one `SearchIndex` port, with no `RerankingRetriever` (M2). The reranker is `rerank-v4.0-fast` with a 1,000 ms timeout (M2, M9). qna may run at most 3 product searches per task (M9).
+- **Guardrails:** there is no `input_guard`, moderation or PII redaction. `output_guard` replaces product IDs with titles (M6).
+- **API:** the event models live in `agents/events.py`. `GET /v1/threads/{id}` also returns `messages`. Only messages count toward the turn limit. `remove_from_cart` takes an optional `quantity`. There is no `TokenVerifier` or `FeedbackSink` (M5, M7).
+- **Evals:** they run as `python -m evals.cli`, with their own judge instead of RAGAS. Gates are fixed minimums. There is no `pull-traces`, `max_regression`, `budget_usd_per_run` or CI eval-data path (M2, M7).
+- **Infra:** there is one GitHub deploy role, no `plan` on pull requests, no `deploy/ecs/` templates and no DynamoDB lock. The migration task has its own task definition. The API task gets 2 GB, and the ALB checks `/health/live` (M8).
+- **Dropped:** L7 (load test, M9). M10 (interop) isn't built.
 
 ---
 

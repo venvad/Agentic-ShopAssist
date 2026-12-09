@@ -1,11 +1,11 @@
 # Working rules for coding agents
 
-The build spec is [`docs/spec.md`](docs/spec.md). Decisions not covered by the spec are recorded in [`docs/decisions.md`](docs/decisions.md).
+The original build spec is [`docs/spec.md`](docs/spec.md); milestones M0–M9 are built. Where the spec and the code differ, the code and [`docs/decisions.md`](docs/decisions.md) win.
 
 ## Scope
-- Build only what the current milestone in `docs/spec.md` §17 lists. No extra features, flags or "future-proofing".
+- Build only what the task asks for (or, for planned work, the v1.1 items in `docs/spec.md` §0.1). No extra features, flags or "future-proofing".
 - Where the spec is silent, choose the simplest option that meets its contracts and record it in `docs/decisions.md`.
-- Run `make check` before calling a milestone done. All tests run offline, with no API keys.
+- Run `make check` before calling a change done. All tests run offline, with no API keys.
 
 ## Code
 - Respect the import rules in `docs/spec.md` §3; `lint-imports` enforces them.
@@ -18,6 +18,6 @@ The build spec is [`docs/spec.md`](docs/spec.md). Decisions not covered by the s
 - No side effects at import time: clients are created in the FastAPI lifespan, env vars are read only in `config.py`.
 
 ## Changes
-- One milestone per branch and pull request; keep pull requests reviewable.
+- One change per branch and pull request; keep pull requests reviewable.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
 - Never commit secrets or real dataset content (`data/`, eval snapshots); see `.gitignore`.

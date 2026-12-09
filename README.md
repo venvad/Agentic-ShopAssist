@@ -184,7 +184,7 @@ The 36 turns run on the deployed stack (2026-12-08) before it was torn down: one
 | **Product questions** | 17 | **8.1 s** | 32.9 s |
 | **All** (p95 17.6 s) | 36 | **6.1 s** | 32.9 s |
 
-LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls; with Cohere, at most $0.0023 a turn for this mix. 93% of the time was model calls; a whole product search (embedding, Qdrant Cloud, Cohere) took 555 ms at the median. The two slow turns each waited on one slow coordinator call (26.3 s and 10.0 s).
+LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls; with Cohere, at most $0.0023 a turn for this mix. 93% of the time was model calls; a whole product search (embedding, Qdrant Cloud, Cohere) took 555 ms at the median. The slowest turns each waited on one slow coordinator call (see shortfall 1 below).
 
 ---
 
@@ -204,7 +204,7 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 ## Known shortfalls and open gaps
 
 1. **Not running, and little production data:** the AWS stack is torn down between demos. It served 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s: with a 15 s timeout and two retries before the Claude fallback, a slow provider can hold a call for about 45 s.
-2. **Synthetic and tuned eval datasets:** Retrieval and generation queries were LLM-generated from each product's own text with a single relevant target, so scores sit near the ceiling. Both the held-out routing/tool-call sets (routing 0.878 held-out vs. 0.967 dev) and the 21 adversarial rows were used to fix prompt omissions, so fresh held-out benchmarks from real shopper traffic and unseen attacks are still needed.
+2. **Synthetic and tuned eval datasets:** Retrieval and generation queries were LLM-generated from each product's own text with a single relevant target, so scores sit near the ceiling. Both the held-out routing/tool-call sets (routing 0.878 held-out vs. 0.967 on the dev set at the time) and the 21 adversarial rows were used to fix prompt omissions, so fresh held-out benchmarks from real shopper traffic and unseen attacks are still needed.
 3. **Uncalibrated LLM judge:** Faithfulness (0.942) has not been checked against human labels (Cohen's κ calibration is not built yet), so it is reported rather than gated in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
 4. **Occasional coordinator over-delegation:** Follow-up questions answerable from chat history ("which one is cheaper?") still occasionally route back to `qna` (extra search + ~$0.0024).
 5. **UI session and image caveats:** The JWT lives in Streamlit `st.session_state`, so browser reloads ask to sign in again (though `?thread=` restores message history and pending approvals; restored messages lack historical product cards and trace IDs). The UI Docker image is ~1.7 GB because `ui/app.py` imports event schemas from `shopassist.agents.events`, pulling backend dependencies.
@@ -267,7 +267,7 @@ In CI ([`.github/workflows/pr.yaml`](.github/workflows/pr.yaml)), `lint`, `test`
 
 ### Deployment
 
-The AWS stack ([`infra/terraform/`](infra/terraform/)) provisions a 2-AZ VPC, HTTPS ALB (ACM + Route 53), ECS Fargate (`api` 0.5 vCPU / 2 GB, `ui` 0.25 vCPU / 512 MB, dedicated `migrate` task), private RDS Postgres 16 (`db.t4g.micro`), ECR, Secrets Manager, CloudWatch alarms (5xx > 2%, daily LLM cost), and a GitHub OIDC deploy role. [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) builds SHA-tagged images, runs `alembic upgrade head` as a gated one-off task, rolls out API and UI with ECS circuit-breaker rollback, and runs a live authenticated streaming smoke test. See [`docs/ops.md`](docs/ops.md) for setup, ECS Exec DB tunneling, reindexing, and teardown (~$115/mo running, ~$0–1 after `terraform destroy`). The stack is currently torn down.
+The AWS stack ([`infra/terraform/`](infra/terraform/)) provisions a 2-AZ VPC, HTTPS ALB (ACM + Route 53), ECS Fargate (`api` 0.5 vCPU / 2 GB, `ui` 0.25 vCPU / 512 MB, dedicated `migrate` task), private RDS Postgres 16 (`db.t4g.micro`), ECR, Secrets Manager, CloudWatch alarms (5xx > 2%, daily LLM cost), and a GitHub OIDC deploy role. [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) builds SHA-tagged images, runs `alembic upgrade head` as a gated one-off task, rolls out API and UI with ECS circuit-breaker rollback, and runs a live authenticated streaming smoke test. [`docs/ops.md`](docs/ops.md) covers setup, ECS Exec DB tunneling, reindexing, cost and teardown.
 
 ---
 
