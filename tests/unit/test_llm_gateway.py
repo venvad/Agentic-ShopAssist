@@ -1,6 +1,8 @@
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from langchain_core.messages import HumanMessage
 from pydantic import SecretStr
 
@@ -19,6 +21,12 @@ SETTINGS = Settings(
     openai_api_key=SecretStr("sk-openai-test"),
     anthropic_api_key=SecretStr("sk-ant-test"),
 )
+
+
+def _shipped_router_settings() -> dict[str, Any]:
+    config = yaml.safe_load(Path(SETTINGS.llm.router_config).read_text("utf-8"))
+    settings: dict[str, Any] = config["router_settings"]
+    return settings
 
 
 def _deployments() -> list[dict[str, Any]]:
@@ -112,3 +120,39 @@ async def test_router_failure_after_fallbacks_is_llm_unavailable(
     # Both deployments are now in circuit-breaker cooldown (raises RouterRateLimitError).
     with pytest.raises(LLMUnavailableError):
         await call_model(model, [HumanMessage("hi again")])
+
+
+async def test_a_timed_out_call_goes_to_the_fallback_without_a_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")  # no price list download
+    monkeypatch.setenv("LITELLM_MODE", "PRODUCTION")  # don't load .env into os.environ
+    import litellm
+    from litellm.router import Router
+
+    # The shipped retry and fallback settings, on deployments that never reach a provider.
+    shipped = _shipped_router_settings()
+    slow = {"model": "openai/gpt-6-luna", "api_key": "sk-test", "timeout": 0.05}
+    answers = {"model": "anthropic/claude-haiku-5-5", "api_key": "sk-test", "mock_response": "hi"}
+    router = Router(
+        model_list=[
+            {"model_name": "agent-default", "litellm_params": {**slow, "mock_timeout": True}},
+            {"model_name": "agent-default-claude", "litellm_params": answers},
+        ],
+        **shipped,
+    )
+    attempts: list[str] = []
+    complete = litellm.acompletion
+
+    async def counting(*args: Any, **kwargs: Any) -> Any:
+        attempts.append(kwargs["model"])
+        return await complete(*args, **kwargs)
+
+    monkeypatch.setattr(litellm, "acompletion", counting)
+
+    reply = await router.acompletion(
+        model="agent-default", messages=[{"role": "user", "content": "hi"}]
+    )
+
+    assert reply.choices[0].message.content == "hi"
+    assert attempts == ["openai/gpt-6-luna", "anthropic/claude-haiku-5-5"]

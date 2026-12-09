@@ -64,7 +64,7 @@ First 36 turns on AWS (ECS Fargate `us-east-1`, RDS Postgres, Qdrant Cloud, 2026
 
 - **Cost:** $0.024 LLM across 127 calls ($0.0007/turn, zero Claude fallbacks) + at most 29 Cohere reranks ($0.058) = ≤$0.0023/turn for this mix.
 - **Search behavior:** Real product questions averaged 1.7 product searches vs 1.13 on synthetic queries (6 of 17 hit the 3-search cap). End-to-end `search_products` (embedding + Qdrant Cloud + Cohere) took 555 ms median / 887 ms max; `search_reviews` 276 ms median; zero rerank timeouts.
-- **Slow outliers:** The 32.9 s and 17.6 s turns waited 26.3 s and 10.0 s on single coordinator calls (median LLM call 1.2 s, p95 3.5 s). With a 15 s timeout and 2 retries in `router.yaml`, the 26.3 s call likely timed out once and retried on the same model before falling back (worst case ~45 s before Claude is tried).
+- **Slow outliers:** The 32.9 s and 17.6 s turns waited 26.3 s and 10.0 s on single coordinator calls (median LLM call 1.2 s, p95 3.5 s). With a 15 s timeout and 2 retries in `router.yaml`, the 26.3 s call likely timed out once and retried on the same model before falling back (worst case ~45 s before Claude was tried). Since then a timeout goes straight to the fallback (`docs/decisions.md`); these numbers are from before that change.
 
 ## Takeaways
 

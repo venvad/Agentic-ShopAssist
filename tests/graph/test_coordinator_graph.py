@@ -1,5 +1,7 @@
 """The whole chat graph: coordinator, workers, approvals and turns, with scripted models."""
 
+import asyncio
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -23,6 +25,7 @@ from shopassist.agents.graph import (
 from shopassist.agents.state import TurnContext, WorkerResult
 from shopassist.config import AgentSettings
 from shopassist.domain.errors import LLMUnavailableError
+from shopassist.domain.models import LineItem
 from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
@@ -69,6 +72,7 @@ def _chat(
     coordinator: list[AIMessage | Exception],
     workers: list[AIMessage | Exception] | None = None,
     settings: AgentSettings | None = None,
+    carts: FakeCartStore | None = None,
 ) -> Chat:
     coordinator_model = ScriptedChatModel(replies=coordinator)
     worker_model = ScriptedChatModel(replies=workers or [])
@@ -76,7 +80,7 @@ def _chat(
     checkpointer = InMemorySaver(serde=checkpoint_serializer())
     graph = build_graph(gateway, settings or AgentSettings(), checkpointer)
     catalog = FakeCatalog([EARBUDS, HEADPHONES])
-    carts = FakeCartStore([EARBUDS, HEADPHONES])
+    carts = carts or FakeCartStore([EARBUDS, HEADPHONES])
     context = fake_context(FakeIndex([EARBUDS.asin, HEADPHONES.asin]), catalog, carts=carts)
     return Chat(graph, coordinator_model, worker_model, carts, context.to_config())
 
@@ -308,6 +312,42 @@ async def test_two_gated_calls_share_one_interrupt_with_mixed_decisions() -> Non
     observations = {m.tool_call_id: m.content for m in chat.workers.sent[1][-2:]}
     assert observations["a1"].startswith(f"[{EARBUDS.asin}] Voltix Buds Pro × 1 @ $49.99")
     assert observations["a2"] == "User rejected this action. Comment: none"
+
+
+class _SlowEarbudsCart(FakeCartStore):
+    """Adding the earbuds takes longer than adding anything else, as one write may."""
+
+    async def add(
+        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+    ) -> None:
+        if items[0].asin == EARBUDS.asin:
+            for _ in range(3):
+                await asyncio.sleep(0)
+        await super().add(user_id, items, unit_prices)
+
+
+async def test_cart_changes_in_one_step_run_in_order_so_each_result_shows_the_earlier_ones() -> (
+    None
+):
+    both = tool_call_reply(
+        tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}]),
+        tool_call("add_to_cart", "a2", items=[{"asin": HEADPHONES.asin, "quantity": 1}]),
+    )
+    chat = _chat(
+        coordinator=[delegate_reply("cart", "Add both"), AIMessage("Added both.")],
+        workers=[both, report_reply("done", "Cart: both", [EARBUDS.asin, HEADPHONES.asin])],
+        carts=_SlowEarbudsCart([EARBUDS, HEADPHONES]),
+    )
+    await chat.send("Add both")
+
+    await chat.decide({"a1": {"approved": True}, "a2": {"approved": True}})
+
+    first, last = (str(m.content) for m in chat.workers.sent[1][-2:])
+    assert "Voltix Over-Ear 700" not in first
+    # Run together, the second add finished first and its result left the earbuds out; the
+    # model then added them again.
+    assert "Voltix Buds Pro × 1" in last
+    assert "Voltix Over-Ear 700 × 1" in last
 
 
 async def test_coordinator_step_cap_forces_an_answer_without_tools() -> None:

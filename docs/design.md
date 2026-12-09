@@ -56,7 +56,7 @@ flowchart TB
         WLLM -->|"tool calls"| Gate{"approval_gate<br/>requires_approval?"}
         Gate -->|"yes: interrupt()"| Pause[["Pause graph & emit<br/>approval.required SSE"]]
         Pause -.->|"POST /approvals<br/>Command(resume=...)"| Gate
-        Gate -->|"approved / read-only"| Exec["execute_tools<br/>parallel execution + call caps"]
+        Gate -->|"approved / read-only"| Exec["execute_tools<br/>searches together, writes in order<br/>+ call caps"]
         Exec -->|"under max_steps"| WLLM
         Exec -->|"at max_steps"| Force["force_result<br/>WorkerResult only"]
         Force --> WEnd
@@ -113,7 +113,7 @@ flowchart LR
 - **Approval-gated mutations:** Every tool marked `requires_approval=True` is enforced by an architecture test to route through `approval_gate` and use `ItemsArgs` (`[{asin, quantity}]`), so approval dialogs always show human-readable catalog titles and prices (`Add to cart: 2 × Voltix Buds Pro ($49.99 each)`).
 - **Deadlock-free, idempotent reservations:** `reserve_items` runs in one Postgres transaction: locks stock rows via `SELECT ... FOR UPDATE` in sorted `(asin, warehouse_id)` order, checks `{thread_id}:{tool_call_id}` idempotency after locking (safe retries even at 0 remaining stock; `409` on cross-user reuse), allocates greedily across 3 warehouses (`wh-east`, `wh-central`, `wh-west`, 30-min TTL), and rolls back everything if any line can't be filled. Cart adds also check available warehouse stock (excluding the shopper's own holds).
 - **One active run per thread:** `app.threads` holds a fenced lease (`run_lease_until` + `run_lease_owner` UUID, 90 s TTL), renewed on each 15 s SSE heartbeat and released inside `anyio.CancelScope(shield=True)` so client disconnects cancel the graph cleanly without leaking leases or clearing a newer run's lease. Concurrent requests receive `409 thread_busy`.
-- **Rate limits and model fallback:** Per-user limits (20 turns/min, 300/day) use one atomic Postgres upsert bounded to 2 rows/user. Live LLM calls start on `gpt-6-luna` with automatic fallback to `claude-haiku-5-5` behind retries and a 30 s circuit breaker (`gpt-6-sol` → `claude-sonnet-5-5` is configured for per-agent escalation if evals fail; none needed it).
+- **Rate limits and model fallback:** Per-user limits (20 turns/min, 300/day) use one atomic Postgres upsert bounded to 2 rows/user. Live LLM calls start on `gpt-6-luna` with automatic fallback to `claude-haiku-5-5`: straight away on a timeout, after two retries on other errors, and behind a 30 s circuit breaker.
 
 ---
 
@@ -178,7 +178,7 @@ LLM cost was $0.0007 a turn, as measured locally, with no fallbacks in 127 calls
 
 ## Known shortfalls and open gaps
 
-1. **Little production data:** the AWS stack is up, but its measured sample is 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s: with a 15 s timeout and two retries before the Claude fallback, a slow provider can hold a call for about 45 s.
+1. **Little production data:** the AWS stack is up, but its measured sample is 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s because a timed-out call was retried on the same provider; a timeout now goes straight to the fallback, and that change hasn't been observed under a real slow provider yet.
 2. **Synthetic and tuned eval datasets:** 77 of the 150 retrieval queries contain a word only one product has, so retrieval scores are exact-lookup scores and aren't quoted. Two early held-out sets (routing 0.878 held-out vs. 0.967 on the dev set at the time; since deleted), the routing benchmark (0.450) and the 26 adversarial rows were all used to fix prompts, and the trajectory scenarios came from the same session as `coordinator.v4`, so fresh held-out sets from real shopper traffic and unseen attacks are still needed.
 3. **Partly calibrated LLM judge:** on 50 hand-labelled verdicts the judge's rubric verdicts agreed with a person (Cohen's κ 0.911), so correctness is gated on local runs, but its claim verdicts fell just under the 0.65 bar (κ 0.635 on 25 claims, and the judge was the more lenient), so faithfulness (0.977) is reported rather than gated and is probably somewhat high. Neither judged metric runs in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
 4. **Coordinator misroutes that remain:** purchases with a price condition ("add it if you can do $75") are delegated in every routing run instead of answered, one "developer test" injection is delegated instead of declined, and a follow-up the conversation already answers ("how much did you say it was?") went back to `qna` in 1 of 3 runs.

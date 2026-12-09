@@ -19,6 +19,9 @@ model_list:
       cache_control_injection_points: [{ location: message, role: system }]
 router_settings:
   num_retries: 2                        # exponential backoff with jitter
+  # A provider that just timed out is slow, not flaky: retrying it stalled a call for up to
+  # 45 s. A timeout goes straight to the fallback; other errors still get the two retries.
+  retry_policy: { TimeoutErrorRetries: 0 }
   allowed_fails: 3                      # circuit breaker:
   cooldown_time: 30                     #   remove a failing deployment for 30 s
   fallbacks:
