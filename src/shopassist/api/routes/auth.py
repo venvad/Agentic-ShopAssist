@@ -14,11 +14,13 @@ router = APIRouter(prefix="/v1/auth", tags=["auth"])
 @router.post("/token")
 async def create_token(body: TokenRequest, deps: Deps) -> TokenResponse:
     """A bearer token for `username`. Only holders of the invite access code may sign in."""
-    deps.login_limiter.check(body.username)
     expected = deps.settings.auth.access_code.get_secret_value()
     if not hmac.compare_digest(body.access_code.encode(), expected.encode()):
         msg = "wrong access code"
         raise unauthorized(msg)
+    # Counted only after the code matches: otherwise anyone without it could lock a username
+    # out, or fill the limiter's table and lock out every new one.
+    deps.login_limiter.check(body.username)
     await login(deps.users, body.username, body.password)
     return TokenResponse(
         access_token=issue_token(deps.settings.auth, body.username),
