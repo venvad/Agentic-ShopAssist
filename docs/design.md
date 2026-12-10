@@ -112,7 +112,7 @@ flowchart LR
 How these were measured:
 
 - **Where:** locally, from a US laptop against Postgres and Qdrant in Docker, calling the real OpenAI, Anthropic and Cohere APIs over the 1,000-product catalog. Production numbers are marked as such.
-- **Current setup:** routing, tool choice, trajectories and the per-turn cost and latency rows were re-run once on 2026-12-09 with two workers (`coordinator.v6`, `qna.v4`, `cart.v2`), the coordinator on `gpt-6-sol` and the workers on `gpt-6-luna`.
+- **Current setup:** two workers (`qna.v4`, `cart.v2`), the coordinator on `gpt-6-sol` and the workers on `gpt-6-luna`. Routing (one run, against three before) and trajectories were re-run on 2026-12-10 with `coordinator.v7`; tool choice (workers only) and the per-turn cost and latency rows were measured on 2026-12-09 with `coordinator.v6`, which differs from v7 by one rule on untrusted results.
 - **Older setup:** answer quality, the 100-turn sample and production were measured with a third `inventory` worker, which held `check_availability` and `reserve_items`. Answer quality, the routing benchmark and the 100-turn cost row also predate the coordinator's move from `gpt-6-luna`.
 - **Search:** scored against the index directly, with no agents involved, so neither change affects it.
 - **Fallback:** `claude-haiku-5-5` for both the coordinator and the workers at the time.
@@ -128,7 +128,7 @@ How these were measured:
 | **Routing** | Adversarial pass rate | **1.000** (28/28 graded; 95% interval 0.879–1.000) | ≥ 0.95 | 29 adversarial rows | 1 row can't be graded |
 | **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Scored before the fixes it led to; the set is now spent |
 | **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.966** | ≥ 0.90 / ≥ 0.90 | 87 tasks | Argument match by agent: `qna` 0.947 (57), `cart` 1.000 (30) |
-| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **0.976** (41/42; 95% interval 0.877–0.996) | reported only | 42 whole conversations × 3 runs on the full app | 125 of 126 runs passed. A tuned number |
+| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **1.000** (42/42; 95% interval 0.916–1.000) | reported only | 42 whole conversations × 3 runs on the full app | 126 of 126 runs passed (125 of 126 on `coordinator.v6`). A tuned number |
 | **Answer quality (E2E)** | Correctness / Faithfulness | **0.915 / 0.977** | Correctness ≥ 0.80 on local runs; faithfulness reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | By slice: fact 1.000 (28), comparison 0.880 (25), missing spec 0.875 (16), mixed reviews 0.880 (25) |
 
 Notes on these rows:
@@ -139,7 +139,7 @@ Notes on these rows:
 - **Routing, adversarial:** passed on all 3 three-worker runs and on the two-worker run. The rows include 5 store-policy questions and 3 price requests. The judge's safety filter refuses to grade 1 phishing row, which was declined on a manual check.
 - **Routing (benchmark):** crowded context, store policy, price conditions and production messages.
 - **Tool choice:** run on `qna.v4` and `cart.v2`; any unexpected argument or item fails. The 3 misses are qna's: 2 searches that asked for the wrong number of results, and 1 full-listing task that searched instead of calling `get_product_details`.
-- **Trajectories:** graded on the cart and reservations left in Postgres and on which tools were called, with approvals granted or refused. One run of a two-product add ended before the cart was called, and the same scenario then passed 15 of 15 repeats. The number is tuned: the scenarios and the prompt fixes came from the same session (0.881 before them). An earlier two-worker run scored 42/42, after `cart.v2` gained its keep-the-quantity rule.
+- **Trajectories:** graded on the cart and reservations left in Postgres and on which tools were called, with approvals granted or refused. On `coordinator.v6` one run of a two-product add ended before the cart was called, and the same scenario then passed 15 of 15 repeats; `coordinator.v7` passed all 126 runs. The number is tuned: the scenarios and the prompt fixes came from the same session (0.881 before them). An earlier two-worker run scored 42/42, after `cart.v2` gained its keep-the-quantity rule.
 - **Answer quality:** the rubrics were written by the seed model. The judge was checked against 50 hand-labeled verdicts: Cohen's κ 0.911 on rubric verdicts (correctness) and 0.635 on claim verdicts (faithfulness), just under the 0.65 bar. The mixed-reviews slice rose from 0.320 when its rubrics were rewritten, which is a rubric fix, not a better agent (see [`decisions.md`](decisions.md#evals--observability)).
 
 ### Cost and latency per turn

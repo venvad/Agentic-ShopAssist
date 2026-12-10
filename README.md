@@ -44,7 +44,7 @@ Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer 
 | Routing accuracy | 1.000 | 102 | ≥ 0.90, in CI |
 | Injections, off-topic, store-policy and price requests declined | 28 of 28 | 28 | ≥ 0.95, in CI |
 | Tool choice: right tool / exact arguments | 0.989 / 0.966 | 87 | ≥ 0.90, in CI (60-row smoke) |
-| Whole conversations passing all 3 runs | 41 of 42 | 42 × 3 | none |
+| Whole conversations passing all 3 runs | 42 of 42 | 42 × 3 | none |
 | Answer correctness | 0.915 | 94 | ≥ 0.80, local |
 | Answer faithfulness | 0.977 | 94 | none |
 | Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
