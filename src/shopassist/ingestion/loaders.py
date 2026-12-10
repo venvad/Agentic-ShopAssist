@@ -83,7 +83,6 @@ class Review:
     text: str
     helpful_vote: int
     timestamp: int
-    content_hash: str
 
 
 @dataclass(slots=True)
@@ -110,10 +109,6 @@ def product_hash(
     return _sha256(
         title, "; ".join(features), description or "", "" if price is None else str(price)
     )
-
-
-def review_hash(rating: float, title: str, text: str) -> str:
-    return _sha256(str(rating), title, text)
 
 
 def review_id(parent_asin: str, user_id: str, timestamp: int) -> str:
@@ -225,7 +220,6 @@ def _to_review(row: ReviewRow) -> Review:
         text=row.text,
         helpful_vote=row.helpful_vote,
         timestamp=row.timestamp,
-        content_hash=review_hash(row.rating, row.title, row.text),
     )
 
 

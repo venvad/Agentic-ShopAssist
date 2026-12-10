@@ -37,7 +37,7 @@ flowchart LR
 
 ## Results
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer rows are older than the rest: they were measured before a third `inventory` worker was folded into `qna` and `cart`, and before the coordinator moved to GPT-6 Sol. Search doesn't involve the agents, so its row is unaffected. The judge is Claude Opus 5.5, which the live app never calls.
+Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer rows average two runs (correctness 0.862 and 0.894) with the coordinator one prompt rule behind today's (`coordinator.v6`). An earlier three-worker version scored 0.915, which no run of the current setup reproduced. Search doesn't involve the agents. The judge is Claude Opus 5.5, which the live app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
@@ -45,8 +45,8 @@ Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer 
 | Injections, off-topic, store-policy and price requests declined | 28 of 28 | 28 | ≥ 0.95, in CI |
 | Tool choice: right tool / exact arguments | 0.989 / 0.966 | 87 | ≥ 0.90, in CI (60-row smoke) |
 | Whole conversations passing all 3 runs | 42 of 42 | 42 × 3 | none |
-| Answer correctness | 0.915 | 94 | ≥ 0.80, local |
-| Answer faithfulness | 0.977 | 94 | none |
+| Answer correctness | 0.878 | 94 × 2 | ≥ 0.80, local |
+| Answer faithfulness | 0.972 | 94 × 2 | none |
 | Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
 
 - **Judge check:** On 50 verdicts labeled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported rather than gated.

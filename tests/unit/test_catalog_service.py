@@ -25,9 +25,9 @@ HEADPHONES = Product(
 EARBUDS = replace(HEADPHONES, asin="B0TEST0002", title="Voltix AX-90 Earbuds", description=None)
 CABLE = replace(HEADPHONES, asin="B0TEST0003", title="USB-C Cable", features=())
 REVIEWS = [
-    ReviewSnippet("B0TEST0001", 5.0, "Great noise cancelling"),
-    ReviewSnippet("B0TEST0001", 2.0, "Battery died fast"),
-    ReviewSnippet("B0TEST0001", 4.0, "Comfortable"),
+    ReviewSnippet("B0TEST0001", 5.0, "Quiet", "Great noise cancelling"),
+    ReviewSnippet("B0TEST0001", 2.0, "Meh", "Battery died fast"),
+    ReviewSnippet("B0TEST0001", 4.0, "Nice", "Comfortable"),
 ]
 
 

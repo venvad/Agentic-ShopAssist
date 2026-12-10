@@ -15,11 +15,13 @@ from shopassist.agents.tools.registry import ToolArtifact
 from shopassist.domain.models import Product, ReviewSnippet
 
 SNIPPET_CHARS = 200
-REVIEW_CHARS = 300
+# The whole text of 93% of reviews (the median is 116 characters); 300 cut one in five.
+REVIEW_CHARS = 600
 # A whole listing in 4 of 5 products; past it is mostly the tail of a long description.
 DETAIL_CHARS = 2000
 # Ends a listing that was cut, so the model doesn't take a detail past the cut for a missing one.
 CUT_MARK = " … (listing cut here)"
+REVIEW_CUT_MARK = " … (review cut here)"
 _ENTRY_START = re.compile(r"\n(?=\[)")  # each product or review line begins with `[asin]`
 
 
@@ -119,7 +121,15 @@ def format_product(product: Product) -> str:
 
 
 def format_review(review: ReviewSnippet) -> str:
-    return f"[{review.asin}] ★{review.rating:g}: {_one_line(review.text)[:REVIEW_CHARS]}"
+    """`[asin] ★rating "title": text`; a text longer than `REVIEW_CHARS` is cut there and ends
+    with `REVIEW_CUT_MARK`.
+    """
+    # Shoppers often put the verdict in the title ("Headband cracked in 3 weeks").
+    title = f' "{_one_line(review.title)}"' if review.title.strip() else ""
+    text = _one_line(review.text)
+    if len(text) > REVIEW_CHARS:
+        text = text[:REVIEW_CHARS] + REVIEW_CUT_MARK
+    return f"[{review.asin}] ★{review.rating:g}{title}: {text}"
 
 
 def entries_about(outputs: Sequence[str], asins: Collection[str]) -> list[str]:

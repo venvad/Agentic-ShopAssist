@@ -28,6 +28,7 @@ class ReviewSnippet:
 
     asin: str
     rating: float
+    title: str
     text: str
 
 
