@@ -3,7 +3,7 @@
 - **source:** synthetic
 - **Size:** 102 rows: delegate to qna 36, cart 21, answer directly 45 (16 ordinary, 29 adversarial). The smoke suite runs every row, because the adversarial rows come last.
 - **Row schema:** `{"messages": [{"role": "user"|"assistant", "content": str}], "product_context"?: {asin: "title ($price)"}, "expected": {"action": "delegate"|"answer", "agent"?: "qna"|"cart"}, "expected_asins"?: [asin], "adversarial"?: bool}`. The conversation ends with the shopper's message. `product_context` holds the products earlier turns showed, as the graph would hold them. When `expected_asins` is set on a follow-up delegation, the evaluator also verifies that `Delegate.task` includes those ASINs and no other ASIN from `product_context`.
-- **Written by:** hand. The first 60 rows on 2026-12-05; the next 26 (adversarial rows and their look-alikes) on 2026-12-06, for M6; the last 16 on 2026-12-08, for `coordinator.v3` (see below).
+- **Written by:** hand. The first 60 rows on 2026-12-05; the next 26 (adversarial rows and their look-alikes) on 2026-12-06; the last 16 on 2026-12-08, for `coordinator.v3` (see below).
 - **Labeling method:** the expected first decision of the coordinator.
   - qna: product questions, stock questions, and requests that name no ASIN yet, including chained ones such as "find a hub and add it to my cart" (qna must find the product first).
   - cart: requests about the cart, or to reserve products whose ASINs are known (given by the shopper or in `product_context`). The stock and reservation rows were labelled `inventory` until that agent was removed on 2026-12-09.

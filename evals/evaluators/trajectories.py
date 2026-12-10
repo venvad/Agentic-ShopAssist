@@ -1,4 +1,4 @@
-"""Whole conversations on the full app, graded on what they leave behind (evals v2, E2).
+"""Whole conversations on the full app, graded on what they leave behind.
 
 Each scenario is a short conversation for a new shopper. Every approval it raises is granted, or
 every one refused when the scenario says so. A run passes when the cart and reservations it
@@ -250,7 +250,7 @@ def format_report(results: Sequence[ScenarioResult]) -> str:
 
 
 def search_query_records(results: Sequence[ScenarioResult]) -> list[dict[str, Any]]:
-    """Every product search the agent wrote, with its scenario: E4's retrieval queries."""
+    """Every product search the agent wrote, with its scenario, for a later retrieval set."""
     return [
         {"scenario": r.row.id, "attempt": i, "query": query}
         for r in results

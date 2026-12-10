@@ -37,7 +37,7 @@ flowchart LR
 
 ## Results
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. Routing, tool choice, whole conversations, and cost/latency were run on the current two-worker setup; answer quality predates folding a third `inventory` worker into `qna` and `cart` and moving the coordinator to GPT-6 Sol (search bypasses agents entirely). The offline judge is Claude Opus 5.5, which the live app never calls.
+Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer rows are older than the rest: they were measured before a third `inventory` worker was folded into `qna` and `cart`, and before the coordinator moved to GPT-6 Sol. Search doesn't involve the agents, so its row is unaffected. The judge is Claude Opus 5.5, which the live app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|

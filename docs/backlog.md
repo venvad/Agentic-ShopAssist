@@ -1,8 +1,8 @@
 # Backlog (post-v1)
 
-Planned v1.1 items deferred from the original build, plus the optional interop milestone. Nothing here is built yet.
+Work deferred from v1, plus an optional interop milestone. None of it is built, except the part of L4 that its row describes.
 
-## v1.1 items
+## Deferred items
 
 | Item | Planned scope | Current v1 behavior |
 |---|---|---|
@@ -17,11 +17,11 @@ Planned v1.1 items deferred from the original build, plus the optional interop m
 
 *(L7, the `LLM__FAKE=true` k6 load test, was dropped rather than deferred; see [`decisions.md`](decisions.md#infrastructure--operations).)*
 
-## Evals v2, E4: retrieval on the agent's own queries
+## Retrieval scored on the agent's own queries
 
-E1–E3 are built (see [`decisions.md`](decisions.md#evals--observability)), and retrieval has a hand-labelled need-based set of 37 queries (`retrieval_needs.jsonl`). What E4 would still add: the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`) in place of phrases written for the set, and enough of them to tell the search modes apart, which 37 queries can't.
+The rest of the eval overhaul is built (see [`decisions.md`](decisions.md#evals--observability)), and retrieval has a hand-labelled need-based set of 37 queries (`retrieval_needs.jsonl`). What this would still add: the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`) in place of phrases written for the set, and enough of them to tell the search modes apart, which 37 queries can't.
 
-## Optional: Interop adapters (M10)
+## Optional: interop adapters
 
 Standalone, off-hot-path entrypoints in `src/shopassist/interop/` (not deployed to ECS in v1, run locally via a Compose `interop` profile):
 - **MCP server** (`fastmcp`, streamable HTTP, port 8100): read-only tools (`search_products`, `search_reviews`, `check_availability`) reusing service methods and JWT auth.
