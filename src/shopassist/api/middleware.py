@@ -1,5 +1,6 @@
 """Request ID and access-log middleware (pure ASGI, so streaming responses pass through)."""
 
+import re
 import time
 import uuid
 
@@ -8,12 +9,17 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 REQUEST_ID_HEADER = "x-request-id"
+# A caller's ID is logged and echoed, so anything that could forge log fields is replaced.
+_VALID_REQUEST_ID = re.compile(rb"[A-Za-z0-9._-]{1,64}")
 
 log = structlog.get_logger()
 
 
 class RequestContextMiddleware:
-    """Binds a request ID to the log context, echoes it in the response and logs each request."""
+    """Binds a request ID to the log context, echoes it in the response and logs each request.
+
+    The caller's `X-Request-ID` is kept only if it is 1-64 letters, digits, `.`, `_` or `-`.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
@@ -23,8 +29,11 @@ class RequestContextMiddleware:
             await self._app(scope, receive, send)
             return
 
-        incoming = dict(scope["headers"]).get(REQUEST_ID_HEADER.encode())
-        request_id = incoming.decode("latin-1") if incoming else uuid.uuid4().hex
+        incoming = dict(scope["headers"]).get(REQUEST_ID_HEADER.encode(), b"")
+        if _VALID_REQUEST_ID.fullmatch(incoming):
+            request_id = incoming.decode("ascii")
+        else:
+            request_id = uuid.uuid4().hex
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
         started = time.perf_counter()
