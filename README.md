@@ -1,6 +1,6 @@
 # ShopAssist: Multi-Agent Backend
 
-A shopping assistant over 1,000 Amazon Electronics products and their reviews. A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
+A shopping assistant over 1,000 Amazon Electronics products and 55,000+ reviews. A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
 
 It runs on AWS (ECS Fargate, RDS, Qdrant Cloud) and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
 
