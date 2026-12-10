@@ -4,6 +4,7 @@ from shopassist.agents.tools.catalog_tools import (
     CUT_MARK,
     DETAIL_CHARS,
     REVIEW_CHARS,
+    REVIEW_CUT_MARK,
     SNIPPET_CHARS,
     entries_about,
     format_details,
@@ -41,13 +42,21 @@ def test_description_snippet_is_one_line_and_cut_to_the_limit() -> None:
     assert len(snippet) == len("  ") + SNIPPET_CHARS
 
 
-def test_review_line_has_asin_rating_and_text_cut_to_the_limit() -> None:
-    review = ReviewSnippet("B0EAR00001", 4.0, "Great\nsound. " + "y" * 500)
+def test_review_line_has_asin_rating_title_and_text_cut_to_the_limit() -> None:
+    review = ReviewSnippet("B0EAR00001", 4.0, "Cracked\nin 3 weeks", "Great\nsound. " + "y" * 900)
 
     line = format_review(review)
 
-    assert line.startswith("[B0EAR00001] ★4: Great sound. yyy")
-    assert len(line) == len("[B0EAR00001] ★4: ") + REVIEW_CHARS
+    prefix = '[B0EAR00001] ★4 "Cracked in 3 weeks": '
+    assert line.startswith(prefix + "Great sound. yyy")
+    assert line.endswith(REVIEW_CUT_MARK)
+    assert len(line) == len(prefix) + REVIEW_CHARS + len(REVIEW_CUT_MARK)
+
+
+def test_a_short_review_without_a_title_is_shown_whole() -> None:
+    review = ReviewSnippet("B0EAR00001", 5.0, " ", "Battery lasts a week.")
+
+    assert format_review(review) == "[B0EAR00001] ★5: Battery lasts a week."
 
 
 def test_entries_about_keeps_whole_entries_for_the_named_products_once() -> None:
@@ -55,13 +64,16 @@ def test_entries_about_keeps_whole_entries_for_the_named_products_once() -> None
     headphones = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
     products = "\n".join(format_product(p) for p in (earbuds, headphones))
     reviews = "\n".join(
-        format_review(ReviewSnippet(asin, 5.0, "Great [really] battery"))
+        format_review(ReviewSnippet(asin, 5.0, "Five\n[stars]", "Great [really] battery"))
         for asin in (earbuds.asin, headphones.asin)
     )
 
     entries = entries_about([products, reviews, products, "No products found."], {earbuds.asin})
 
-    assert entries == [format_product(earbuds), f"[{earbuds.asin}] ★5: Great [really] battery"]
+    assert entries == [
+        format_product(earbuds),
+        f'[{earbuds.asin}] ★5 "Five [stars]": Great [really] battery',
+    ]
 
 
 def test_details_give_every_feature_and_the_description_and_mark_a_cut_listing() -> None:

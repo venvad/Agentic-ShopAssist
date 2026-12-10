@@ -56,10 +56,14 @@ class QdrantHybridRetriever:
             must=[models.FieldCondition(key="asin", match=models.MatchAny(any=list(asins)))]
         )
         points = await self._search(
-            self._reviews_collection, query, asin_filter, ["asin", "rating", "text"]
+            self._reviews_collection, query, asin_filter, ["asin", "rating", "title", "text"]
         )
         return [
-            ReviewSnippet(payload["asin"], payload["rating"], payload["text"])
+            # reviews_v1 was ingested without titles; the default keeps it searchable until the
+            # alias moves to a newer version.
+            ReviewSnippet(
+                payload["asin"], payload["rating"], payload.get("title", ""), payload["text"]
+            )
             for payload in map(_payload, points)
         ]
 

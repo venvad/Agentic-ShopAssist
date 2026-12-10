@@ -16,7 +16,9 @@ from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
 HEADPHONES = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
-REVIEW = ReviewSnippet("B0EAR00001", 5.0, "Battery easily lasts a week of commuting.")
+REVIEW = ReviewSnippet(
+    "B0EAR00001", 5.0, "Great battery", "Battery easily lasts a week of commuting."
+)
 QNA = SPECS["qna"]
 
 

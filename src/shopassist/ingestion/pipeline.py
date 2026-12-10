@@ -253,7 +253,8 @@ def _review_doc(review: Review) -> _IndexDocument:
     payload: dict[str, object] = {
         "asin": review.asin,
         "rating": review.rating,
-        "review_id": review.review_id,
+        "review_id": review.review_id,  # the source row, since the point ID is a hash of it
+        "title": review.title,
         "text": review.text,
         "content_hash": review.content_hash,
     }
