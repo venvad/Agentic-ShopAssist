@@ -6,7 +6,7 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
-AgentName = Literal["qna", "cart", "inventory"]
+AgentName = Literal["qna", "cart"]
 
 PRODUCT_CONTEXT_SIZE = 20
 

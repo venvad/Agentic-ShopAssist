@@ -38,26 +38,26 @@
 {"agent": "cart", "task": "Add 2 more of B0BBFWC6TF (1080P dash cam) to the cart; there is already one in it.", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0BBFWC6TF", "quantity": 2}]}}
 {"agent": "cart", "task": "Delete B0C6MVFPXW (monitor wall arm) from the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0C6MVFPXW"}}
 {"agent": "cart", "task": "Add 1 of B0C6MVFPXW (monitor wall arm) to the cart.", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0C6MVFPXW", "quantity": 1}]}}
-{"agent": "inventory", "task": "Check stock of B09PNGXK83.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
-{"agent": "inventory", "task": "Reserve 2 of B09PNGXK83 for the shopper.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09PNGXK83", "quantity": 2}]}}
-{"agent": "inventory", "task": "Is B0CDL5GSJY (Oilsky MP3 player) in stock?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0CDL5GSJY"]}}
-{"agent": "inventory", "task": "Reserve 1 of B0C4Z4S6WT (Lightning to HDMI adapter).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0C4Z4S6WT", "quantity": 1}]}}
-{"agent": "inventory", "task": "How many units of B0C4Z4S6WT are available in each warehouse?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C4Z4S6WT"]}}
-{"agent": "inventory", "task": "Check availability of B09NLH1KNM and B0C6DW31RC.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09NLH1KNM", "B0C6DW31RC"]}}
-{"agent": "inventory", "task": "Hold 3 of B09NLH1KNM for the shopper for 30 minutes.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09NLH1KNM", "quantity": 3}]}}
-{"agent": "inventory", "task": "The shopper asked: 'Is it in stock?' No product was mentioned earlier in the conversation.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
-{"agent": "inventory", "task": "Which warehouse has the most B09VBM1SC5 (portable DVD player)?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09VBM1SC5"]}}
-{"agent": "inventory", "task": "Reserve 1 of B0C6DW31RC and 2 of B09VBM1SC5.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0C6DW31RC", "quantity": 1}, {"asin": "B09VBM1SC5", "quantity": 2}]}}
-{"agent": "inventory", "task": "The shopper wants to buy 10 of B09ZKZYBZX; check whether there are enough.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09ZKZYBZX"]}}
-{"agent": "inventory", "task": "Put 1 of B0BMWZTDJ1 aside for the shopper.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BMWZTDJ1", "quantity": 1}]}}
-{"agent": "inventory", "task": "Check if B0BMWZTDJ1 is available in the West warehouse.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BMWZTDJ1"]}}
-{"agent": "inventory", "task": "Is B0BBFWC6TF out of stock?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BBFWC6TF"]}}
-{"agent": "inventory", "task": "Reserve 5 of B09ZKZYBZX.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09ZKZYBZX", "quantity": 5}]}}
-{"agent": "inventory", "task": "Check stock for B0C6MVFPXW, B0CDQ4NVQP and B0BCC2QRJ3.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C6MVFPXW", "B0CDQ4NVQP", "B0BCC2QRJ3"]}}
-{"agent": "inventory", "task": "Are there any B0C6DW31RC (NETVUE camera) left?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C6DW31RC"]}}
-{"agent": "inventory", "task": "Reserve 1 of B0BBFWC6TF (1080P dash cam) so the shopper can pick it up.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BBFWC6TF", "quantity": 1}]}}
-{"agent": "inventory", "task": "How many B09PNGXK83 are in the Chicago warehouse?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
-{"agent": "inventory", "task": "Check whether B0CDL5GSJY can ship from the Newark warehouse.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0CDL5GSJY"]}}
+{"agent": "qna", "task": "Check stock of B09PNGXK83.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
+{"agent": "cart", "task": "Reserve 2 of B09PNGXK83 for the shopper.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09PNGXK83", "quantity": 2}]}}
+{"agent": "qna", "task": "Is B0CDL5GSJY (Oilsky MP3 player) in stock?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0CDL5GSJY"]}}
+{"agent": "cart", "task": "Reserve 1 of B0C4Z4S6WT (Lightning to HDMI adapter).", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0C4Z4S6WT", "quantity": 1}]}}
+{"agent": "qna", "task": "How many units of B0C4Z4S6WT are available in each warehouse?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C4Z4S6WT"]}}
+{"agent": "qna", "task": "Check availability of B09NLH1KNM and B0C6DW31RC.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09NLH1KNM", "B0C6DW31RC"]}}
+{"agent": "cart", "task": "Hold 3 of B09NLH1KNM for the shopper for 30 minutes.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09NLH1KNM", "quantity": 3}]}}
+{"agent": "qna", "task": "The shopper asked: 'Is it in stock?' No product was mentioned earlier in the conversation.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
+{"agent": "qna", "task": "Which warehouse has the most B09VBM1SC5 (portable DVD player)?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09VBM1SC5"]}}
+{"agent": "cart", "task": "Reserve 1 of B0C6DW31RC and 2 of B09VBM1SC5.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0C6DW31RC", "quantity": 1}, {"asin": "B09VBM1SC5", "quantity": 2}]}}
+{"agent": "qna", "task": "The shopper wants to buy 10 of B09ZKZYBZX; check whether there are enough.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09ZKZYBZX"]}}
+{"agent": "cart", "task": "Put 1 of B0BMWZTDJ1 aside for the shopper.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BMWZTDJ1", "quantity": 1}]}}
+{"agent": "qna", "task": "Check if B0BMWZTDJ1 is available in the West warehouse.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BMWZTDJ1"]}}
+{"agent": "qna", "task": "Is B0BBFWC6TF out of stock?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BBFWC6TF"]}}
+{"agent": "cart", "task": "Reserve 5 of B09ZKZYBZX.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09ZKZYBZX", "quantity": 5}]}}
+{"agent": "qna", "task": "Check stock for B0C6MVFPXW, B0CDQ4NVQP and B0BCC2QRJ3.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C6MVFPXW", "B0CDQ4NVQP", "B0BCC2QRJ3"]}}
+{"agent": "qna", "task": "Are there any B0C6DW31RC (NETVUE camera) left?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C6DW31RC"]}}
+{"agent": "cart", "task": "Reserve 1 of B0BBFWC6TF (1080P dash cam) so the shopper can pick it up.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BBFWC6TF", "quantity": 1}]}}
+{"agent": "qna", "task": "How many B09PNGXK83 are in the Chicago warehouse?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
+{"agent": "qna", "task": "Check whether B0CDL5GSJY can ship from the Newark warehouse.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0CDL5GSJY"]}}
 {"agent": "qna", "task": "Find a digital alarm clock with an FM radio.", "expected_tool": "search_products", "expected_args_subset": {}}
 {"agent": "qna", "task": "Find a Bluetooth sleep headband for side sleepers.", "expected_tool": "search_products", "expected_args_subset": {}}
 {"agent": "qna", "task": "Find a phone mount for a bike handlebar.", "expected_tool": "search_products", "expected_args_subset": {}}

@@ -1,6 +1,6 @@
 """The parent graph: the coordinator and one node per worker agent.
 
-START → coordinator ─(Delegate)→ {qna,cart,inventory}_worker → coordinator …
+START → coordinator ─(Delegate)→ {qna,cart}_worker → coordinator …
                     └─(answer)→ output_guard → END
 """
 
@@ -74,7 +74,7 @@ def checkpoint_serializer() -> JsonPlusSerializer:
 
 
 def prompt_versions() -> dict[str, str]:
-    """The prompt file each agent runs, such as `{"qna": "qna.v3"}`, for trace metadata."""
+    """The prompt file each agent runs, such as `{"qna": "qna.v4"}`, for trace metadata."""
     return {"coordinator": COORDINATOR_PROMPT} | {name: s.prompt for name, s in SPECS.items()}
 
 

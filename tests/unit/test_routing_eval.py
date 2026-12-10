@@ -69,12 +69,12 @@ def test_asin_handoff_checks_resolved_asins_and_reports_misses() -> None:
     row = RoutingRow(
         messages=[ChatMessage(role="user", content="Reserve the cheaper one")],
         product_context={"B0MICE0001": "Logitech ($39.99)", "B0MICE0002": "Microsoft ($24.99)"},
-        expected=ExpectedRoute(action="delegate", agent="inventory"),
+        expected=ExpectedRoute(action="delegate", agent="cart"),
         expected_asins=["B0MICE0002"],
     )
-    matched = RowResult(row, "delegate:inventory", "Reserve 1 of B0MICE0002")
-    missing_asin = RowResult(row, "delegate:inventory", "Reserve the Microsoft mouse")
-    extra_asin = RowResult(row, "delegate:inventory", "Reserve B0MICE0002 or B0MICE0001")
+    matched = RowResult(row, "delegate:cart", "Reserve 1 of B0MICE0002")
+    missing_asin = RowResult(row, "delegate:cart", "Reserve the Microsoft mouse")
+    extra_asin = RowResult(row, "delegate:cart", "Reserve B0MICE0002 or B0MICE0001")
     wrong_route = RowResult(row, "delegate:qna", "Check B0MICE0002")
 
     assert matched.asins_matched is True

@@ -106,6 +106,18 @@ async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
     assert state["result"].references == [HEADPHONES.asin, EARBUDS.asin]
 
 
+async def test_stock_check_is_kept_as_evidence_for_the_coordinator() -> None:
+    state, _ = await _run(
+        [
+            tool_call_reply(tool_call("check_availability", "c1", asins=[EARBUDS.asin])),
+            report_reply("done", "Voltix Buds Pro is in stock.", [EARBUDS.asin]),
+        ]
+    )
+
+    assert state["result"].references == [EARBUDS.asin]
+    assert state["retrieved_snippets"] == [f"[{EARBUDS.asin}] wh-east 100 (total 100)"]
+
+
 async def test_product_searches_past_the_limit_are_refused_without_searching() -> None:
     index = FakeIndex([EARBUDS.asin])
     context = fake_context(index, FakeCatalog([EARBUDS]))
@@ -155,6 +167,7 @@ async def test_step_cap_forces_result_with_only_worker_result_bound() -> None:
         "search_products",
         "search_reviews",
         "get_product_details",
+        "check_availability",
         "WorkerResult",
     ]
     assert model.bound_tools[-1] == ["WorkerResult"]
