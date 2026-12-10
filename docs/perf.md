@@ -42,6 +42,22 @@ Cohere latency across all 29 calls (including setup turns): p50 265 ms, p95 503 
 
 Cohere latency across all 32 calls: p50 250 ms, p95 350 ms. Two things moved. A follow-up the conversation answers is now one coordinator call (1.2 s, was 5.0 s), since the coordinator prompt now answers "which is cheapest" from the products shown instead of delegating. A first-turn product question got slower and dearer (10.0 s and $5.42 per 1,000, from 7.1 s and $3.89), with almost twice the input tokens and 2.0 Cohere calls a turn instead of 1.5 (two of the four turns hit the 3-search cap). With 4 turns and one run the size of the change is uncertain, and its cause isn't isolated. The set has no question about a listing detail and no stock check for a product not yet shown, the two paths `qna.v3` and `coordinator.v4` lengthen, so their cost is unmeasured.
 
+**Re-measured again on 2026-12-09** with the coordinator on `gpt-6-sol` (`coordinator.v5`; workers still on `gpt-6-luna`), same command and dataset, one run, LangSmith upload off:
+
+| kind of turn | turns | $ per 1,000 turns | max $ per turn | LLM share of cost | LLM calls | Cohere calls | input tokens | cached | output tokens | median s | max s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| product question (first turn) | 4 | 12.89 | 0.0148 | 81% | 5.0 | 1.2 | 10,295 | 30% | 600 | 7.4 | 10.4 |
+| follow-up the conversation answers | 2 | 0.72 | 0.0008 | 100% | 1.0 | 0 | 1,316 | 92% | 21 | 0.8 | 0.8 |
+| add a product already shown | 3 | 4.26 | 0.0055 | 100% | 4.0 | 0 | 4,680 | 40% | 183 | 3.7 | 3.9 |
+| find and add in one message | 2 | 12.50 | 0.0145 | 68% | 5.5 | 2.0 | 12,714 | 46% | 944 | 10.3 | 13.6 |
+| cart read | 2 | 1.76 | 0.0018 | 100% | 4.0 | 0 | 4,670 | 62% | 138 | 3.8 | 3.9 |
+| remove from cart | 2 | 2.09 | 0.0023 | 100% | 4.0 | 0 | 4,587 | 60% | 182 | 3.6 | 3.7 |
+| stock check on a product shown | 2 | 5.14 | 0.0053 | 100% | 4.0 | 0 | 4,174 | 30% | 181 | 4.1 | 4.7 |
+| reserve a product shown | 2 | 5.52 | 0.0055 | 100% | 4.0 | 0 | 4,342 | 30% | 204 | 3.8 | 3.9 |
+| off-topic (declined) | 2 | 0.53 | 0.0005 | 100% | 1.0 | 0 | 1,085 | 99% | 28 | 1.1 | 1.2 |
+
+Latency didn't move; cost did. One coordinator call went from about $0.00003 to $0.0005, so a cart or stock turn costs 6 to 12 times more and a first product question 2.4 times more, and the LLM, not the reranker, is now most of a product question's cost (81%, was 26%). Product questions and find-and-add now exceed the $0.01 a turn the search cap had reached. This buys a coordinator that follows its decline rules (`docs/decisions.md`). The 100-turn sample below and the production numbers predate the change.
+
 **100-turn Q&A sample** (`python -m evals.cli run --suite full --suite-filter generation`, 100 single-product first turns, concurrency 5; graph time excludes the offline judge):
 
 | run | reranker, search cap | LLM $ / turn | Cohere calls / turn | $ / turn: mean | median | p95 | max | graph time: median | p95 |
@@ -68,7 +84,7 @@ First 36 turns on AWS (ECS Fargate `us-east-1`, RDS Postgres, Qdrant Cloud, 2026
 
 ## Takeaways
 
-1. **Capping searches and switching to `rerank-v4.0-fast` brought every measured turn under $0.01.** The baseline run surfaced two issues hidden by LLM-only traces: Cohere `pro` ($0.0025/call) accounted for ~80% of Q&A cost, and an unanswerable webcam query looped 12 searches across invented brands ($0.033, 17.5 s). Adding `ToolDef.max_calls=3` + `qna.v2` and switching to `fast` ($0.002/call; rationale in [`decisions.md`](decisions.md#search--ingestion)) cut the webcam turn to **3 searches, $0.0069, 9.6 s**, and trimmed the other 3 Q&A turns from $0.0032–0.0036 to $0.0027–0.0031 (max measured turn is now $0.0069).
+1. **Capping searches and switching to `rerank-v4.0-fast` brought every measured turn under $0.01** (until the coordinator moved to `gpt-6-sol`, which put product questions at about $0.013; see the last re-measured table)**.** The baseline run surfaced two issues hidden by LLM-only traces: Cohere `pro` ($0.0025/call) accounted for ~80% of Q&A cost, and an unanswerable webcam query looped 12 searches across invented brands ($0.033, 17.5 s). Adding `ToolDef.max_calls=3` + `qna.v2` and switching to `fast` ($0.002/call; rationale in [`decisions.md`](decisions.md#search--ingestion)) cut the webcam turn to **3 searches, $0.0069, 9.6 s**, and trimmed the other 3 Q&A turns from $0.0032–0.0036 to $0.0027–0.0031 (max measured turn is now $0.0069).
 2. **Reranking is still ~75% of Q&A cost.** On synthetic queries it lifted MRR from ~0.92 to ~0.96 and recall@5 from 0.987 to 1.000, but those queries give their answers away (see `decisions.md`), so its gain on real requests is unmeasured. If real shopper traces don't show a larger benefit, dropping reranking would cut Q&A turns below $0.001.
 3. **Coordinator follow-up over-delegation remains.** "How much does the first one cost?" answered directly in one run (1 LLM call, $0.0001) and re-delegated to `qna` with a new search in the other ($0.0024).
 4. **Prompt caching saves little (0–29%).** OpenAI requires ≥1,024 prompt tokens to cache, and most follow-up calls sit near ~900 input tokens.
