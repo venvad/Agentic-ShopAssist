@@ -78,3 +78,15 @@ async def test_request_id_is_generated_when_missing(client: httpx.AsyncClient) -
     response = await client.get("/health/live")
 
     assert len(response.headers["x-request-id"]) == 32
+
+
+@pytest.mark.parametrize(
+    "request_id", ["x" * 65, 'abc" level=error', "abc\tdef"], ids=["too-long", "quote", "tab"]
+)
+async def test_an_invalid_request_id_is_replaced(
+    client: httpx.AsyncClient, request_id: str
+) -> None:
+    response = await client.get("/health/live", headers={"X-Request-ID": request_id})
+
+    assert response.headers["x-request-id"] != request_id
+    assert len(response.headers["x-request-id"]) == 32
