@@ -1,4 +1,4 @@
-"""`generate-seed --kind generation`: the answer-quality questions (evals v2, E3).
+"""`generate-seed --kind generation`: the answer-quality questions.
 
 The first generation set asked each question to name its product and to be answerable from
 its listing, so 73 of 100 questions gave their product away and none tested comparisons,

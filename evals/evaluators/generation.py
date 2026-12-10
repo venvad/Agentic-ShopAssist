@@ -1,4 +1,4 @@
-"""Answer quality (evals v2, E3): is the final answer right, and faithful to what the search
+"""Answer quality: is the final answer right, and faithful to what the search
 found?
 
 Each question follows up on products the shopper has just been shown, so it never has to name

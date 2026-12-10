@@ -37,7 +37,7 @@ flowchart LR
 
 ## Results
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. Routing, tool choice, whole conversations, and cost/latency were run on the current two-worker setup; answer quality predates folding a third `inventory` worker into `qna` and `cart` and moving the coordinator to GPT-6 Sol (search bypasses agents entirely). The offline judge is Claude Opus 5.5, which the live app never calls.
+Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer rows are older than the rest: they were measured before a third `inventory` worker was folded into `qna` and `cart`, and before the coordinator moved to GPT-6 Sol. Search doesn't involve the agents, so its row is unaffected. The judge is Claude Opus 5.5, which the live app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
@@ -49,9 +49,9 @@ Measured locally against live OpenAI, Anthropic and Cohere APIs. Routing, tool c
 | Answer faithfulness | 0.977 | 94 | none |
 | Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
 
-- **Judge check:** On 50 verdicts labelled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported rather than gated.
+- **Judge check:** On 50 verdicts labeled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported rather than gated.
 - **Cost and latency:** A first product question costs about $0.013 and takes about 9 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that cost is the coordinator's stronger model.
-- **Search:** Scored on 37 need-based queries that name no brand or model, with all 276 products across the three search modes' top fives graded by hand. Dense search alone scored nDCG@5 0.904 vs. 0.918 for the full pipeline (BM25 fusion and reranking)—a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
+- **Search:** Scored on 37 need-based queries that name no brand or model, with all 276 products across the three search modes' top fives graded by hand. Dense search alone scored nDCG@5 0.904 vs. 0.918 for the full pipeline (BM25 fusion and reranking), a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
 
@@ -61,8 +61,8 @@ Four problems that showed up only once they were measured, and what each led to.
 
 1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964 (1.000 on the latest run).
 2. **Reranking made up about 80% of a product question's cost (before the coordinator model upgrade), and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
-3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model—it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time. That benchmark is marked spent instead of being re-quoted.
-4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (the conversation suite scored 0.881 before the fix). Fixing the routing—and later folding `inventory` into `qna` (reads) and `cart` (reservations)—removed that handoff altogether.
+3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time. That benchmark is marked spent instead of being re-quoted.
+4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (the conversation suite scored 0.881 before the fix). Fixing the routing, and later folding `inventory` into `qna` (reads) and `cart` (reservations), removed that handoff altogether.
 
 ## Run it
 

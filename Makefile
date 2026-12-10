@@ -39,7 +39,7 @@ format:  ## Apply ruff formatting and safe fixes
 	uv run ruff format .
 	uv run ruff check --fix .
 
-typecheck:  ## mypy --strict on src/ and evals/
+typecheck:  ## mypy --strict on src/, evals/ and ui/
 	uv run mypy
 
 test:  ## All offline tests with the coverage gate (integration tests need Docker)

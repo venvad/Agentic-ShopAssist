@@ -63,6 +63,6 @@ First 36 turns on AWS (ECS Fargate `us-east-1`, RDS Postgres, Qdrant Cloud, 2026
 ## Takeaways
 
 1. **The coordinator's model is now most of the cost.** The LLM is 77% of a product question's cost and all of a cart or stock turn's. Product questions cost about $0.013 and find-and-add about $0.011, above the $0.01 the search cap had reached.
-2. **Reranking is about a quarter of a product question's cost** ($0.002 a search, 1.5 searches a turn). It lifts exact lookups (MRR ~0.92 to ~0.96 on the synthetic set), but the hand-labelled need-based set can't show that it helps there (see [`decisions.md`](decisions.md#evals--observability)).
+2. **Reranking is about a quarter of a product question's cost** ($0.002 a search, 1.5 searches a turn). It lifts exact lookups (MRR ~0.92 to ~0.96 on the synthetic set), but the hand-labeled need-based set can't show that it helps there (see [`decisions.md`](decisions.md#evals--observability)).
 3. **Prompt caching covers 45–75% of input tokens on multi-call turns** and over 90% on turns the coordinator answers alone.
 4. **Latency is LLM-bound.** Model calls took 93% of turn time in production (Cohere adds 0.3–0.5 s per search). Follow-ups on shown items take 3.6–4.5 s across 4 LLM calls because of the coordinator-worker round trip; coordinator-only replies finish in about 1 s.

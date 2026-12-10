@@ -69,7 +69,7 @@ EVALS = Path(__file__).parent
 DATASETS = EVALS / "datasets"
 THRESHOLDS = EVALS / "thresholds.yaml"
 SUMMARY = EVALS / "out" / "summary.md"
-SEARCH_QUERIES = EVALS / "out" / "search_queries.jsonl"  # the trajectories' searches, for E4
+SEARCH_QUERIES = EVALS / "out" / "search_queries.jsonl"  # the trajectories' searches
 # Every judge verdict of the last generation run, and a person's labels for a sample of them.
 JUDGE_VERDICTS = EVALS / "out" / "judge_verdicts.jsonl"
 JUDGE_LABELS = EVALS / "out" / "judge_labels.jsonl"
@@ -82,7 +82,7 @@ DATASET_FILES = {
     "tool_calls": DATASETS / "tool_calls.jsonl",
     "generation": DATASETS / "generation.jsonl",
     # Not in SUITES: these run only when named with --suite-filter. A default run never scores
-    # the spent benchmark (docs/decisions.md, evals v2), `retrieval_needs` is a small
+    # the spent benchmark (docs/decisions.md), `retrieval_needs` is a small
     # hand-labelled set with no gate, `turns` measures cost and latency rather than quality,
     # and `trajectories` runs every scenario three times on the full app, too slow and costly
     # for every run.

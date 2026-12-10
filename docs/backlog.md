@@ -1,27 +1,27 @@
 # Backlog (post-v1)
 
-Planned v1.1 items deferred from the original build, plus the optional interop milestone. Nothing here is built yet.
+Work deferred from v1, plus an optional interop milestone. None of it is built, except part of the judge calibration gate, as its row says.
 
-## v1.1 items
+## Deferred items
 
 | Item | Planned scope | Current v1 behavior |
 |---|---|---|
-| **L1. Token streaming** | Stream coordinator tokens (`answer.delta`, `answer.retracted`), `PreambleGuard` (40-char buffer), and `StreamingRedactor`. | Progress events stream live, then `output_guard` runs once and `answer.completed` delivers the final answer. |
-| **L2. Per-IP login limiting** | `TRUSTED_PROXY_CIDRS`, rightmost untrusted `X-Forwarded-For` parsing, UI header forwarding. | `/v1/auth/token` rate-limits per `username` only (10/min, in memory, at most 4,096 names per minute). |
-| **L3. Ingestion change detection** | Fetch existing Qdrant `content_hash` payloads and skip re-embedding unchanged points on `--version N` re-runs. | Re-runs re-embed accepted rows and upsert by deterministic point ID (no duplicates); Postgres `catalog.products` skips unchanged hashes. |
-| **L4. Judge calibration gate** | `calibrate-judge` subcommand, human-labeled calibration set (Cohen's κ ≥ 0.65), then gate PRs on faithfulness. | `calibrate-judge` is built and 50 verdicts are labelled: κ 0.911 on rubric verdicts, so correctness is gated in `thresholds.yaml` on local runs; κ 0.635 on claim verdicts, just under the bar, so faithfulness is still reported only. Left: label more claims (the claim κ rests on 25 items and moved from 0.689 to 0.635 between two labelling passes), then gate faithfulness; and run generation in the PR workflow, which needs the catalog and the judge there. |
-| **L5. Nightly & forced-fallback evals** | Scheduled full eval workflow and routing/tool-calls runs with the Claude fallback group forced. | PR smoke runs `routing` and `tool_calls`; `make evals-full` is run manually. |
-| **L6. Full metrics & alarms set** | Emit remaining latency/error/guardrail/approval/SSE EMF metrics and alarms (turn p95, fallback rate, `llm_unavailable`, unhealthy hosts). | Emits `turn.duration_ms`, `turn.outcome`, `llm.cost_usd`, `llm.fallback`; alarms on 5xx > 2% and daily LLM cost. |
-| **L8. ECS autoscaling** | CPU / ALB-request-per-target scaling on `ecs.tf` (also switch Service Connect to HTTP mode with `per_request_timeout_seconds = 0` before scaling API > 1 task). | Fixed `var.desired_count`. |
-| **L9. Cookie-backed UI login** | Persist the JWT across browser reloads via a cookie component (clearing on sign-out or `401`). | Token lives only in `st.session_state`; reloads require re-signing in (`?thread=` restores messages and pending approvals). |
+| **Token streaming** | Stream coordinator tokens (`answer.delta`, `answer.retracted`), `PreambleGuard` (40-char buffer), and `StreamingRedactor`. | Progress events stream live, then `output_guard` runs once and `answer.completed` delivers the final answer. |
+| **Per-IP login limiting** | `TRUSTED_PROXY_CIDRS`, rightmost untrusted `X-Forwarded-For` parsing, UI header forwarding. | `/v1/auth/token` rate-limits per `username` only (10/min, in memory, at most 4,096 names per minute). |
+| **Ingestion change detection** | Fetch existing Qdrant `content_hash` payloads and skip re-embedding unchanged points on `--version N` re-runs. | Re-runs re-embed accepted rows and upsert by deterministic point ID (no duplicates); Postgres `catalog.products` skips unchanged hashes. |
+| **Judge calibration gate** | `calibrate-judge` subcommand, human-labeled calibration set (Cohen's κ ≥ 0.65), then gate PRs on faithfulness. | `calibrate-judge` is built and 50 verdicts are labeled: κ 0.911 on rubric verdicts, so correctness is gated in `thresholds.yaml` on local runs; κ 0.635 on claim verdicts, just under the bar, so faithfulness is still reported only. Left: label more claims (the claim κ rests on 25 items and moved from 0.689 to 0.635 between two labeling passes), then gate faithfulness; and run generation in the PR workflow, which needs the catalog and the judge there. |
+| **Nightly & forced-fallback evals** | Scheduled full eval workflow and routing/tool-calls runs with the Claude fallback group forced. | PR smoke runs `routing` and `tool_calls`; `make evals-full` is run manually. |
+| **Full metrics & alarms set** | Emit remaining latency/error/guardrail/approval/SSE EMF metrics and alarms (turn p95, fallback rate, `llm_unavailable`, unhealthy hosts). | Emits `turn.duration_ms`, `turn.outcome`, `llm.cost_usd`, `llm.fallback`; alarms on 5xx > 2% and daily LLM cost. |
+| **ECS autoscaling** | CPU / ALB-request-per-target scaling on `ecs.tf` (also switch Service Connect to HTTP mode with `per_request_timeout_seconds = 0` before scaling API > 1 task). | Fixed `var.desired_count`. |
+| **Cookie-backed UI login** | Persist the JWT across browser reloads via a cookie component (clearing on sign-out or `401`). | Token lives only in `st.session_state`; reloads require re-signing in (`?thread=` restores messages and pending approvals). |
 
-*(L7, the `LLM__FAKE=true` k6 load test, was dropped rather than deferred; see [`decisions.md`](decisions.md#infrastructure--operations).)*
+*(A k6 load test against `LLM__FAKE=true` was dropped rather than deferred; see [`decisions.md`](decisions.md#infrastructure--operations).)*
 
-## Evals v2, E4: retrieval on the agent's own queries
+## Retrieval scored on the agent's own queries
 
-E1–E3 are built (see [`decisions.md`](decisions.md#evals--observability)), and retrieval has a hand-labelled need-based set of 37 queries (`retrieval_needs.jsonl`). What E4 would still add: the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`) in place of phrases written for the set, and enough of them to tell the search modes apart, which 37 queries can't.
+The rest of the eval overhaul is built (see [`decisions.md`](decisions.md#evals--observability)), and retrieval has a hand-labeled need-based set of 37 queries (`retrieval_needs.jsonl`). What this would still add: the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`) in place of phrases written for the set, and enough of them to tell the search modes apart, which 37 queries can't.
 
-## Optional: Interop adapters (M10)
+## Optional: interop adapters
 
 Standalone, off-hot-path entrypoints in `src/shopassist/interop/` (not deployed to ECS in v1, run locally via a Compose `interop` profile):
 - **MCP server** (`fastmcp`, streamable HTTP, port 8100): read-only tools (`search_products`, `search_reviews`, `check_availability`) reusing service methods and JWT auth.
