@@ -97,11 +97,12 @@ async def test_a_message_while_another_runs_is_409_thread_busy(make_api: MakeApi
 
 
 async def test_messages_past_the_per_minute_limit_are_429(make_api: MakeApi) -> None:
-    api = await make_api(coordinator=[AIMessage("Hi.")], limits=LimitsSettings(turns_per_minute=1))
+    # A limit of 0 puts the first message over it: two messages can straddle a minute boundary,
+    # land in different fixed windows and both pass.
+    api = await make_api(limits=LimitsSettings(turns_per_minute=0))
     thread_id = await api.new_thread()
-    await api.send(thread_id, "Hi")
 
-    response = await api.send(thread_id, "Again")
+    response = await api.send(thread_id, "Hi")
 
     assert response.status_code == 429
     assert response.json()["code"] == "rate_limited"
