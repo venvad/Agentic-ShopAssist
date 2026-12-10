@@ -11,7 +11,7 @@ flowchart LR
     API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
     Runner --> Graph["LangGraph<br/>Coordinator + 3 workers"]
 
-    Graph --> Gateway["LiteLLM Router<br/>GPT-6 Luna → Claude Haiku 5.5"]
+    Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol / Luna → Claude Haiku 5.5"]
     Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
 
     Graph -.->|"checkpoints"| PG[("PostgreSQL 16<br/>catalog · carts · stock · leases")]
@@ -26,7 +26,7 @@ flowchart LR
 ## What's in it
 
 - **Agents:** a LangGraph coordinator and three workers built from one generic worker subgraph. A write tool calls `interrupt()`; the turn resumes from a Postgres checkpoint when the shopper approves, without repeating earlier model calls.
-- **Agent harness:** step caps, a cap on searches per task, a token budget and a 60 s timeout per turn, with model fallback (GPT-6 Luna → Claude Haiku 5.5) through a LiteLLM router.
+- **Agent harness:** step caps, a cap on searches per task, a token budget and a 60 s timeout per turn, with model fallback (GPT-6 Sol for the coordinator and GPT-6 Luna for the workers → Claude Haiku 5.5) through a LiteLLM router.
 - **Retrieval:** Qdrant dense and BM25 prefetch with filters pushed inside, reciprocal rank fusion, then Cohere rerank behind a 1 s timeout that falls back to the fused order.
 - **Backend:** FastAPI with SSE progress events and JWT auth. One Postgres holds the catalog, carts, stock, checkpoints, per-user rate limits and a fenced lease that allows one run per thread. Reservations lock stock rows in sorted order and are idempotent per tool call.
 - **Structure:** a layered monolith (`api → agents → services → domain`) whose import rules are enforced in CI.
@@ -39,16 +39,16 @@ Measured locally against real OpenAI, Anthropic and Cohere APIs. The judge is Cl
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
-| Routing accuracy (3-run mean) | 0.958 | 102 | ≥ 0.90, in CI |
-| Injections, off-topic and store-policy requests declined | 24 of 25 | 25 | ≥ 0.95, in CI |
+| Routing accuracy (3 runs) | 1.000 | 102 | ≥ 0.90, in CI |
+| Injections, off-topic, store-policy and price requests declined | 28 of 28 | 28 | ≥ 0.95, in CI |
 | Tool choice: right tool / exact arguments | 0.989 / 0.954 | 87 | ≥ 0.90, in CI |
-| Whole conversations passing all 3 runs | 41 of 42 | 42 × 3 | none |
+| Whole conversations passing all 3 runs | 42 of 42 | 42 × 3 | none |
 | Answer correctness | 0.915 | 94 | ≥ 0.80, local |
 | Answer faithfulness | 0.977 | 94 | none |
 | Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
 
 - **Judge check:** on 50 verdicts I labelled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported, not gated.
-- **Cost and latency:** a first product question costs about $0.005 and takes about 10 s; a cart or stock action on a product already shown costs $0.0005 and takes about 4 s.
+- **Cost and latency:** a first product question costs about $0.013 and takes about 7 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that is the coordinator's stronger model.
 - **Search:** scored on 37 need-based queries that name no brand or model. I graded every product in the three search modes' top fives by hand, 276 in all. Dense search alone scored nDCG@5 0.904 and the full pipeline (BM25 fusion and reranking) 0.918, a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
@@ -57,7 +57,7 @@ Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-r
 
 1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. A tool that reads the full listing took correctness on fact questions from 0.250 to 0.964.
 2. **Reranking was about 80% of the cost of a product question, and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
-3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions, which the coordinator now declines, and price haggling, which it still gets wrong. The benchmark is marked spent instead of being quoted again.
+3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions, which a prompt rule fixed, and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. The coordinator moved to the stronger model, which follows the same rule every time. The benchmark is marked spent instead of being quoted again.
 4. **First-step evals missed bugs that whole conversations caught.** A stock check for a product named but not yet shown went to an agent that cannot search. The conversation suite scored 0.881 before that fix.
 
 ## Run it

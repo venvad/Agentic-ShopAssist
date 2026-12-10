@@ -1,10 +1,10 @@
-# Every live call starts on GPT-6 Luna and falls back to Claude Haiku 5.5.
+# The coordinator starts on GPT-6 Sol and the workers on GPT-6 Luna; both fall back to Claude Haiku 5.5.
 # Offline only, never in the chat path: Claude Opus 5.5 (judge); GPT-6 Sol at high reasoning (seed data)
 # API keys are added from Settings when the router is built; never put them here.
 # Claude deployments cache the static system prompt (and the tools before it); OpenAI caches on its own.
 model_list:
   - model_name: router-fast            # coordinator
-    litellm_params: { model: openai/gpt-6-luna, reasoning_effort: low, timeout: 15 }
+    litellm_params: { model: openai/gpt-6-sol, reasoning_effort: low, timeout: 15 }
   - model_name: router-fast-claude
     litellm_params:
       model: anthropic/claude-haiku-5-5

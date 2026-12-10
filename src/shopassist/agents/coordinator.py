@@ -21,7 +21,7 @@ from shopassist.llm.gateway import LLMGateway, call_model
 log = structlog.get_logger()
 
 MODEL_GROUP = "router-fast"
-PROMPT = "coordinator.v4"
+PROMPT = "coordinator.v5"
 MAX_STEPS = 6  # the last step must answer: it gets no tools
 FALLBACK_ANSWER = "Sorry, I couldn't complete that request. Please try again."
 REFUSAL_ANSWER = "Sorry, I can't help with that request."
