@@ -31,7 +31,7 @@ def _product(asin: str, title: str, price: str = "49.99") -> Product:
 
 
 def _review(asin: str, rating: float, text: str) -> Review:
-    return Review(f"r-{asin}-{rating}", asin, rating, "title", text, 0, 0, "h")
+    return Review(f"r-{asin}-{rating}", asin, rating, "title", text, 0, 0)
 
 
 def test_seeds_follow_the_slice_shares_and_interleave_so_a_prefix_has_every_slice() -> None:
