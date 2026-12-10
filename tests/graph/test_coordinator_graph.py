@@ -1,6 +1,8 @@
 """The whole chat graph: coordinator, workers, approvals and turns, with scripted models."""
 
 import asyncio
+import gc
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -12,6 +14,7 @@ import openai
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import NodeCancelledError
 from langgraph.types import Command
 
 from shopassist.agents.coordinator import EVIDENCE_HEADER, FALLBACK_ANSWER, REFUSAL_ANSWER
@@ -348,6 +351,40 @@ async def test_cart_changes_in_one_step_run_in_order_so_each_result_shows_the_ea
     # model then added them again.
     assert "Voltix Buds Pro × 1" in last
     assert "Voltix Over-Ear 700 × 1" in last
+
+
+class _CancelledCart(FakeCartStore):
+    """The first add is cancelled, as when the shopper disconnects or the turn times out."""
+
+    async def add(
+        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+    ) -> None:
+        raise asyncio.CancelledError
+
+
+async def test_a_cancelled_cart_change_leaves_no_later_call_unawaited() -> None:
+    both = tool_call_reply(
+        tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}]),
+        tool_call("add_to_cart", "a2", items=[{"asin": HEADPHONES.asin, "quantity": 1}]),
+    )
+    chat = _chat(
+        coordinator=[delegate_reply("cart", "Add both")],
+        workers=[both],
+        carts=_CancelledCart([EARBUDS, HEADPHONES]),
+    )
+    await chat.send("Add both")
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            await chat.decide({"a1": {"approved": True}, "a2": {"approved": True}})
+        except NodeCancelledError:  # how LangGraph reports a node that was cancelled
+            pass
+        else:
+            pytest.fail("the cancellation should end the run")
+        gc.collect()  # a coroutine nobody awaited warns when it's collected
+
+    assert [str(w.message) for w in caught if "never awaited" in str(w.message)] == []
 
 
 async def test_coordinator_step_cap_forces_an_answer_without_tools() -> None:

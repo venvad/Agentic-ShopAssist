@@ -11,7 +11,7 @@ flowchart LR
     API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
     Runner --> Graph["LangGraph<br/>Coordinator + 3 workers"]
 
-    Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol / Luna → Claude Haiku 5.5"]
+    Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
     Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
 
     Graph -.->|"checkpoints"| PG[("PostgreSQL 16<br/>catalog · carts · stock · leases")]
@@ -26,7 +26,7 @@ flowchart LR
 ## What's in it
 
 - **Agents:** a LangGraph coordinator and three workers built from one generic worker subgraph. A write tool calls `interrupt()`; the turn resumes from a Postgres checkpoint when the shopper approves, without repeating earlier model calls.
-- **Agent harness:** step caps, a cap on searches per task, a token budget and a 60 s timeout per turn, with model fallback (GPT-6 Sol for the coordinator and GPT-6 Luna for the workers → Claude Haiku 5.5) through a LiteLLM router.
+- **Agent harness:** step caps, a cap on searches per task, a token budget and a 60 s timeout per turn, with model fallback (GPT-6 Sol → Claude Sonnet 5.5 for the coordinator, GPT-6 Luna → Claude Haiku 5.5 for the workers) through a LiteLLM router.
 - **Retrieval:** Qdrant dense and BM25 prefetch with filters pushed inside, reciprocal rank fusion, then Cohere rerank behind a 1 s timeout that falls back to the fused order.
 - **Backend:** FastAPI with SSE progress events and JWT auth. One Postgres holds the catalog, carts, stock, checkpoints, per-user rate limits and a fenced lease that allows one run per thread. Reservations lock stock rows in sorted order and are idempotent per tool call.
 - **Structure:** a layered monolith (`api → agents → services → domain`) whose import rules are enforced in CI.

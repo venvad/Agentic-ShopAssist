@@ -43,12 +43,28 @@ def test_a_new_window_starts_counting_again() -> None:
     limiter.check("alice")
 
 
-def test_memory_stays_bounded_by_forgetting_the_least_recent_names() -> None:
+def test_trying_other_names_never_resets_a_names_count() -> None:
     clock = Clock()
     limiter = LoginRateLimiter(clock)
     for _ in range(MAX_ATTEMPTS):
         limiter.check("alice")
-    for i in range(MAX_KEYS):
+    clock.now += 20
+    for i in range(MAX_KEYS - 1):
         limiter.check(f"user{i}")
 
-    limiter.check("alice")  # forgotten, so counted from zero again
+    with pytest.raises(RateLimited) as full:
+        limiter.check("one-name-too-many")
+    with pytest.raises(RateLimited):
+        limiter.check("alice")
+
+    assert full.value.retry_after_s == 40  # when alice's window, the oldest, ends
+
+
+def test_a_full_table_takes_new_names_once_windows_end() -> None:
+    clock = Clock()
+    limiter = LoginRateLimiter(clock)
+    for i in range(MAX_KEYS):
+        limiter.check(f"user{i}")
+    clock.now += WINDOW_S
+
+    limiter.check("alice")

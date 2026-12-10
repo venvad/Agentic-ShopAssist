@@ -1,4 +1,6 @@
-# The coordinator starts on GPT-6 Sol and the workers on GPT-6 Luna; both fall back to Claude Haiku 5.5.
+# The coordinator starts on GPT-6 Sol and falls back to Claude Sonnet 5.5: Haiku passed the routing
+# gates but delegated store-policy questions sol and Sonnet decline (docs/decisions.md).
+# The workers start on GPT-6 Luna and fall back to Claude Haiku 5.5.
 # Offline only, never in the chat path: Claude Opus 5.5 (judge); GPT-6 Sol at high reasoning (seed data)
 # API keys are added from Settings when the router is built; never put them here.
 # Claude deployments cache the static system prompt (and the tools before it); OpenAI caches on its own.
@@ -7,7 +9,7 @@ model_list:
     litellm_params: { model: openai/gpt-6-sol, reasoning_effort: low, timeout: 15 }
   - model_name: router-fast-claude
     litellm_params:
-      model: anthropic/claude-haiku-5-5
+      model: anthropic/claude-sonnet-5-5
       timeout: 15
       cache_control_injection_points: [{ location: message, role: system }]
   - model_name: agent-default          # workers

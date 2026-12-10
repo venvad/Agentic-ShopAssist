@@ -5,7 +5,7 @@ Measured cost and latency by turn type. [In production](#in-production) covers t
 ## Method
 
 - **Environment:** 2026-12-09, US laptop against local Postgres and Qdrant (Docker) holding the 1,000-product catalog with real embeddings, calling live OpenAI, Anthropic, and Cohere APIs.
-- **Models:** coordinator on `gpt-6-sol` (low reasoning, `coordinator.v5`), workers on `gpt-6-luna` (`qna.v3`), both falling back to Claude Haiku 5.5; Cohere `rerank-v4.0-fast`.
+- **Models:** coordinator on `gpt-6-sol` (low reasoning, `coordinator.v5`), workers on `gpt-6-luna` (`qna.v3`), both falling back to Claude Haiku 5.5 when measured (the coordinator's fallback is now Claude Sonnet 5.5); Cohere `rerank-v4.0-fast`.
 - **Command:** `python -m evals.cli run --suite-filter turns` over [`evals/datasets/turns.jsonl`](../evals/datasets/turns.jsonl): 21 short conversations on fresh threads, run serially, one run, measuring only the final message. Setup turns populate products or cart items first; approvals are granted immediately (system time only).
 - **Cost accounting:** LLM cost is LiteLLM's `response_cost` per reply (priced from whichever model answered). Rerank cost is Cohere calls × list price ($0.002). Query embeddings are omitted (≤$0.0000006 each).
 - **Sample size:** 2–4 turns per category (reported as mean/median/max, not percentiles), supplemented by 100 Q&A turns from the generation suite below.
