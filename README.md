@@ -53,12 +53,14 @@ Measured locally against real OpenAI, Anthropic and Cohere APIs. Routing, tool c
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
 
-## What measuring changed
+## Problems that measuring caught
+
+Four problems that showed up only once they were measured, and what each led to.
 
 1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. A tool that reads the full listing took correctness on fact questions from 0.250 to 0.964.
 2. **Reranking was about 80% of the cost of a product question, and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
 3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions, which a prompt rule fixed, and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. The coordinator moved to the stronger model, which follows the same rule every time. The benchmark is marked spent instead of being quoted again.
-4. **First-step evals missed bugs that whole conversations caught.** A stock check for a product named but not yet shown went to an agent that cannot search. The conversation suite scored 0.881 before that fix.
+4. **First-step evals missed bugs that whole conversations caught.** A stock check for a product named but not yet shown went to an agent that could not search; the conversation suite scored 0.881 before the fix. Stock checks now belong to the Q&A agent, which can.
 
 ## Run it
 
