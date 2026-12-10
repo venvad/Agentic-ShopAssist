@@ -69,7 +69,7 @@ flowchart TB
 
 | Agent | Role | Tools | Approval Gate | Limits | Models |
 |---|---|---|---|---|---|
-| `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens, 60 s | GPT-6 Sol (low) → Claude Haiku 5.5 |
+| `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens, 60 s | GPT-6 Sol (low) → Claude Sonnet 5.5 |
 | `qna` | Searches catalog specs and reviews | `search_products`, `search_reviews`, `get_product_details` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `cart` | Reads and updates the shopper's cart | `get_cart`, `add_to_cart`, `remove_from_cart` | `add_to_cart` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `inventory` | Checks warehouse stock and places 30-min holds | `check_availability`, `reserve_items` | `reserve_items` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
@@ -113,13 +113,13 @@ flowchart LR
 - **Approval-gated mutations:** Every tool marked `requires_approval=True` is enforced by an architecture test to route through `approval_gate` and use `ItemsArgs` (`[{asin, quantity}]`), so approval dialogs always show human-readable catalog titles and prices (`Add to cart: 2 × Voltix Buds Pro ($49.99 each)`).
 - **Deadlock-free, idempotent reservations:** `reserve_items` runs in one Postgres transaction: locks stock rows via `SELECT ... FOR UPDATE` in sorted `(asin, warehouse_id)` order, checks `{thread_id}:{tool_call_id}` idempotency after locking (safe retries even at 0 remaining stock; `409` on cross-user reuse), allocates greedily across 3 warehouses (`wh-east`, `wh-central`, `wh-west`, 30-min TTL), and rolls back everything if any line can't be filled. Cart adds also check available warehouse stock (excluding the shopper's own holds).
 - **One active run per thread:** `app.threads` holds a fenced lease (`run_lease_until` + `run_lease_owner` UUID, 90 s TTL), renewed on each 15 s SSE heartbeat and released inside `anyio.CancelScope(shield=True)` so client disconnects cancel the graph cleanly without leaking leases or clearing a newer run's lease. Concurrent requests receive `409 thread_busy`.
-- **Rate limits and model fallback:** Per-user limits (20 turns/min, 300/day) use one atomic Postgres upsert bounded to 2 rows/user. Live LLM calls start on `gpt-6-sol` (coordinator) or `gpt-6-luna` (workers) with automatic fallback to `claude-haiku-5-5`: straight away on a timeout, after two retries on other errors, and behind a 30 s circuit breaker.
+- **Rate limits and model fallback:** Per-user limits (20 turns/min, 300/day) use one atomic Postgres upsert bounded to 2 rows/user. Live LLM calls start on `gpt-6-sol` (coordinator) or `gpt-6-luna` (workers) with automatic fallback to `claude-sonnet-5-5` (coordinator) or `claude-haiku-5-5` (workers): straight away on a timeout, after two retries on other errors, and behind a 30 s circuit breaker.
 
 ---
 
 ## Measured results
 
-> **Measurement context:** Unless marked as production, measured locally from a US laptop against Postgres and Qdrant in Docker, calling real OpenAI, Anthropic, and Cohere APIs over the 1,000-product catalog. The coordinator ran on `gpt-6-sol` and the workers on `gpt-6-luna` (fallback `claude-haiku-5-5`), except for answer quality, the routing benchmark and the 100-turn cost row, which predate the coordinator's move from `gpt-6-luna`; the offline judge is `claude-opus-5-5`, which the live app never calls.
+> **Measurement context:** Unless marked as production, measured locally from a US laptop against Postgres and Qdrant in Docker, calling real OpenAI, Anthropic, and Cohere APIs over the 1,000-product catalog. The coordinator ran on `gpt-6-sol` and the workers on `gpt-6-luna` (fallback `claude-haiku-5-5` for both at the time), except for answer quality, the routing benchmark and the 100-turn cost row, which predate the coordinator's move from `gpt-6-luna`; the offline judge is `claude-opus-5-5`, which the live app never calls.
 
 ### Quality and evaluation gates
 
