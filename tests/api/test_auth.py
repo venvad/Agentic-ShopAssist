@@ -72,6 +72,15 @@ async def test_sign_in_attempts_are_limited_per_username(api: Api) -> None:
     assert int(response.headers["retry-after"]) > 0
 
 
+async def test_wrong_access_codes_dont_count_against_the_username(api: Api) -> None:
+    for _ in range(MAX_ATTEMPTS + 1):
+        await _sign_in(api, "alice", PASSWORD, access_code="guess")
+
+    response = await _sign_in(api, "alice", PASSWORD)
+
+    assert response.status_code == 200
+
+
 @pytest.mark.parametrize(
     "authorization",
     ["", "Bearer not-a-jwt"],
