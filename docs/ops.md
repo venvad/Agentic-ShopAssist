@@ -48,7 +48,7 @@ for image in api ui; do
 done
 ```
 
-**4. Secrets.** Generate the database passwords in this shell now—step 6 reuses `$APP_DB_PASSWORD` and `$MIGRATOR_DB_PASSWORD`. RDS Postgres 16 requires TLS (`sslmode=require`). ECS fails to start if any referenced key is missing; `LANGSMITH_API_KEY` may be `""` (tracing stays off).
+**4. Secrets.** Generate the database passwords in this shell now, because step 6 reuses `$APP_DB_PASSWORD` and `$MIGRATOR_DB_PASSWORD`. RDS Postgres 16 requires TLS (`sslmode=require`). ECS fails to start if any referenced key is missing; `LANGSMITH_API_KEY` may be `""` (tracing stays off).
 
 ```bash
 DB=$(tf output -raw db_address)

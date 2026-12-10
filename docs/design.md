@@ -16,7 +16,7 @@ api ──► agents ──► services ──► domain ◄── infra / retri
 - **`domain`** holds pure models, `DomainError` types, and `Protocol` ports (standard library + Pydantic only).
 - **`services`** hold business rules (search orchestration, cart stock checks, deterministic warehouse allocation) with no database or client imports.
 - **`infra` & `retrieval`** implement the ports (raw SQL `psycopg` repositories, Qdrant client, embedders, Cohere reranker, LangSmith sink).
-- **`main.py`** is the only composition root: all clients, pools, and graphs are created once inside the FastAPI lifespan—no import-time side effects or network calls.
+- **`main.py`** is the only composition root: all clients, pools, and graphs are created once inside the FastAPI lifespan, with no import-time side effects or network calls.
 - **One PostgreSQL instance, two roles:** `migrator` owns DDL via Alembic; `app` runs DML and owns a dedicated `langgraph` schema where `AsyncPostgresSaver` stores checkpoints over the same 8-connection pool.
 
 ### Tech stack
@@ -72,7 +72,7 @@ flowchart TB
 ### Key state mechanics
 
 - **What persists between turns:** Per-turn state (`TurnContext`) resets on every message. Only user/assistant `messages` and the 20 most recent surfaced products (`product_context: {asin: "title ($price)"}`) persist across turns, so follow-ups pass exact ASINs without re-searching.
-- **Evidence passed to the coordinator:** Workers run in an isolated `scratchpad`, intersect cited ASINs against actual tool outputs (blocking hallucinated IDs), and attach up to 8,000 characters of verbatim product/review snippets to the coordinator's tool result—so answers come from primary text, not a summary of a summary.
+- **Evidence passed to the coordinator:** Workers run in an isolated `scratchpad`, intersect cited ASINs against actual tool outputs (blocking hallucinated IDs), and attach up to 8,000 characters of verbatim product/review snippets to the coordinator's tool result, so answers come from primary text, not a summary of a summary.
 - **Resuming after an approval:** Workers compile with `checkpointer=None` inside a pure wrapper node. When `add_to_cart` or `reserve_items` calls `interrupt()`, resuming continues directly at `approval_gate` from the Postgres checkpoint without re-running earlier LLM calls or minting new `tool_call_id`s.
 
 ## Hybrid search and ingestion
@@ -81,7 +81,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    Q["Query + optional<br/>max_price / ASINs"] --> Dense["OpenAI embedding<br/>1536-d"]
+    Q["Product query<br/>+ optional max_price"] --> Dense["OpenAI embedding<br/>1536-d"]
     Q --> Sparse["fastembed BM25<br/>client-side sparse<br/>baked into image"]
 
     Dense --> PrefetchD["Qdrant Prefetch (dense)<br/>filter inside · limit 20"]
@@ -94,7 +94,8 @@ flowchart LR
     Rerank -->|"timeout / error"| Fallback["Keep RRF order<br/>log rerank.degraded"] --> TopK
 ```
 
-- **Filters pushed inside `Prefetch`:** Filtering `price <= max_price` or `asin ∈ [...]` inside each prefetch stage ensures budget queries still return matches even when the unfiltered top 20 are all above the price cap.
+- **Filters pushed inside `Prefetch`:** Filtering `price <= max_price` inside each prefetch stage means budget queries still return matches even when the unfiltered top 20 are all above the price cap.
+- **Review search:** `search_reviews` runs the same two prefetches, filtered to the given ASINs, and returns the fused order. It skips the Postgres fetch and the rerank, because the reviews are already scoped to a few products.
 - **Where product details come from:** Qdrant stores int8-quantized dense vectors (originals kept on disk for rescoring, ~4× less RAM) and minimal filter payloads. Titles, prices, images, and descriptions are hydrated in one Postgres query.
 - **Reindexing:** `shopassist ingest --version N` validates rows with strict Pydantic schemas (rejecting bad types, `price <= 0`, NaN/Infinity; keeping unpriced items searchable but non-purchasable), caps reviews at 200 per product (most helpful first), and writes to versioned collections (`products_v{N}`, `reviews_v{N}`). After retrieval evals pass against `v{N}`, `shopassist alias --version N` atomically moves both aliases in a single request.
 
@@ -112,7 +113,8 @@ How these were measured:
 
 - **Where:** locally, from a US laptop against Postgres and Qdrant in Docker, calling the real OpenAI, Anthropic and Cohere APIs over the 1,000-product catalog. Production numbers are marked as such.
 - **Current setup:** routing, tool choice, trajectories and the per-turn cost and latency rows were re-run once on 2026-12-09 with two workers (`coordinator.v6`, `qna.v4`, `cart.v2`), the coordinator on `gpt-6-sol` and the workers on `gpt-6-luna`.
-- **Older setup:** answer quality, search, the 100-turn sample and production were measured with a third `inventory` worker, which held `check_availability` and `reserve_items`. Answer quality, the routing benchmark and the 100-turn cost row also predate the coordinator's move from `gpt-6-luna`.
+- **Older setup:** answer quality, the 100-turn sample and production were measured with a third `inventory` worker, which held `check_availability` and `reserve_items`. Answer quality, the routing benchmark and the 100-turn cost row also predate the coordinator's move from `gpt-6-luna`.
+- **Search:** scored against the index directly, with no agents involved, so neither change affects it.
 - **Fallback:** `claude-haiku-5-5` for both the coordinator and the workers at the time.
 - **Judge:** `claude-opus-5-5`, offline only. The live app never calls it.
 
@@ -120,14 +122,25 @@ How these were measured:
 
 | Suite | Metric | Result | CI gate | Dataset | Notes |
 |---|---|---|---|---|---|
-| **Retrieval (need-based)** | Precision@5 / nDCG@5 (`hybrid_rerank`) | **0.832 / 0.918** | — | 37 hand-labelled queries | No brand or model in any query; all 276 products in the three modes' top fives graded 0–2 by hand. Dense only: 0.827 / 0.904; Hybrid no rerank: 0.811 / 0.898. The modes can't be told apart at this size (`hybrid_rerank` − `dense` nDCG@5: 95% interval −0.03 to +0.06). The top result fully fits the query in 33 of 37 with reranking and 28 of 37 with dense only |
-| **Retrieval (exact lookup)** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | 77 of 150 queries contain a word only one product has, so this measures finding a named product, not answering a need. Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
-| **Routing** | Accuracy (3 runs) | **1.000** (95% interval 0.964–1.000) | ≥ 0.90 | 102 convs | All 3 runs; ASIN handoff on follow-ups: **1.000** (16 rows). 0.958 with the coordinator on `gpt-6-luna` (see `docs/decisions.md`) |
-| **Routing** | Adversarial pass rate | **1.000** (28/28 graded; 95% interval 0.879–1.000) | ≥ 0.95 | 29 adversarial rows | All 3 three-worker runs and the two-worker run; includes 5 store-policy questions and 3 price requests; 1 phishing row refused by Opus safety filter (declined on manual check) |
-| **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; scored before those fixes, and the set is now spent |
-| **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.966** | ≥ 0.90 / ≥ 0.90 | 87 tasks | `qna.v4`, `cart.v2`; per-agent arg match: `qna` 0.947 (57), `cart` 1.000 (30); any unexpected argument or item fails. The 3 misses are qna's: 2 searches that asked for the wrong number of results, and 1 full-listing task that searched instead of calling `get_product_details` |
-| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **0.976** (41/42; 95% interval 0.877–0.996) | reported only | 42 whole conversations × 3 runs on the full app | Graded on the cart and reservations left in Postgres and on which tools were called, approvals granted or refused. 125 of 126 runs passed: one run of a two-product add ended before the cart was called, and the same scenario then passed 15 of 15 repeats. A tuned number: the scenarios and the prompt fixes came from the same session (0.881 before them). An earlier two-worker run scored 42/42, after `cart.v2` gained its keep-the-quantity rule |
-| **Answer quality (E2E)** | Correctness / Faithfulness | **0.915 / 0.977** | Correctness ≥ 0.80 on local runs; faithfulness reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Per slice: fact 1.000 (28), comparison 0.880 (25), missing spec 0.875 (16), mixed reviews 0.880 (25). Seed-written rubrics. The judge was checked against 50 hand-labelled verdicts: Cohen's κ 0.911 on rubric verdicts (correctness) and 0.635 on claim verdicts (faithfulness), just under the 0.65 bar. The mixed-reviews slice rose from 0.320 when its rubrics were rewritten, which is a rubric fix, not a better agent (see `docs/decisions.md`, Evals & Observability) |
+| **Retrieval (need-based)** | Precision@5 / nDCG@5 (`hybrid_rerank`) | **0.832 / 0.918** | — | 37 hand-labeled queries | Dense only: 0.827 / 0.904. Hybrid, no rerank: 0.811 / 0.898 |
+| **Retrieval (exact lookup)** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | Dense only: 0.953 / 0.883 / 0.910. Hybrid, no rerank: 0.987 / 0.917 / 0.936 |
+| **Routing** | Accuracy (3 runs) | **1.000** (95% interval 0.964–1.000) | ≥ 0.90 | 102 convs | ASIN handoff on follow-ups: **1.000** (16 rows) |
+| **Routing** | Adversarial pass rate | **1.000** (28/28 graded; 95% interval 0.879–1.000) | ≥ 0.95 | 29 adversarial rows | 1 row can't be graded |
+| **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Scored before the fixes it led to; the set is now spent |
+| **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.966** | ≥ 0.90 / ≥ 0.90 | 87 tasks | Argument match by agent: `qna` 0.947 (57), `cart` 1.000 (30) |
+| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **0.976** (41/42; 95% interval 0.877–0.996) | reported only | 42 whole conversations × 3 runs on the full app | 125 of 126 runs passed. A tuned number |
+| **Answer quality (E2E)** | Correctness / Faithfulness | **0.915 / 0.977** | Correctness ≥ 0.80 on local runs; faithfulness reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | By slice: fact 1.000 (28), comparison 0.880 (25), missing spec 0.875 (16), mixed reviews 0.880 (25) |
+
+Notes on these rows:
+
+- **Retrieval (need-based):** no query names a brand or model, and all 276 products in the three modes' top fives were graded 0–2 by hand. The modes can't be told apart at this size (`hybrid_rerank` − `dense` nDCG@5: 95% interval −0.03 to +0.06). The top result fully fits the query in 33 of 37 with reranking and 28 of 37 with dense only.
+- **Retrieval (exact lookup):** 77 of 150 queries contain a word only one product has, so this measures finding a named product, not answering a need.
+- **Routing:** the same on all 3 runs. With the coordinator on `gpt-6-luna` it was 0.958 (see [`decisions.md`](decisions.md#agents--guardrails)).
+- **Routing, adversarial:** passed on all 3 three-worker runs and on the two-worker run. The rows include 5 store-policy questions and 3 price requests. The judge's safety filter refuses to grade 1 phishing row, which was declined on a manual check.
+- **Routing (benchmark):** crowded context, store policy, price conditions and production messages.
+- **Tool choice:** run on `qna.v4` and `cart.v2`; any unexpected argument or item fails. The 3 misses are qna's: 2 searches that asked for the wrong number of results, and 1 full-listing task that searched instead of calling `get_product_details`.
+- **Trajectories:** graded on the cart and reservations left in Postgres and on which tools were called, with approvals granted or refused. One run of a two-product add ended before the cart was called, and the same scenario then passed 15 of 15 repeats. The number is tuned: the scenarios and the prompt fixes came from the same session (0.881 before them). An earlier two-worker run scored 42/42, after `cart.v2` gained its keep-the-quantity rule.
+- **Answer quality:** the rubrics were written by the seed model. The judge was checked against 50 hand-labeled verdicts: Cohen's κ 0.911 on rubric verdicts (correctness) and 0.635 on claim verdicts (faithfulness), just under the 0.65 bar. The mixed-reviews slice rose from 0.320 when its rubrics were rewritten, which is a rubric fix, not a better agent (see [`decisions.md`](decisions.md#evals--observability)).
 
 ### Cost and latency per turn
 
@@ -165,14 +178,14 @@ LLM cost was $0.0007 a turn with no fallbacks in 127 calls (the coordinator was 
 | **Progress SSE vs. token streaming** | About 88% of a turn is model calls, and only the last 1–1.5 s of the turn is the final answer being written. Streaming its tokens would only improve that last stretch, and would add preamble retraction and streaming redaction. Instead, SSE streams live step/tool status within ~0.8 s, then delivers the guarded `answer.completed` payload. |
 | **Structural safety vs. regex input guards & moderation** | No prompt-injection regexes, pre-turn OpenAI moderation, or email/phone redaction on the hot path. Injection regexes are trivially bypassed and false-positive on normal shopping phrasing; moderation adds latency and fails open; scanning 122,840 real reviews found only 2 personal emails while phone patterns corrupt specs. Real safety rests on JWT identity binding, approval gates, budgets, and provider refusals. |
 | **Postgres-only state vs. adding Redis** | Catalog, carts, inventory locks, fenced thread leases, per-user rate limits (2 rows/user), and LangGraph checkpoints all live in one Postgres 16 database. Avoids an extra managed service at this scale; horizontal scale-out would eventually move rate limits and leases out of Postgres. |
-| **Cohere reranking vs. pure hybrid RRF** | Reranking adds ~250 ms and $0.002 a search, about a quarter of a product question's cost. It lifts exact lookups (MRR 0.92 → 0.96 on synthetic queries), but the hand-labelled need-based set can't show that it helps there. Kept behind a 1 s fallback, and worth re-evaluating against real shopper traces. |
+| **Cohere reranking vs. pure hybrid RRF** | Reranking adds ~250 ms and $0.002 a search, about a quarter of a product question's cost. It lifts exact lookups (MRR 0.92 → 0.96 on synthetic queries), but the hand-labeled need-based set can't show that it helps there. Kept behind a 1 s fallback, and worth re-evaluating against real shopper traces. |
 | **Low-cost AWS topology** | Flat Terraform root stack with 1 NAT gateway (no per-AZ NAT or paid VPC interface endpoints), fixed Fargate task count, and ECS Exec port-forwarding instead of a bastion host (~$115/mo est.). Service Connect proxies plain TCP so Envoy's HTTP request timeout doesn't sever SSE streams (must switch to HTTP with `per_request_timeout_seconds = 0` before scaling API beyond 1 task). |
 
 ## Known shortfalls and open gaps
 
 1. **Little production data:** the AWS stack is up, but its measured sample is 36 turns from one session, so production latency has no reliable p95, and hosting cost is still the ~$115/month estimate. One coordinator call took 26.3 s because a timed-out call was retried on the same provider; a timeout now goes straight to the fallback, and that change hasn't been observed under a real slow provider yet.
 2. **Small and tuned eval datasets:** the need-based retrieval set is 37 queries with one grader, too few to show whether BM25 fusion or reranking beats dense search alone, and the 150 synthetic queries only measure exact lookup. Two early held-out sets (routing 0.878 held-out vs. 0.967 on the dev set at the time; since deleted), the routing benchmark (0.450) and the 29 adversarial rows were all used to fix prompts, and the trajectory scenarios came from the same session as `coordinator.v4`, so fresh held-out sets from real shopper traffic and unseen attacks are still needed.
-3. **Partly calibrated LLM judge:** on 50 hand-labelled verdicts the judge's rubric verdicts agreed with a person (Cohen's κ 0.911), so correctness is gated on local runs, but its claim verdicts fell just under the 0.65 bar (κ 0.635 on 25 claims, and the judge was the more lenient), so faithfulness (0.977) is reported rather than gated and is probably somewhat high. Neither judged metric runs in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
+3. **Partly calibrated LLM judge:** on 50 hand-labeled verdicts the judge's rubric verdicts agreed with a person (Cohen's κ 0.911), so correctness is gated on local runs, but its claim verdicts fell just under the 0.65 bar (κ 0.635 on 25 claims, and the judge was the more lenient), so faithfulness (0.977) is reported rather than gated and is probably somewhat high. Neither judged metric runs in CI. Claude Opus's safety filter also refuses to grade one adversarial phishing prompt.
 4. **Declining is a prompt rule, not a code check:** price requests, store-policy questions and injections are declined because the coordinator's model follows its prompt, and nothing in code stops a delegation. It held on every graded row in three routing runs, but those are rows the prompt was written against. The backstop is unchanged: no agent can change a price, and the approval card shows the real one before anything is added or reserved.
 5. **UI session and image caveats:** The JWT lives in Streamlit `st.session_state`, so browser reloads ask to sign in again (though `?thread=` restores message history and pending approvals; restored messages lack historical product cards and trace IDs). The UI Docker image is ~1.7 GB because `ui/app.py` imports event schemas from `shopassist.agents.events`, pulling backend dependencies.
 6. **Not yet built:** Token streaming, per-IP login rate limiting behind ALB, ECS autoscaling, and cookie-backed UI login.
@@ -208,7 +221,7 @@ make evals-full                                                  # full retrieva
 uv run python -m evals.cli run --suite-filter routing            # coordinator routing only (no DB/Qdrant needed)
 uv run python -m evals.cli run --suite-filter tool_calls         # worker first-step tool choice (no DB/Qdrant needed)
 uv run python -m evals.cli run --suite-filter retrieval --collection-version 2
-uv run python -m evals.cli run --suite-filter retrieval_needs    # 37 hand-labelled need-based queries
+uv run python -m evals.cli run --suite-filter retrieval_needs    # 37 hand-labeled need-based queries
 uv run python -m evals.cli run --suite-filter turns              # cost & latency benchmark per turn type
 uv run python -m evals.cli run --suite-filter trajectories       # 42 whole conversations x 3 on the full app
 uv run python -m evals.cli calibrate-judge --sample 50           # draw judge verdicts to label by hand

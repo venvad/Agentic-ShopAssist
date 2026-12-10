@@ -9,4 +9,4 @@
 - **Labeling method:** none. There are no expected answers; the suite measures cost and latency and grades nothing.
 - **Known limitations:** a few rows per kind, so per-kind figures are medians and maxima, not percentiles. A setup message that finds no product (for example, if the catalog has no portable SSDs) leaves its follow-up with nothing to act on; the report lists every row so such a row stands out. Each row leaves a cart, and the `reserve` rows hold stock for 30 minutes, in the database the run uses. In LangSmith a row's trace includes its setup turns, so read the measured turn's cost and time from the `cost_usd` and `duration_s` scores, not LangSmith's latency and token columns.
 - **Contents:** only shopper messages. No product or review text.
-- **Review status:** needs human review. Check that each setup message finds products in the catalog under test.
+- **Review status:** no row-by-row review yet. It would check that each setup message finds products in the catalog under test.
