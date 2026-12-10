@@ -8,7 +8,7 @@ minimums:
   tool_calls.argument_match: 0.90
   retrieval.hybrid_rerank.recall_at_10: 0.75
   # Gated since the judge's rubric verdicts agreed with 50 hand labels (kappa 0.911; see
-  # docs/decisions.md, `calibrate-judge`); measured 0.915. generation.faithfulness stays
+  # docs/decisions.md, `calibrate-judge`); measured 0.878. generation.faithfulness stays
   # reported only: its claim verdicts scored kappa 0.635, under the 0.65 bar. The PR workflow
   # doesn't run generation (it needs the catalog and the judge), so this gates
   # `make evals-smoke` and `make evals-full`.
