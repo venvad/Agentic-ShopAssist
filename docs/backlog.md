@@ -19,7 +19,7 @@ Planned v1.1 items deferred from the original build, plus the optional interop m
 
 ## Evals v2, E4: retrieval on the agent's own queries
 
-E1–E3 are built (see [`decisions.md`](decisions.md#evals--observability)). E4 would replace `retrieval.jsonl`, whose queries give their answers away, with the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`), labelled with pooled 0–3 grades and reported as nDCG@10 and MRR per query type. Until then, retrieval scores aren't quoted.
+E1–E3 are built (see [`decisions.md`](decisions.md#evals--observability)), and retrieval has a hand-labelled need-based set of 37 queries (`retrieval_needs.jsonl`). What E4 would still add: the search queries the qna agent actually wrote (the trajectories suite records them in `evals/out/search_queries.jsonl`) in place of phrases written for the set, and enough of them to tell the search modes apart, which 37 queries can't.
 
 ## Optional: Interop adapters (M10)
 

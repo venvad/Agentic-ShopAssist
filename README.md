@@ -45,10 +45,11 @@ Measured locally against real OpenAI, Anthropic and Cohere APIs. The judge is Cl
 | Whole conversations passing all 3 runs | 41 of 42 | 42 × 3 | none |
 | Answer correctness | 0.915 | 94 | ≥ 0.80, local |
 | Answer faithfulness | 0.977 | 94 | none |
+| Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
 
 - **Judge check:** on 50 verdicts I labelled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported, not gated.
 - **Cost and latency:** a first product question costs about $0.005 and takes about 10 s; a cart or stock action on a product already shown costs $0.0005 and takes about 4 s.
-- **Retrieval:** no score is quoted. Half the synthetic queries contain a word only one product has, so their near-perfect scores measure exact lookup.
+- **Search:** scored on 37 need-based queries that name no brand or model. I graded every product in the three search modes' top fives by hand, 276 in all. Dense search alone scored nDCG@5 0.904 and the full pipeline (BM25 fusion and reranking) 0.918, a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
 
