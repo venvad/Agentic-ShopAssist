@@ -55,7 +55,9 @@ Measured locally against live OpenAI, Anthropic and Cohere APIs. Routing, tool c
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
 
-## What measuring changed
+## Problems that measuring caught
+
+Four problems that showed up only once they were measured, and what each led to.
 
 1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964 (1.000 on the latest run).
 2. **Reranking made up about 80% of a product question's cost (before the coordinator model upgrade), and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
