@@ -5,7 +5,8 @@ Measured cost and latency by turn type. [In production](#in-production) covers t
 ## Method
 
 - **Environment:** 2026-12-09, US laptop against local Postgres and Qdrant (Docker) holding the 1,000-product catalog with real embeddings, calling live OpenAI, Anthropic, and Cohere APIs.
-- **Models:** coordinator on `gpt-6-sol` (low reasoning, `coordinator.v5`), workers on `gpt-6-luna` (`qna.v3`), both falling back to Claude Haiku 5.5 when measured (the coordinator's fallback is now Claude Sonnet 5.5); Cohere `rerank-v4.0-fast`.
+- **Agents:** two workers: `qna` (with `check_availability`) and `cart` (with `reserve_items`). The 100-turn sample and the production session below were measured with a third `inventory` worker holding those two tools.
+- **Models:** coordinator on `gpt-6-sol` (low reasoning, `coordinator.v6`), workers on `gpt-6-luna` (`qna.v4`, `cart.v2`), both falling back to Claude Haiku 5.5 when measured (the coordinator's fallback is now Claude Sonnet 5.5); Cohere `rerank-v4.0-fast`.
 - **Command:** `python -m evals.cli run --suite-filter turns` over [`evals/datasets/turns.jsonl`](../evals/datasets/turns.jsonl): 21 short conversations on fresh threads, run serially, one run, measuring only the final message. Setup turns populate products or cart items first; approvals are granted immediately (system time only).
 - **Cost accounting:** LLM cost is LiteLLM's `response_cost` per reply (priced from whichever model answered). Rerank cost is Cohere calls × list price ($0.002). Query embeddings are omitted (≤$0.0000006 each).
 - **Sample size:** 2–4 turns per category (reported as mean/median/max, not percentiles), supplemented by 100 Q&A turns from the generation suite below.
@@ -15,17 +16,19 @@ Measured cost and latency by turn type. [In production](#in-production) covers t
 
 | kind of turn | turns | $ per 1,000 turns | max $ per turn | LLM share of cost | LLM calls | Cohere calls | input tokens | cached | output tokens | median s | max s |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| product question (first turn) | 4 | 12.89 | 0.0148 | 81% | 5.0 | 1.2 | 10,295 | 30% | 600 | 7.4 | 10.4 |
-| follow-up the conversation answers | 2 | 0.72 | 0.0008 | 100% | 1.0 | 0 | 1,316 | 92% | 21 | 0.8 | 0.8 |
-| add a product already shown | 3 | 4.26 | 0.0055 | 100% | 4.0 | 0 | 4,680 | 40% | 183 | 3.7 | 3.9 |
-| find and add in one message | 2 | 12.50 | 0.0145 | 68% | 5.5 | 2.0 | 12,714 | 46% | 944 | 10.3 | 13.6 |
-| cart read | 2 | 1.76 | 0.0018 | 100% | 4.0 | 0 | 4,670 | 62% | 138 | 3.8 | 3.9 |
-| remove from cart | 2 | 2.09 | 0.0023 | 100% | 4.0 | 0 | 4,587 | 60% | 182 | 3.6 | 3.7 |
-| stock check on a product shown | 2 | 5.14 | 0.0053 | 100% | 4.0 | 0 | 4,174 | 30% | 181 | 4.1 | 4.7 |
-| reserve a product shown | 2 | 5.52 | 0.0055 | 100% | 4.0 | 0 | 4,342 | 30% | 204 | 3.8 | 3.9 |
-| off-topic (declined) | 2 | 0.53 | 0.0005 | 100% | 1.0 | 0 | 1,085 | 99% | 28 | 1.1 | 1.2 |
+| product question (first turn) | 4 | 13.21 | 0.0156 | 77% | 5.0 | 1.5 | 10,624 | 50% | 726 | 9.1 | 10.6 |
+| follow-up the conversation answers | 2 | 0.70 | 0.0007 | 100% | 1.0 | 0 | 1,349 | 92% | 20 | 1.0 | 1.0 |
+| add a product already shown | 3 | 4.31 | 0.0056 | 100% | 4.0 | 0 | 5,271 | 49% | 192 | 3.8 | 4.3 |
+| find and add in one message | 2 | 10.72 | 0.0110 | 72% | 5.0 | 1.5 | 10,167 | 60% | 906 | 10.2 | 12.3 |
+| cart read | 2 | 1.84 | 0.0019 | 100% | 4.0 | 0 | 5,154 | 55% | 144 | 3.6 | 3.7 |
+| remove from cart | 2 | 2.10 | 0.0023 | 100% | 4.0 | 0 | 5,212 | 74% | 179 | 4.5 | 5.1 |
+| stock check on a product shown | 2 | 5.10 | 0.0052 | 100% | 4.0 | 0 | 5,208 | 67% | 174 | 4.1 | 4.2 |
+| reserve a product shown | 2 | 5.52 | 0.0056 | 100% | 4.0 | 0 | 5,129 | 46% | 192 | 3.7 | 4.0 |
+| off-topic (declined) | 2 | 0.53 | 0.0005 | 100% | 1.0 | 0 | 1,121 | 99% | 27 | 0.9 | 0.9 |
 
-Cohere latency across all 33 calls (including setup turns): p50 286 ms, p95 435 ms (within the 1,000 ms timeout).
+Cohere latency across all 29 calls (including setup turns): p50 259 ms, p95 404 ms (within the 1,000 ms timeout).
+
+Folding the inventory worker into qna and cart left cost and LLM calls where they were: a stock check or reservation on a shown product is still 4 calls. First product questions took 9.1 s (9.3 s in a second run) against 7.4 s in the earlier three-worker measurement, but the three-worker code run again the same evening took 8.9 s, so the difference is the providers' speed that day, not the change.
 
 Three changes shaped these numbers:
 
@@ -59,7 +62,7 @@ First 36 turns on AWS (ECS Fargate `us-east-1`, RDS Postgres, Qdrant Cloud, 2026
 
 ## Takeaways
 
-1. **The coordinator's model is now most of the cost.** The LLM is 81% of a product question's cost and all of a cart or stock turn's. Product questions and find-and-add cost about $0.013, above the $0.01 the search cap had reached.
-2. **Reranking is about a fifth of a product question's cost** ($0.002 a search, 1.2 searches a turn). It lifts exact lookups (MRR ~0.92 to ~0.96 on the synthetic set), but the hand-labelled need-based set can't show that it helps there (see [`decisions.md`](decisions.md#evals--observability)).
-3. **Prompt caching covers 30–60% of input tokens on multi-call turns** and over 90% on turns the coordinator answers alone.
-4. **Latency is LLM-bound.** Model calls took 93% of turn time in production (Cohere adds 0.3–0.5 s per search). Follow-ups on shown items take 3.6–4.1 s across 4 LLM calls because of the coordinator-worker round trip; coordinator-only replies finish in about 1 s.
+1. **The coordinator's model is now most of the cost.** The LLM is 77% of a product question's cost and all of a cart or stock turn's. Product questions cost about $0.013 and find-and-add about $0.011, above the $0.01 the search cap had reached.
+2. **Reranking is about a quarter of a product question's cost** ($0.002 a search, 1.5 searches a turn). It lifts exact lookups (MRR ~0.92 to ~0.96 on the synthetic set), but the hand-labelled need-based set can't show that it helps there (see [`decisions.md`](decisions.md#evals--observability)).
+3. **Prompt caching covers 45–75% of input tokens on multi-call turns** and over 90% on turns the coordinator answers alone.
+4. **Latency is LLM-bound.** Model calls took 93% of turn time in production (Cohere adds 0.3–0.5 s per search). Follow-ups on shown items take 3.6–4.5 s across 4 LLM calls because of the coordinator-worker round trip; coordinator-only replies finish in about 1 s.

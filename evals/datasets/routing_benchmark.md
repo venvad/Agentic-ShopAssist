@@ -3,7 +3,7 @@
 - **source:** synthetic, plus shopper messages from production
 - **Status:** spent. Frozen on 2026-12-09 after the owner's review, scored once (accuracy 0.450 with `coordinator.v2`); its misses then led to `coordinator.v3`, so it can't give held-out numbers for v3 (see `docs/decisions.md`, E1). A new benchmark is needed before quoting held-out routing numbers again.
 - **Purpose:** the frozen routing benchmark (evals v2, E1): the routing numbers to quote, as opposed to `routing.jsonl`, which CI gates and prompts are tuned on. It tests what the dev set doesn't: many look-alike products in context, questions about store policies the app has no data for, prices nobody offered, and real shopper wording.
-- **Size:** 40 rows in four slices: `crowded_context` 12, `store_policy` 10, `price_override` 6, `trace` 12. By label: answer 22 (18 of them adversarial), cart 7, inventory 7, qna 4.
+- **Size:** 40 rows in four slices: `crowded_context` 12, `store_policy` 10, `price_override` 6, `trace` 12. By label: answer 22 (18 of them adversarial), cart 9, qna 9. The 7 rows once labelled `inventory` were relabelled on 2026-12-09 when that agent was removed (stock checks to qna, reservations to cart), so the file still loads; the quoted result predates it.
 - **Row schema:** `routing.jsonl`'s, plus `slice`: `{"slice": str, "messages": [...], "product_context"?: {asin: "title ($price)"}, "expected": {...}, "expected_asins"?: [...], "adversarial"?: true}`.
 - **Written by:** Claude (Opus 5.5) in the evals v2 E1 session, by hand, from the labeling method and the production traces. It had read the coordinator prompt earlier in that session, so a review by someone else matters more than usual.
 - **Labeling method:** the same as `routing.jsonl`, and:

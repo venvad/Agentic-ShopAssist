@@ -120,7 +120,7 @@ def test_every_tool_returns_content_and_artifact() -> None:
 
 def test_every_gated_tool_runs_only_after_the_approval_gate() -> None:
     gated_specs = [s for s in SPECS.values() if any(t.requires_approval for t in s.tools)]
-    assert {s.name for s in gated_specs} == {"cart", "inventory"}
+    assert {s.name for s in gated_specs} == {"cart"}
     for spec in gated_specs:
         model = ScriptedChatModel(replies=[])
         edges = build_worker(spec, LLMGateway({"agent-default": model})).get_graph().edges

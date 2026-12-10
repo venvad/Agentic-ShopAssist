@@ -6,7 +6,7 @@ from tests.fakes.context import fake_context
 from tests.fakes.llm import tool_call
 from tests.fakes.ports import FakeCatalog, FakeIndex, FakeInventoryStore
 
-TOOLS = {tool_def.name: tool_def for tool_def in SPECS["inventory"].tools}
+TOOLS = {tool_def.name: tool_def for spec in SPECS.values() for tool_def in spec.tools}
 STOCK = {"B0EAR00001": {"wh-west": 2, "wh-east": 3}}
 
 

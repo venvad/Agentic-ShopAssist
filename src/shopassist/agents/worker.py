@@ -32,13 +32,19 @@ from shopassist.agents.tools.catalog_tools import (
     search_products,
     search_reviews,
 )
+from shopassist.agents.tools.inventory_tools import check_availability
 from shopassist.agents.tools.registry import ToolDef, run_tool, tool_error
 from shopassist.llm.gateway import ChatRunnable, LLMGateway, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
-# Catalog reads: their output feeds the coordinator's evidence, evals and traces, and they
-# are independent of each other, so one step's searches run together.
-SEARCH_TOOLS = {search_products.name, search_reviews.name, get_product_details.name}
+# Catalog and stock reads: their output feeds the coordinator's evidence, evals and traces,
+# and they are independent of each other, so one step's reads run together.
+READ_TOOLS = {
+    search_products.name,
+    search_reviews.name,
+    get_product_details.name,
+    check_availability.name,
+}
 WorkerGraph = CompiledStateGraph[WorkerState, None, WorkerState, WorkerState]
 
 
@@ -79,14 +85,15 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         for call in calls:
             if call["name"] in tools and call["id"] not in over_limit:
                 write({"agent": spec.name, "tool": call["name"]})  # progress for the client
-        if all(call["name"] in SEARCH_TOOLS for call in calls):
+        if all(call["name"] in READ_TOOLS for call in calls):
             observations = await asyncio.gather(
                 *(_observe(tools, call, config, refuse=call["id"] in over_limit) for call in calls)
             )
         else:
-            # Cart and stock tools read and change the same rows, so they run one at a time, in
-            # the order the model asked. Run together, the second of two adds could finish
-            # first and report a cart without the other product, and the model added it again.
+            # Cart and reservation tools read and change the same rows, so they run one at a
+            # time, in the order the model asked. Run together, the second of two adds could
+            # finish first and report a cart without the other product, and the model added it
+            # again.
             # Each coroutine is created as it runs: one made ahead is never awaited if an
             # earlier call is cancelled.
             observations = [
@@ -94,7 +101,7 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
                 for call in calls
             ]
         found = [asin for message in observations for asin in message.artifact["asins"]]
-        snippets = [m.text for m in observations if m.name in SEARCH_TOOLS and m.status != "error"]
+        snippets = [m.text for m in observations if m.name in READ_TOOLS and m.status != "error"]
         return {
             "scratchpad": observations,
             "retrieved_asins": list(dict.fromkeys([*state.retrieved_asins, *found])),

@@ -38,7 +38,13 @@ from tests.fakes.llm import (
     tool_call,
     tool_call_reply,
 )
-from tests.fakes.ports import FakeCartStore, FakeCatalog, FakeIndex, make_product
+from tests.fakes.ports import (
+    FakeCartStore,
+    FakeCatalog,
+    FakeIndex,
+    FakeInventoryStore,
+    make_product,
+)
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
 HEADPHONES = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
@@ -76,6 +82,7 @@ def _chat(
     workers: list[AIMessage | Exception] | None = None,
     settings: AgentSettings | None = None,
     carts: FakeCartStore | None = None,
+    inventory: FakeInventoryStore | None = None,
 ) -> Chat:
     coordinator_model = ScriptedChatModel(replies=coordinator)
     worker_model = ScriptedChatModel(replies=workers or [])
@@ -84,7 +91,9 @@ def _chat(
     graph = build_graph(gateway, settings or AgentSettings(), checkpointer)
     catalog = FakeCatalog([EARBUDS, HEADPHONES])
     carts = carts or FakeCartStore([EARBUDS, HEADPHONES])
-    context = fake_context(FakeIndex([EARBUDS.asin, HEADPHONES.asin]), catalog, carts=carts)
+    context = fake_context(
+        FakeIndex([EARBUDS.asin, HEADPHONES.asin]), catalog, carts=carts, inventory=inventory
+    )
     return Chat(graph, coordinator_model, worker_model, carts, context.to_config())
 
 
@@ -279,6 +288,36 @@ async def test_approval_resume_runs_add_once_without_repeating_earlier_steps() -
     assert len(chat.workers.sent) == 3  # the get_cart step's model call was not repeated
     assert chat.carts.add_calls == 1
     assert state["turn"].answer == "Added 2 Voltix Buds Pro."
+
+
+async def test_cart_reserves_stock_only_after_the_shopper_approves() -> None:
+    inventory = FakeInventoryStore({EARBUDS.asin: {"wh-east": 5}})
+    items = [{"asin": EARBUDS.asin, "quantity": 2}]
+    chat = _chat(
+        coordinator=[
+            delegate_reply("cart", f"Reserve 2 of {EARBUDS.asin}"),
+            AIMessage("Reserved 2 Voltix Buds Pro."),
+        ],
+        workers=[
+            tool_call_reply(tool_call("reserve_items", "r1", items=items)),
+            report_reply("done", "Reserved 2 Voltix Buds Pro at wh-east.", [EARBUDS.asin]),
+        ],
+        inventory=inventory,
+    )
+
+    await chat.send("Hold two Voltix Buds Pro for me")
+
+    action = (await chat.interrupt_value())["actions"][0]
+    assert (action["tool"], action["args"]) == ("reserve_items", {"items": items})
+    assert inventory.reservations == {}
+
+    state = await chat.decide({"r1": {"approved": True}})
+
+    chat.assert_script_used()
+    [(_, held)] = inventory.reservations.values()
+    assert [(r.asin, r.quantity, r.warehouse_id) for r in held] == [(EARBUDS.asin, 2, "wh-east")]
+    assert chat.carts.add_calls == 0
+    assert state["turn"].answer == "Reserved 2 Voltix Buds Pro."
 
 
 async def test_rejection_comment_reaches_the_worker_and_nothing_runs() -> None:

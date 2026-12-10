@@ -1,6 +1,6 @@
 # ShopAssist: Multi-Agent Backend
 
-A shopping assistant over 1,000 Amazon Electronics products and their reviews. A coordinator agent routes each request to a product Q&A, cart or inventory agent. Product search is hybrid (dense + BM25) with reranking. Every cart addition and stock reservation waits for the shopper's approval.
+A shopping assistant over 1,000 Amazon Electronics products and their reviews. A coordinator agent routes each request to a product Q&A agent, which also checks stock, or to a cart agent, which also reserves it. Product search is hybrid (dense + BM25) with reranking. Every cart addition and stock reservation waits for the shopper's approval.
 
 It runs on AWS (ECS Fargate, RDS, Qdrant Cloud), deployed by its own GitHub Actions pipeline, which migrates, rolls out and smoke-tests each release. All tests run offline with no API keys.
 
@@ -9,7 +9,7 @@ flowchart LR
     Shopper(("Shopper")) --> UI["Streamlit UI<br/>thin client"]
     UI -->|"REST + SSE<br/>JWT auth"| API["FastAPI<br/>rate limits · thread leases"]
     API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
-    Runner --> Graph["LangGraph<br/>Coordinator + 3 workers"]
+    Runner --> Graph["LangGraph<br/>Coordinator + 2 workers"]
 
     Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
     Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
@@ -25,7 +25,7 @@ flowchart LR
 
 ## What's in it
 
-- **Agents:** a LangGraph coordinator and three workers built from one generic worker subgraph. A write tool calls `interrupt()`; the turn resumes from a Postgres checkpoint when the shopper approves, without repeating earlier model calls.
+- **Agents:** a LangGraph coordinator and two workers built from one generic worker subgraph. A write tool calls `interrupt()`; the turn resumes from a Postgres checkpoint when the shopper approves, without repeating earlier model calls.
 - **Agent harness:** step caps, a cap on searches per task, a token budget and a 60 s timeout per turn, with model fallback (GPT-6 Sol → Claude Sonnet 5.5 for the coordinator, GPT-6 Luna → Claude Haiku 5.5 for the workers) through a LiteLLM router.
 - **Retrieval:** Qdrant dense and BM25 prefetch with filters pushed inside, reciprocal rank fusion, then Cohere rerank behind a 1 s timeout that falls back to the fused order.
 - **Backend:** FastAPI with SSE progress events and JWT auth. One Postgres holds the catalog, carts, stock, checkpoints, per-user rate limits and a fenced lease that allows one run per thread. Reservations lock stock rows in sorted order and are idempotent per tool call.
@@ -35,20 +35,20 @@ flowchart LR
 
 ## Results
 
-Measured locally against real OpenAI, Anthropic and Cohere APIs. The judge is Claude Opus 5.5, which the app never calls.
+Measured locally against real OpenAI, Anthropic and Cohere APIs. Routing, tool choice, whole conversations and cost and latency were re-run once with the two workers; the answer and search rows were measured with a third `inventory` worker that has since been folded into them. The judge is Claude Opus 5.5, which the app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
-| Routing accuracy (3 runs) | 1.000 | 102 | ≥ 0.90, in CI |
+| Routing accuracy | 1.000 | 102 | ≥ 0.90, in CI |
 | Injections, off-topic, store-policy and price requests declined | 28 of 28 | 28 | ≥ 0.95, in CI |
-| Tool choice: right tool / exact arguments | 0.989 / 0.954 | 87 | ≥ 0.90, in CI |
-| Whole conversations passing all 3 runs | 42 of 42 | 42 × 3 | none |
+| Tool choice: right tool / exact arguments | 0.989 / 0.966 | 87 | ≥ 0.90, in CI |
+| Whole conversations passing all 3 runs | 41 of 42 | 42 × 3 | none |
 | Answer correctness | 0.915 | 94 | ≥ 0.80, local |
 | Answer faithfulness | 0.977 | 94 | none |
 | Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
 
 - **Judge check:** on 50 verdicts I labelled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported, not gated.
-- **Cost and latency:** a first product question costs about $0.013 and takes about 7 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that is the coordinator's stronger model.
+- **Cost and latency:** a first product question costs about $0.013 and takes about 9 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that is the coordinator's stronger model.
 - **Search:** scored on 37 need-based queries that name no brand or model. I graded every product in the three search modes' top fives by hand, 276 in all. Dense search alone scored nDCG@5 0.904 and the full pipeline (BM25 fusion and reranking) 0.918, a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).

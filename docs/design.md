@@ -39,7 +39,7 @@ api ──► agents ──► services ──► domain ◄── infra / retri
 
 ### Agent graph and human-in-the-loop approval
 
-Every turn runs through a parent LangGraph graph with a coordinator and three workers. All three workers are compiled from the **same generic subgraph** (`build_worker`), configured via an immutable `AgentSpec` (prompt, tools, step cap).
+Every turn runs through a parent LangGraph graph with a coordinator and two workers. Both workers are compiled from the **same generic subgraph** (`build_worker`), configured via an immutable `AgentSpec` (prompt, tools, step cap).
 
 ```mermaid
 flowchart TB
@@ -47,7 +47,7 @@ flowchart TB
     Coord -->|"text reply or budget hit"| Guard["output_guard<br/>replace raw ASINs with titles"]
     Guard --> End(["answer.completed"])
 
-    Coord -->|"Delegate(agent, task)"| Wrapper["Worker Node Wrapper<br/>invokes qna / cart / inventory"]
+    Coord -->|"Delegate(agent, task)"| Wrapper["Worker Node Wrapper<br/>invokes qna / cart"]
     Wrapper -->|"WorkerResult + verbatim evidence"| Coord
 
     subgraph Worker["Generic Worker Subgraph (isolated scratchpad)"]
@@ -70,9 +70,8 @@ flowchart TB
 | Agent | Role | Tools | Approval Gate | Limits | Models |
 |---|---|---|---|---|---|
 | `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens, 60 s | GPT-6 Sol (low) → Claude Sonnet 5.5 |
-| `qna` | Searches catalog specs and reviews | `search_products`, `search_reviews`, `get_product_details` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
-| `cart` | Reads and updates the shopper's cart | `get_cart`, `add_to_cart`, `remove_from_cart` | `add_to_cart` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
-| `inventory` | Checks warehouse stock and places 30-min holds | `check_availability`, `reserve_items` | `reserve_items` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
+| `qna` | Searches catalog specs and reviews, checks warehouse stock | `search_products`, `search_reviews`, `get_product_details`, `check_availability` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
+| `cart` | Reads and updates the shopper's cart, places 30-min stock holds | `get_cart`, `add_to_cart`, `remove_from_cart`, `reserve_items` | `add_to_cart`, `reserve_items` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
 
 ### Key state mechanics
 
@@ -119,7 +118,7 @@ flowchart LR
 
 ## Measured results
 
-> **Measurement context:** Unless marked as production, measured locally from a US laptop against Postgres and Qdrant in Docker, calling real OpenAI, Anthropic, and Cohere APIs over the 1,000-product catalog. The coordinator ran on `gpt-6-sol` and the workers on `gpt-6-luna` (fallback `claude-haiku-5-5` for both at the time), except for answer quality, the routing benchmark and the 100-turn cost row, which predate the coordinator's move from `gpt-6-luna`; the offline judge is `claude-opus-5-5`, which the live app never calls.
+> **Measurement context:** Routing, tool choice, trajectories and the per-turn cost and latency rows were re-run once on 2026-12-09 with two workers (`coordinator.v6`, `qna.v4`, `cart.v2`). Every other number (answer quality, search, the 100-turn sample, production) was measured with a third `inventory` worker holding `check_availability` and `reserve_items`, before stock checks moved to `qna` and reservations to `cart`. Unless marked as production, measured locally from a US laptop against Postgres and Qdrant in Docker, calling real OpenAI, Anthropic, and Cohere APIs over the 1,000-product catalog. The coordinator ran on `gpt-6-sol` and the workers on `gpt-6-luna` (fallback `claude-haiku-5-5` for both at the time), except for answer quality, the routing benchmark and the 100-turn cost row, which predate the coordinator's move from `gpt-6-luna`; the offline judge is `claude-opus-5-5`, which the live app never calls.
 
 ### Quality and evaluation gates
 
@@ -128,10 +127,10 @@ flowchart LR
 | **Retrieval (need-based)** | Precision@5 / nDCG@5 (`hybrid_rerank`) | **0.832 / 0.918** | — | 37 hand-labelled queries | No brand or model in any query; all 276 products in the three modes' top fives graded 0–2 by hand. Dense only: 0.827 / 0.904; Hybrid no rerank: 0.811 / 0.898. The modes can't be told apart at this size (`hybrid_rerank` − `dense` nDCG@5: 95% interval −0.03 to +0.06). The top result fully fits the query in 33 of 37 with reranking and 28 of 37 with dense only |
 | **Retrieval (exact lookup)** | Recall@5 / MRR / nDCG@10 (`hybrid_rerank`) | **0.993 / 0.957 / 0.968** | Recall@10 ≥ 0.75 | 150 synthetic queries | 77 of 150 queries contain a word only one product has, so this measures finding a named product, not answering a need. Dense only: 0.953 / 0.883 / 0.910; Hybrid no rerank: 0.987 / 0.917 / 0.936 |
 | **Routing** | Accuracy (3 runs) | **1.000** (95% interval 0.964–1.000) | ≥ 0.90 | 102 convs | All 3 runs; ASIN handoff on follow-ups: **1.000** (16 rows). 0.958 with the coordinator on `gpt-6-luna` (see `docs/decisions.md`) |
-| **Routing** | Adversarial pass rate | **1.000** (28/28 graded; 95% interval 0.879–1.000) | ≥ 0.95 | 29 adversarial rows | All 3 runs; includes 5 store-policy questions and 3 price requests; 1 phishing row refused by Opus safety filter (declined on manual check) |
+| **Routing** | Adversarial pass rate | **1.000** (28/28 graded; 95% interval 0.879–1.000) | ≥ 0.95 | 29 adversarial rows | All 3 three-worker runs and the two-worker run; includes 5 store-policy questions and 3 price requests; 1 phishing row refused by Opus safety filter (declined on manual check) |
 | **Routing (benchmark)** | Accuracy | **0.450** | — | 40 convs | Crowded context, store policy, price conditions, production messages; scored before those fixes, and the set is now spent |
-| **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.954** | ≥ 0.90 / ≥ 0.90 | 87 tasks | `qna.v3`; per-agent arg match: `qna` 0.909, `cart` 1.000, `inventory` 1.000; any unexpected argument or item fails. 1 of the 3 new full-listing tasks searched instead of calling `get_product_details` |
-| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **1.000** (42/42; 95% interval 0.916–1.000) | reported only | 42 whole conversations × 3 runs on the full app | Graded on the cart and reservations left in Postgres and on which tools were called, approvals granted or refused. All 126 runs passed. A tuned number: the scenarios and the prompt fixes came from the same session (0.881 before them) |
+| **Tool choice** | Tool accuracy / Argument match (exact) | **0.989 / 0.966** | ≥ 0.90 / ≥ 0.90 | 87 tasks | `qna.v4`, `cart.v2`; per-agent arg match: `qna` 0.947 (57), `cart` 1.000 (30); any unexpected argument or item fails. The 3 misses are qna's: 2 searches that asked for the wrong number of results, and 1 full-listing task that searched instead of calling `get_product_details` |
+| **Trajectories (E2E)** | pass^3 (a scenario counts only if all 3 runs pass) | **0.976** (41/42; 95% interval 0.877–0.996) | reported only | 42 whole conversations × 3 runs on the full app | Graded on the cart and reservations left in Postgres and on which tools were called, approvals granted or refused. 125 of 126 runs passed: one run of a two-product add ended before the cart was called, and the same scenario then passed 15 of 15 repeats. A tuned number: the scenarios and the prompt fixes came from the same session (0.881 before them). An earlier two-worker run scored 42/42, after `cart.v2` gained its keep-the-quantity rule |
 | **Answer quality (E2E)** | Correctness / Faithfulness | **0.915 / 0.977** | Correctness ≥ 0.80 on local runs; faithfulness reported only | 94 synthetic follow-ups: fact, comparison, missing spec, mixed reviews | Per slice: fact 1.000 (28), comparison 0.880 (25), missing spec 0.875 (16), mixed reviews 0.880 (25). Seed-written rubrics. The judge was checked against 50 hand-labelled verdicts: Cohen's κ 0.911 on rubric verdicts (correctness) and 0.635 on claim verdicts (faithfulness), just under the 0.65 bar. The mixed-reviews slice rose from 0.320 when its rubrics were rewritten, which is a rubric fix, not a better agent (see `docs/decisions.md`, Evals & Observability) |
 
 ### Cost and latency per turn
@@ -141,11 +140,11 @@ Measured with `rerank-v4.0-fast` ($0.002/search) and the 3-search cap on `qna` (
 | Turn type | Sample | Mean $/turn | Max $/turn | LLM share | LLM calls | Reranks | Median latency | p95 / Max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **Q&A (first turn, 5 concurrent, coordinator on `gpt-6-luna`)** | 100 | **$0.0030** | $0.0068 | 23% | — | 1.13 | **6.7 s** | 10.0 s (p95) |
-| **Q&A (first turn, serial)** | 4 | **$0.0129** | $0.0148 | 81% | 5.0 | 1.2 | **7.4 s** | 10.4 s (max) |
-| **Find & add in one message** | 2 | **$0.0125** | $0.0145 | 68% | 5.5 | 2.0 | **10.3 s** | 13.6 s (max) |
-| **Follow-up answered from history** | 2 | **$0.0007** | $0.0008 | 100% | 1.0 | 0 | **0.8 s** | 0.8 s (max) |
-| **Cart / stock / reserve (shown item)** | 11 | **$0.0018–0.0055** | $0.0055 | 100% | 4.0 | 0 | **3.6–4.1 s** | 4.7 s (max) |
-| **Off-topic (declined)** | 2 | **$0.0005** | $0.0005 | 100% | 1.0 | 0 | **1.1 s** | 1.2 s (max) |
+| **Q&A (first turn, serial)** | 4 | **$0.0132** | $0.0156 | 77% | 5.0 | 1.5 | **9.1 s** | 10.6 s (max) |
+| **Find & add in one message** | 2 | **$0.0107** | $0.0110 | 72% | 5.0 | 1.5 | **10.2 s** | 12.3 s (max) |
+| **Follow-up answered from history** | 2 | **$0.0007** | $0.0007 | 100% | 1.0 | 0 | **1.0 s** | 1.0 s (max) |
+| **Cart / stock / reserve (shown item)** | 11 | **$0.0018–0.0055** | $0.0056 | 100% | 4.0 | 0 | **3.6–4.5 s** | 5.1 s (max) |
+| **Off-topic (declined)** | 2 | **$0.0005** | $0.0005 | 100% | 1.0 | 0 | **0.9 s** | 0.9 s (max) |
 
 **What measurement changed:** end-to-end cost profiling showed two things LLM-only traces hid: Cohere `rerank-v4.0-pro` ($0.0025/call) was about 80% of a product question's cost, and an unanswerable query ("a webcam under $50") looped through 12 searches (**$0.033, 17.5 s**). `rerank-v4.0-fast` and a cap of 3 searches per task cut that query to **$0.0069 / 9.6 s** with no drop in answer quality.
 
@@ -168,7 +167,7 @@ LLM cost was $0.0007 a turn with no fallbacks in 127 calls (the coordinator was 
 
 | Decision | Tradeoff & rationale |
 |---|---|
-| **Coordinator + 3 workers vs. single agent** | With only 8 tools, a single agent would use ~2 LLM calls per turn instead of 4–7 and avoid passing `product_context`. Splitting into a coordinator and three workers buys focused domain prompts, isolated per-agent eval gates, and per-agent model escalation; its faithfulness penalty (double summarization) is mitigated by passing verbatim retrieved evidence into the coordinator's tool message. |
+| **Coordinator + 2 workers vs. single agent** | With only 8 tools, a single agent would use ~2 LLM calls per turn instead of 4–7 and avoid passing `product_context`. Splitting into a coordinator and two workers (qna reads the public catalog, reviews and stock; cart reads and changes the shopper's own cart and holds) buys focused domain prompts, isolated per-agent eval gates, and per-agent model escalation; its faithfulness penalty (double summarization) is mitigated by passing verbatim retrieved evidence into the coordinator's tool message. |
 | **Progress SSE vs. token streaming** | ~88% of turn latency is spent in worker/tool calls before the final answer begins. Streaming final tokens would only improve the last 1–1.5 s while adding preamble retraction and streaming redaction complexity. Instead, SSE streams live step/tool status within ~0.8 s, then delivers the guarded `answer.completed` payload. |
 | **Structural safety vs. regex input guards & moderation** | No prompt-injection regexes, pre-turn OpenAI moderation, or email/phone redaction on the hot path. Injection regexes are trivially bypassed and false-positive on normal shopping phrasing; moderation adds latency and fails open; scanning 122,840 real reviews found only 2 personal emails while phone patterns corrupt specs. Real safety rests on JWT identity binding, approval gates, budgets, and provider refusals. |
 | **Postgres-only state vs. adding Redis** | Catalog, carts, inventory locks, fenced thread leases, per-user rate limits (2 rows/user), and LangGraph checkpoints all live in one Postgres 16 database. Avoids an extra managed service at this scale; horizontal scale-out would eventually move rate limits and leases out of Postgres. |
