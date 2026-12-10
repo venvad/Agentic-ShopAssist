@@ -227,7 +227,7 @@ uv run python -m evals.cli run --suite-filter trajectories       # 42 whole conv
 uv run python -m evals.cli calibrate-judge --sample 50           # draw judge verdicts to label by hand
 ```
 
-In CI ([`.github/workflows/pr.yaml`](../.github/workflows/pr.yaml)), `lint`, `test`, `security` (pip-audit + Trivy on both images), and `terraform` run on every PR; `evals-smoke` runs `routing` and `tool_calls` whenever `agents/`, `llm/`, `evals/`, or `uv.lock` change.
+In CI ([`.github/workflows/pr.yaml`](../.github/workflows/pr.yaml)), `lint`, `test`, `security` (pip-audit + Trivy on both images), and `terraform` run on every PR; `evals-smoke` runs `routing` and `tool_calls` whenever `agents/`, `llm/`, `config.py`, `evals/`, or `uv.lock` change.
 
 ### Deployment
 

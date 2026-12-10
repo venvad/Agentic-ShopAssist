@@ -117,10 +117,10 @@ jobs:
           # grep reads a file, not a pipe: under pipefail, `git diff | grep -q` can fail when
           # grep exits early and git gets SIGPIPE.
           git diff --name-only "origin/$BASE_REF...HEAD" > changed.txt
-          if grep -qE '^(src/shopassist/(agents|llm)/|evals/|uv\.lock$)' changed.txt; then
+          if grep -qE '^(src/shopassist/(agents/|llm/|config\.py$)|evals/|uv\.lock$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No agent, LLM or eval changes: skipping." >> "$GITHUB_STEP_SUMMARY"
+            echo "No agent, LLM, settings or eval changes: skipping." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: check the secrets
         id: secrets
