@@ -32,7 +32,6 @@ DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "bm25"
 PRODUCT_INDEXES: Mapping[str, models.PayloadSchemaType] = {
     "asin": models.PayloadSchemaType.KEYWORD,
-    "category": models.PayloadSchemaType.KEYWORD,
     "price": models.PayloadSchemaType.FLOAT,
 }
 REVIEW_INDEXES: Mapping[str, models.PayloadSchemaType] = {

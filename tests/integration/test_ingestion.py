@@ -155,7 +155,7 @@ async def test_collections_have_hybrid_vectors_quantization_and_indexes(
     sparse = info.config.params.sparse_vectors or {}
     assert sparse["bm25"].modifier == models.Modifier.IDF
     assert isinstance(info.config.quantization_config, models.ScalarQuantization)
-    assert set(info.payload_schema) == {"asin", "category", "price"}
+    assert set(info.payload_schema) == {"asin", "price"}
     assert set((await qdrant.get_collection("reviews_v1")).payload_schema) == {"asin"}
 
 
@@ -178,8 +178,4 @@ async def test_rerun_restores_missing_payload_index(
 
     await _run(deps, settings, 1)
 
-    assert set((await qdrant.get_collection("products_v1")).payload_schema) == {
-        "asin",
-        "category",
-        "price",
-    }
+    assert set((await qdrant.get_collection("products_v1")).payload_schema) == {"asin", "price"}

@@ -234,14 +234,9 @@ async def _create_missing_aliases(
 
 
 def _product_doc(product: Product) -> _IndexDocument:
-    payload: dict[str, object] = {
-        "asin": product.asin,
-        "avg_rating": product.avg_rating,
-        "content_hash": product.content_hash,
-    }
+    # Only what search reads: ratings, categories and listings come from Postgres.
+    payload: dict[str, object] = {"asin": product.asin}
     # Omitted rather than null, so a `price <= max` filter naturally excludes unpriced products.
-    if product.category is not None:
-        payload["category"] = product.category
     if product.price is not None:
         payload["price"] = float(product.price)
     return _IndexDocument(
@@ -256,7 +251,6 @@ def _review_doc(review: Review) -> _IndexDocument:
         "review_id": review.review_id,  # the source row, since the point ID is a hash of it
         "title": review.title,
         "text": review.text,
-        "content_hash": review.content_hash,
     }
     return _IndexDocument(
         str(uuid5(NAMESPACE_URL, f"review:{review.review_id}")), review_text(review), payload
