@@ -1,12 +1,16 @@
 """Approving a paused turn over HTTP."""
 
+import asyncio
 from typing import Any
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage
 
 from shopassist.config import LimitsSettings
+from shopassist.infra.repositories.threads import ThreadRepository
+from shopassist.services.thread_service import LEASE_TTL
 from tests.api.conftest import EARBUDS, Api, MakeApi, events
-from tests.fakes.llm import delegate_reply, report_reply, tool_call, tool_call_reply
+from tests.fakes.llm import SlowChatModel, delegate_reply, report_reply, tool_call, tool_call_reply
 
 ADD_EARBUDS = tool_call_reply(
     tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}])
@@ -115,3 +119,42 @@ async def test_another_users_approval_is_404(make_api: MakeApi) -> None:
     )
 
     assert response.status_code == 404
+
+
+async def test_an_approval_while_thread_is_busy_is_409_thread_busy(make_api: MakeApi) -> None:
+    api, thread_id, request = await _paused_turn(make_api)
+    running = uuid4()
+    await ThreadRepository(api.pool).acquire_lease(thread_id, "user:alice", running, LEASE_TTL)
+
+    response = await api.decide(thread_id, request["interrupt_id"], APPROVE)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "thread_busy"
+    assert await api.lease_owner(thread_id) == running
+
+
+async def test_concurrent_approvals_run_only_once(make_api: MakeApi) -> None:
+    coordinator = SlowChatModel(
+        delay_s=0.05,
+        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Added.")],
+    )
+    api = await make_api(
+        coordinator_model=coordinator,
+        workers=[ADD_EARBUDS, report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin])],
+    )
+    thread_id = await api.new_thread()
+    stream = events(await api.send(thread_id, "Add the Voltix Buds Pro"))
+    interrupt_id = stream[-1]["interrupt_id"]
+
+    first, second = await asyncio.gather(
+        api.decide(thread_id, interrupt_id, APPROVE),
+        api.decide(thread_id, interrupt_id, APPROVE),
+    )
+
+    by_status = sorted((first, second), key=lambda r: r.status_code)
+    assert [r.status_code for r in by_status] == [200, 409]
+    assert events(by_status[0])[-1]["answer"] == "Added."
+    assert by_status[1].json()["code"] in {"thread_busy", "approval_stale"}
+    cart = (await api.client.get("/v1/cart", headers=api.headers())).json()
+    assert [(i["asin"], i["quantity"]) for i in cart["items"]] == [(EARBUDS.asin, 1)]
+    assert await api.lease_owner(thread_id) is None
