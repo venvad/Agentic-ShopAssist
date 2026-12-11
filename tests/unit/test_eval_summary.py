@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from evals import cli
+from evals.evaluators import generation, retrieval, routing, tool_calls
 from evals.summary import (
     SuiteResult,
     check_gates,
@@ -54,9 +55,19 @@ def test_wilson_interval_matches_the_intervals_quoted_in_decisions() -> None:
 
 def test_thresholds_file_names_metrics_the_suites_produce() -> None:
     minimums = load_minimums(cli.THRESHOLDS)
+    produced = (
+        {
+            f"retrieval.{mode}.{m}"
+            for mode in ("dense", "hybrid", "hybrid_rerank")
+            for m in retrieval.METRICS
+        }
+        | {f"routing.{m}" for m in routing.metric_rows([])}
+        | {f"tool_calls.{m}" for m in tool_calls.METRICS}
+        | {f"generation.{m}" for m in generation.METRICS}
+    )
 
     assert all(0 < value <= 1 for value in minimums.values())
-    assert {name.split(".")[0] for name in minimums} <= set(cli.SUITES)
+    assert set(minimums) <= produced
 
 
 def test_a_metric_below_its_minimum_fails_the_run(
