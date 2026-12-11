@@ -20,7 +20,6 @@ HEADPHONES = Product(
     image_url=None,
     avg_rating=4.2,
     rating_count=10,
-    content_hash="h1",
 )
 EARBUDS = replace(HEADPHONES, asin="B0TEST0002", title="Voltix AX-90 Earbuds", description=None)
 CABLE = replace(HEADPHONES, asin="B0TEST0003", title="USB-C Cable", features=())

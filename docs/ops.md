@@ -165,10 +165,12 @@ Requires the RDS tunnel (step 5), the step 7 exports (including `LLM__FAKE=false
 
 ```bash
 export COHERE_API_KEY=...
-uv run shopassist ingest --version 2
-uv run python -m evals.cli run --suite full --suite-filter retrieval --collection-version 2
+uv run shopassist ingest --version 2 &&
+uv run python -m evals.cli run --suite full --suite-filter retrieval --collection-version 2 &&
 uv run shopassist alias --version 2
 ```
+
+Use an unused version in all three commands, including after a failed build. Keep the previous version for rollback. If the prior version was 1, `uv run shopassist alias --version 1` restores both Qdrant aliases. Product metadata in Postgres stays current. Older versions lack a completion marker, so verify the target was previously serving traffic.
 
 ## Remove stock from unpriced products
 

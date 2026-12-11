@@ -26,7 +26,6 @@ def _product(asin: str, title: str, price: str = "49.99") -> Product:
         image_url=None,
         avg_rating=None,
         rating_count=None,
-        content_hash="h",
     )
 
 

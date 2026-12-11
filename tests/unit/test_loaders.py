@@ -9,7 +9,6 @@ from shopassist.ingestion.loaders import (
     PRODUCT_TEXT_LIMIT,
     load_products,
     load_reviews,
-    product_hash,
     product_text,
     review_id,
 )
@@ -31,29 +30,12 @@ def _review(asin: str, user: str, helpful: int = 0, ts: int = 1) -> dict[str, ob
             "helpful_vote": helpful}  # fmt: skip
 
 
-def test_content_hash_is_stable_for_priced_and_unpriced_products() -> None:
-    priced = product_hash("Widget", ("a", "b"), "desc", Decimal("10.00"))
-    unpriced = product_hash("Widget", ("a", "b"), "desc", None)
+def test_largest_valid_price_and_rating_count_survive_rounding(tmp_path: Path) -> None:
+    row = _product(price=99_999_999.994, rating_number=2**31 - 1)
+    product = load_products(_write(tmp_path / "p.jsonl", [row])).products["B0TEST0001"]
 
-    assert priced == product_hash("Widget", ["a", "b"], "desc", Decimal("10.00"))
-    assert unpriced == product_hash("Widget", ["a", "b"], "desc", None)
-    assert priced != unpriced
-    assert len(priced) == 64
-
-
-def test_content_hash_keeps_field_boundaries() -> None:
-    assert product_hash("ab", ("c",), None, None) != product_hash("a", ("bc",), None, None)
-
-
-def test_equal_prices_hash_the_same_after_rounding_to_cents(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "p.jsonl", [_product("B0TEST0001", price=20), _product("B0TEST0002", price=20.0)]
-    )
-
-    products = load_products(path).products
-
-    assert products["B0TEST0001"].price == Decimal("20.00")
-    assert products["B0TEST0001"].content_hash == products["B0TEST0002"].content_hash
+    assert product.price == Decimal("99999999.99")
+    assert product.rating_count == 2**31 - 1
 
 
 def test_review_id_matches_the_spec_formula() -> None:
@@ -75,6 +57,8 @@ def test_review_id_matches_the_spec_formula() -> None:
         (_product(price=float("inf")), "finite_number:price"),
         (_product(price=float("nan")), "finite_number:price"),
         (_product(price=1e9), "less_than:price"),
+        (_product(price=99_999_999.999), "less_than:price"),
+        (_product(rating_number=2**31), "less_than_equal:rating_number"),
         (_product(average_rating=12.0), "less_than_equal:average_rating"),
         (_product(rating_number=-1), "greater_than_equal:rating_number"),
     ],
