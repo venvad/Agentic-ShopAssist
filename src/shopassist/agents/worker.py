@@ -1,6 +1,6 @@
 """The worker subgraph every agent runs, configured by its `AgentSpec`.
 
-START → worker_llm ─(WorkerResult, plain text or refusal)→ END
+START → worker_llm ─(WorkerResult alone, plain text or refusal)→ END
              └─(tool calls)→ approval_gate → execute_tools ─→ worker_llm  (under max_steps)
                                                            └→ force_result → END
 """
@@ -79,7 +79,8 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         answered = {
             m.tool_call_id for m in state.scratchpad[ai_index + 1 :] if isinstance(m, ToolMessage)
         }
-        calls = [call for call in latest.tool_calls if call["id"] not in answered]
+        unanswered = [call for call in latest.tool_calls if call["id"] not in answered]
+        calls = [call for call in unanswered if call["name"] != WorkerResult.__name__]
         over_limit = _over_limit(tools, state.scratchpad[:ai_index], calls)
         write = get_stream_writer()
         for call in calls:
@@ -102,19 +103,27 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
             ]
         found = [asin for message in observations for asin in message.artifact["asins"]]
         snippets = [m.text for m in observations if m.name in READ_TOOLS and m.status != "error"]
+        # A report sent with these calls (see `_result_if_finished`) still needs an answer:
+        # providers reject a tool call that has none.
+        early = [_early_report(c) for c in unanswered if c["name"] == WorkerResult.__name__]
         return {
-            "scratchpad": observations,
+            "scratchpad": [*observations, *early],
             "retrieved_asins": list(dict.fromkeys([*state.retrieved_asins, *found])),
             "retrieved_snippets": [*state.retrieved_snippets, *snippets],
         }
 
     async def force_result(state: WorkerState) -> dict[str, object]:
         reply = await _invoke_model(model_result_only, system, state)
-        result = _result_if_finished(reply, state.retrieved_asins)
+        # No tool can run here, so a report counts even next to a call the model made up.
+        result = (
+            _result_if_finished(reply, state.retrieved_asins)
+            or _reported(reply, state.retrieved_asins)
+            or _text_result(reply.text, state.retrieved_asins)
+        )
         return {
             "scratchpad": [reply],
             "tokens_used": state.tokens_used + _total_tokens(reply),
-            "result": result or _text_result(reply.text, state.retrieved_asins),
+            "result": result,
         }
 
     def after_llm(state: WorkerState) -> str:
@@ -189,6 +198,16 @@ def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult 
     # A provider safety refusal is a final answer, not an error to retry.
     if reply.response_metadata.get("finish_reason") == "content_filter":
         return WorkerResult(status="failed", summary="declined")
+    # A report sent in the same step as tool calls was written before they ran. Ending on it
+    # skipped the approval gate and the tools, and the shopper was told "added to your cart"
+    # with nothing added. The tools run first, and the model reports again from their results.
+    if any(call["name"] != WorkerResult.__name__ for call in reply.tool_calls):
+        return None
+    return _reported(reply, retrieved) or _text_result(reply.text, retrieved)
+
+
+def _reported(reply: AIMessage, retrieved: list[str]) -> WorkerResult | None:
+    """The result the reply's first `WorkerResult` call reports, if it has one."""
     for call in reply.tool_calls:
         if call["name"] == WorkerResult.__name__:
             try:
@@ -196,9 +215,16 @@ def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult 
             except ValidationError:
                 return _salvage_worker_result(call["args"], reply.text, retrieved)
             return _with_verified_references(reported, retrieved)
-    if reply.tool_calls:
-        return None
-    return _text_result(reply.text, retrieved)
+    return None
+
+
+def _early_report(call: ToolCall) -> ToolMessage:
+    return tool_error(
+        call,
+        "report_too_early",
+        "WorkerResult was sent together with other tool calls, before their results, so it "
+        "was ignored. Read the results, then call WorkerResult on its own.",
+    )
 
 
 def _salvage_worker_result(

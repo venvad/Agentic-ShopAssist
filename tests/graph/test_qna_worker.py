@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolCall, ToolMessage
 
 from shopassist.agents.context import RequestContext
 from shopassist.agents.specs import SPECS
@@ -106,6 +106,49 @@ async def test_parallel_calls_all_run_and_their_asins_merge_in_order() -> None:
     assert [m.tool_call_id for m in observations if isinstance(m, ToolMessage)] == ["c1", "c2"]
     assert state["retrieved_asins"] == [EARBUDS.asin, HEADPHONES.asin]
     assert state["result"].references == [HEADPHONES.asin, EARBUDS.asin]
+
+
+def _early_report(summary: str, references: list[str]) -> ToolCall:
+    """A `WorkerResult` call for a reply that also calls other tools."""
+    return tool_call("WorkerResult", "r1", status="done", summary=summary, references=references)
+
+
+async def test_a_report_sent_with_a_search_is_ignored_until_the_search_has_run() -> None:
+    state, model = await _run(
+        [
+            tool_call_reply(
+                tool_call("search_products", "c1", query="earbuds"),
+                _early_report("Probably some earbuds.", []),
+            ),
+            report_reply("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin]),
+        ]
+    )
+
+    searched, too_early = model.sent[1][-2:]
+    assert (searched.tool_call_id, searched.status) == ("c1", "success")
+    assert (too_early.tool_call_id, too_early.status) == ("r1", "error")
+    assert too_early.content.startswith("ERROR[report_too_early]: WorkerResult was sent")
+    assert state["result"] == WorkerResult(
+        status="done", summary="Voltix Buds Pro, $49.99", references=[EARBUDS.asin]
+    )
+
+
+async def test_forced_result_keeps_a_report_sent_with_another_call() -> None:
+    searches = [
+        tool_call_reply(tool_call("search_products", f"c{i}", query=f"earbuds {i}"))
+        for i in range(QNA.max_steps)
+    ]
+    # Only WorkerResult is bound at the step cap, so the search can't run and the report stands.
+    forced = tool_call_reply(
+        tool_call("search_products", "extra", query="more earbuds"),
+        _early_report("Best I found: Voltix Buds Pro.", [EARBUDS.asin]),
+    )
+
+    state, _ = await _run([*searches, forced])
+
+    assert state["result"] == WorkerResult(
+        status="done", summary="Best I found: Voltix Buds Pro.", references=[EARBUDS.asin]
+    )
 
 
 async def test_stock_check_is_kept_as_evidence_for_the_coordinator() -> None:
