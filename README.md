@@ -4,30 +4,27 @@
 
 A shopping assistant over 1,000 Amazon Electronics products and 55,000+ reviews. A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
 
-It runs on AWS (ECS Fargate, RDS, Qdrant Cloud) and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
+It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
 
 ```mermaid
-flowchart LR
+flowchart TB
     Shopper(("Shopper")) -->|"HTTPS"| ALB
 
-    subgraph AWS["AWS: deployed by GitHub Actions on every merge"]
+    subgraph AWS["AWS (deployed via GitHub Actions)"]
         ALB["ALB<br/>TLS via ACM"] --> UI["Streamlit UI<br/>ECS Fargate"]
         UI -->|"REST + SSE · JWT<br/>Service Connect"| API["FastAPI on ECS Fargate<br/>rate limits · thread leases"]
         API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
         Runner --> Graph["LangGraph<br/>Coordinator + 2 workers"]
         Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
-        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")]
-        CW["CloudWatch<br/>JSON logs · EMF metrics · alarms"]
+        Graph -.->|"checkpoints"| PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")]
+        API --> PG
+        Services --> PG
+        API -.->|"JSON logs · EMF metrics"| CW["CloudWatch<br/>logs · metrics · alarms"]
     end
 
-    Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
-    Graph -.->|"checkpoints"| PG
-    API --> PG
-    Services --> PG
+    Graph -->|"LiteLLM Router<br/>in-process, with fallback"| LLMs["OpenAI · Anthropic<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
     Services --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
     Services --> Cohere["Cohere Rerank<br/>1 s timeout → RRF fallback"]
-    API -.-> CW
-
     Runner -.->|"traces"| LS["LangSmith"]
     API -.->|"feedback"| LS
 ```
@@ -66,7 +63,7 @@ Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-r
 
 Four problems that showed up only once they were measured, and what each led to.
 
-1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964 (1.000 on the latest run).
+1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964.
 2. **Reranking made up about 80% of a product question's cost (before the coordinator model upgrade), and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
 3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time. That benchmark is marked spent instead of being re-quoted.
 4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (the conversation suite scored 0.881 before the fix). Fixing the routing, and later folding `inventory` into `qna` (reads) and `cart` (reservations), removed that handoff altogether.
