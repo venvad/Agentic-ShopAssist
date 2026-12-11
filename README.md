@@ -7,37 +7,20 @@ A shopping assistant over 1,000 Amazon Electronics products and 55,000+ indexed 
 It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions. All tests run offline with no API keys.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 6}}}%%
 flowchart LR
     Shopper(("Shopper")) -->|"HTTPS"| ALB
 
-    subgraph AWS["AWS (deployed via GitHub Actions)"]
-        ALB["ALB<br/>TLS via ACM"] --> UI["Streamlit UI<br/>ECS Fargate"]
-        UI -->|"REST + SSE<br/>JWT"| Routes
-
-        subgraph APIC["FastAPI container · ECS Fargate"]
-            Routes["Routes + AgentRunner<br/>rate limits · thread leases<br/>60 s turn timeout"] --> Graph["LangGraph<br/>Coordinator + 2 workers"]
-            Graph --> Services["Domain Services<br/>catalog · cart · inventory<br/>BM25 query encoding"]
-            Graph --> Router["LiteLLM Router<br/>model fallback"]
-        end
-
-        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")] <-.->|"checkpoints"| Graph
-        PG <--> Routes
-        PG <--> Services
-        Routes -.->|"logs · metrics"| CW["CloudWatch<br/>alarms"]
+    subgraph AWS["AWS (ECS Fargate + RDS)"]
+        ALB["ALB"] --> UI["Streamlit UI<br/>Fargate"]
+        UI -->|"REST + SSE · JWT"| API["FastAPI Backend · Fargate<br/>LangGraph · LiteLLM · BM25"]
+        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · checkpoints")] <--> API
+        CW["CloudWatch<br/>logs · metrics · alarms"] <-.- API
     end
 
-    LLMs["OpenAI · Anthropic<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
-    Embed["OpenAI Embeddings<br/>query vectors"]
-    Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
-    Cohere["Cohere Rerank"]
-    LS["LangSmith"]
-
-    Router --> LLMs
-    Services --> Embed
-    Services --> Qdrant
-    Services -->|"1 s timeout<br/>→ RRF fallback"| Cohere
-    Routes -.->|"traces · feedback"| LS
+    API --> LLMs["OpenAI · Anthropic<br/>LLMs + embeddings"]
+    API --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
+    API -->|"1 s timeout"| Cohere["Cohere Rerank"]
+    API -.-> LS["LangSmith<br/>traces · feedback"]
 ```
 
 ## What's in it
