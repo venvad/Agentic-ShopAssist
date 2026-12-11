@@ -29,13 +29,9 @@ async def test_run_tool_returns_text_and_asins() -> None:
     assert message.status == "success"
 
 
-async def test_unexpected_exception_returns_internal_error_observation() -> None:
-    # Without a request context the tool raises; the turn must carry on regardless.
-    message = await run_tool(TOOLS, tool_call("search_products", "c1", query="earbuds"), {})
-
-    assert message.content == "ERROR[internal]: tool failed"
-    assert message.artifact == {"asins": []}
-    assert message.status == "error"
+async def test_missing_request_context_is_a_programming_error() -> None:
+    with pytest.raises(TypeError, match="request_context"):
+        await run_tool(TOOLS, tool_call("search_products", "c1", query="earbuds"), {})
 
 
 async def test_invalid_arguments_name_field_for_model() -> None:

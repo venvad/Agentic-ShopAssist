@@ -86,10 +86,16 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         for call in calls:
             if call["name"] in tools and call["id"] not in over_limit:
                 write({"agent": spec.name, "tool": call["name"]})  # progress for the client
-        if all(call["name"] in READ_TOOLS for call in calls):
-            observations = await asyncio.gather(
-                *(_observe(tools, call, config, refuse=call["id"] in over_limit) for call in calls)
-            )
+        if len(calls) > 1 and all(call["name"] in READ_TOOLS for call in calls):
+            # If a read fails, cancel and join its siblings before releasing the thread lease.
+            async with asyncio.TaskGroup() as group:
+                reads = [
+                    group.create_task(
+                        _observe(tools, call, config, refuse=call["id"] in over_limit)
+                    )
+                    for call in calls
+                ]
+            observations = [read.result() for read in reads]
         else:
             # Cart and reservation tools read and change the same rows, so they run one at a
             # time, in the order the model asked. Run together, the second of two adds could
