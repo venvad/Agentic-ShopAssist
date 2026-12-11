@@ -44,10 +44,14 @@ async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AI
         LLMUnavailableError: every deployment failed or is in cooldown. The router has already
             retried and fallen back by then; litellm's provider errors derive from
             `openai.OpenAIError`, and an all-in-cooldown group raises `RouterRateLimitError`
-            (a `ValueError`).
+            (a `ValueError`). `openai.BadRequestError` (including context overflow) is a caller
+            bug rather than a provider outage, so it propagates instead of marking the error
+            retryable.
     """
     try:
         reply = await model.ainvoke(list(messages))
+    except openai.BadRequestError:
+        raise
     except openai.OpenAIError as exc:
         raise LLMUnavailableError(str(exc)) from exc
     except ValueError as exc:

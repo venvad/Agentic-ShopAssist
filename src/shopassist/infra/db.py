@@ -19,8 +19,8 @@ async def create_pool(settings: DBSettings) -> AsyncIterator[Pool]:
     """Open the shared pool for the app's lifetime.
 
     Connections use autocommit and dict rows, as required by the LangGraph Postgres
-    checkpointer that shares this pool. The pool opens without waiting, so the app starts
-    even while the database is down (readiness reports it instead).
+    checkpointer that shares this pool. `wait=False` avoids blocking on `pool.open()` itself;
+    `create_app` still needs Postgres reachable during lifespan for `checkpointer.setup()`.
     """
     pool: Pool = AsyncConnectionPool(
         conninfo=settings.dsn,
