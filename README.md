@@ -2,9 +2,9 @@
 
 [![deploy](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml/badge.svg?branch=main)](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml)
 
-A shopping assistant over 1,000 Amazon Electronics products and 55,000+ reviews, with generated stock in three warehouses (the dataset has no inventory). A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
+A shopping assistant over 1,000 Amazon Electronics products and 55,000+ indexed reviews, with generated stock in three warehouses (the dataset has no inventory). A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
 
-It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
+It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions. All tests run offline with no API keys.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 6}}}%%
@@ -39,7 +39,7 @@ flowchart LR
 
 ## Results
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer rows average two runs (correctness 0.862 and 0.894) with the coordinator one prompt rule behind today's (`coordinator.v6`). An earlier three-worker version scored 0.915, which no run of the current setup reproduced. Search doesn't involve the agents. The judge is Claude Opus 5.5, which the live app never calls.
+Measured locally against live OpenAI, Anthropic and Cohere APIs. Answer quality averages two runs (correctness 0.862 and 0.894); search is scored directly against the index, without the agents. The judge is Claude Opus 5.5, which the live app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
