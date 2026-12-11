@@ -1,28 +1,28 @@
 # ShopAssist: Multi-Agent Backend
 
-A shopping assistant over 1,000 Amazon Electronics products and 55,000+ reviews. A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
+[![deploy](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml/badge.svg?branch=main)](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml)
 
-It runs on AWS (ECS Fargate, RDS, Qdrant Cloud) and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
+A shopping assistant over 1,000 Amazon Electronics products and 55,000+ indexed reviews, with generated stock in three warehouses (the dataset has no inventory). A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
+
+It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions. All tests run offline with no API keys.
 
 ```mermaid
 flowchart LR
-    Shopper(("Shopper")) --> UI["Streamlit UI<br/>thin client"]
-    UI -->|"REST + SSE<br/>JWT auth"| API["FastAPI<br/>rate limits · thread leases"]
-    API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
-    Runner --> Graph["LangGraph<br/>Coordinator + 2 workers"]
+    Shopper(("Shopper")) -->|"HTTPS"| ALB
 
-    Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
-    Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
+    subgraph AWS["AWS (ECS Fargate + RDS)"]
+        ALB["ALB"] --> UI["Streamlit UI<br/>Fargate"]
+        ALB -->|"/v1 · /health"| API
+        UI -->|"REST + SSE · JWT"| API["FastAPI Backend · Fargate<br/>LangGraph · LiteLLM · BM25"]
+        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · checkpoints")] <--> API
+        CW["CloudWatch<br/>logs · metrics · alarms"] <-.- UI
+        CW <-.- API
+    end
 
-    Graph -.->|"checkpoints"| PG[("PostgreSQL 16<br/>catalog · carts · stock · leases")]
-    API --> PG
-    Services --> PG
-    Services --> Qdrant[("Qdrant<br/>dense + BM25, int8")]
-    Services --> Cohere["Cohere Rerank<br/>1 s timeout → RRF fallback"]
-
-    Runner -.->|"traces"| LS["LangSmith"]
-    API -.->|"feedback"| LS
-    API -.->|"JSON logs + EMF metrics"| CW["stdout / CloudWatch"]
+    API --> LLMs["OpenAI: LLMs + embeddings<br/>Anthropic: fallback LLMs"]
+    API --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
+    API -->|"1 s timeout"| Cohere["Cohere Rerank"]
+    API -.-> LS["LangSmith (optional)<br/>traces · feedback"]
 ```
 
 ## What's in it
@@ -37,7 +37,7 @@ flowchart LR
 
 ## Results
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. The two answer rows average two runs (correctness 0.862 and 0.894) with the coordinator one prompt rule behind today's (`coordinator.v6`). An earlier three-worker version scored 0.915, which no run of the current setup reproduced. Search doesn't involve the agents. The judge is Claude Opus 5.5, which the live app never calls.
+Measured locally against live OpenAI, Anthropic and Cohere APIs. Answer quality averages two runs (correctness 0.862 and 0.894); search is scored directly against the index, without the agents. The judge is Claude Opus 5.5, which the live app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
@@ -59,7 +59,7 @@ Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-r
 
 Four problems that showed up only once they were measured, and what each led to.
 
-1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964 (1.000 on the latest run).
+1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964.
 2. **Reranking made up about 80% of a product question's cost (before the coordinator model upgrade), and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
 3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time. That benchmark is marked spent instead of being re-quoted.
 4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (the conversation suite scored 0.881 before the fix). Fixing the routing, and later folding `inventory` into `qna` (reads) and `cart` (reservations), removed that handoff altogether.
