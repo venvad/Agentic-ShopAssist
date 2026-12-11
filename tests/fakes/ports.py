@@ -85,16 +85,24 @@ class FakeCartStore:
 
 
 class FakeInventoryStore:
-    """Fixed stock; reservations are kept per idempotency key and never reduce the stock."""
+    """In-memory `InventoryStore`: active holds reduce availability, matching Postgres."""
 
     def __init__(self, stock: dict[str, dict[str, int]]) -> None:
-        self.stock = stock
+        self.stock = {asin: dict(warehouses) for asin, warehouses in stock.items() if warehouses}
         self.reservations: dict[str, tuple[str, list[Reservation]]] = {}  # key -> (user, rows)
 
     async def get_availability(
         self, asins: Sequence[str], excluding_user: str | None = None
     ) -> dict[str, dict[str, int]]:
-        return {a: dict(self.stock[a]) for a in asins if a in self.stock}
+        now = datetime.now(UTC)
+        available = {a: dict(self.stock[a]) for a in dict.fromkeys(asins) if a in self.stock}
+        for owner, rows in self.reservations.values():
+            if excluding_user is not None and owner == excluding_user:
+                continue
+            for row in rows:
+                if row.expires_at > now and row.warehouse_id in available.get(row.asin, {}):
+                    available[row.asin][row.warehouse_id] -= row.quantity
+        return available
 
     async def reserve(
         self,
@@ -110,10 +118,12 @@ class FakeInventoryStore:
                 msg = "this reservation key belongs to another user"
                 raise Conflict(msg)
             return rows
+        available = await self.get_availability([item.asin for item in items])
+        allocations = sorted(allocate(items, available), key=lambda a: (a.warehouse_id, a.asin))
         expires_at = datetime.now(UTC) + ttl
         rows = [
             Reservation(uuid4(), a.warehouse_id, a.asin, a.quantity, expires_at)
-            for a in allocate(items, self.stock)
+            for a in allocations
         ]
         self.reservations[idempotency_key] = (user_id, rows)
         return rows
