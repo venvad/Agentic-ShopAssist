@@ -231,7 +231,7 @@ In CI ([`.github/workflows/pr.yaml`](../.github/workflows/pr.yaml)), `lint`, `te
 
 ### Deployment
 
-The AWS stack ([`infra/terraform/`](../infra/terraform/)) provisions a 2-AZ VPC, HTTPS ALB (ACM + Route 53), ECS Fargate (`api` 0.5 vCPU / 2 GB, `ui` 0.25 vCPU / 512 MB, dedicated `migrate` task), private RDS Postgres 16 (`db.t4g.micro`), ECR, Secrets Manager, CloudWatch alarms (5xx > 2%, daily LLM cost), and a GitHub OIDC deploy role. [`.github/workflows/deploy.yaml`](../.github/workflows/deploy.yaml) builds SHA-tagged images, runs `alembic upgrade head` as a gated one-off task, rolls out API and UI with ECS circuit-breaker rollback, and runs a live authenticated streaming smoke test. [`docs/ops.md`](ops.md) covers setup, ECS Exec DB tunneling, reindexing, cost and teardown.
+The AWS stack ([`infra/terraform/`](../infra/terraform/)) provisions a 2-AZ VPC, HTTPS ALB (ACM + Route 53), ECS Fargate (`api` 0.5 vCPU / 2 GB, `ui` 0.25 vCPU / 512 MB, dedicated `migrate` task), private RDS Postgres 16 (`db.t4g.micro`), ECR, Secrets Manager, CloudWatch alarms (5xx > 2%, failed turns ≥ 3 in 5 min, daily LLM cost), and a GitHub OIDC deploy role. [`.github/workflows/deploy.yaml`](../.github/workflows/deploy.yaml) builds SHA-tagged images, runs `alembic upgrade head` as a gated one-off task, rolls out API and UI with ECS circuit-breaker rollback, and runs a live authenticated streaming smoke test. [`docs/ops.md`](ops.md) covers setup, ECS Exec DB tunneling, reindexing, cost and teardown.
 
 ## Repository map
 

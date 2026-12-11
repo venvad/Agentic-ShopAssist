@@ -6,6 +6,7 @@ from pydantic import BaseModel, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_JWT_SECRET = "change-me-local-only"  # noqa: S105 - local-only default, rejected in prod
+DEFAULT_ACCESS_CODE = "local-access"  # local-only default, rejected in prod
 MIN_PROD_JWT_SECRET_BYTES = 32
 
 
@@ -45,7 +46,7 @@ class AuthSettings(BaseModel):
     issuer: str = "shopassist"
     audience: str = "shopassist-api"
     token_ttl_min: int = 720
-    access_code: SecretStr = SecretStr("local-access")
+    access_code: SecretStr = SecretStr(DEFAULT_ACCESS_CODE)
 
 
 class UISettings(BaseModel):
@@ -144,11 +145,18 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check_prod_secrets(self) -> Self:
         if self.env == "prod":
+            if self.llm.fake:
+                msg = "LLM__FAKE must be false in prod"
+                raise ValueError(msg)
             secret = self.auth.jwt_secret.get_secret_value()
             if secret == DEFAULT_JWT_SECRET or len(secret.encode()) < MIN_PROD_JWT_SECRET_BYTES:
                 msg = (
                     "AUTH__JWT_SECRET must be set to a value of at least "
                     f"{MIN_PROD_JWT_SECRET_BYTES} bytes in prod"
                 )
+                raise ValueError(msg)
+            code = self.auth.access_code.get_secret_value()
+            if not code or code == DEFAULT_ACCESS_CODE:
+                msg = "AUTH__ACCESS_CODE must be set to a non-default value in prod"
                 raise ValueError(msg)
         return self

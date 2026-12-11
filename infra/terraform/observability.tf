@@ -78,3 +78,59 @@ resource "aws_cloudwatch_metric_alarm" "llm_daily_cost" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alarms.arn]
 }
+
+# Turns stream over HTTP 200 SSE, so provider outages, timeouts and mid-turn failures never
+# increment ALB 5xx. Watch the `turn.outcome` EMF error dimensions directly instead.
+resource "aws_cloudwatch_metric_alarm" "turn_errors" {
+  alarm_name          = "shopassist-turn-errors"
+  alarm_description   = "3 or more chat turns failed in 5 minutes (LLM outage, timeout or internal error)"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 2
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alarms.arn]
+  ok_actions          = [aws_sns_topic.alarms.arn]
+
+  metric_query {
+    id          = "errors"
+    label       = "Failed turns"
+    expression  = "FILL(llm_unavailable, 0) + FILL(turn_timeout, 0) + FILL(internal, 0)"
+    return_data = true
+  }
+
+  metric_query {
+    id = "llm_unavailable"
+
+    metric {
+      namespace   = "ShopAssist"
+      metric_name = "turn.outcome"
+      dimensions  = { outcome = "llm_unavailable" }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+
+  metric_query {
+    id = "turn_timeout"
+
+    metric {
+      namespace   = "ShopAssist"
+      metric_name = "turn.outcome"
+      dimensions  = { outcome = "turn_timeout" }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+
+  metric_query {
+    id = "internal"
+
+    metric {
+      namespace   = "ShopAssist"
+      metric_name = "turn.outcome"
+      dimensions  = { outcome = "internal" }
+      period      = 300
+      stat        = "Sum"
+    }
+  }
+}

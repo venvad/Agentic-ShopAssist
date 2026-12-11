@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import Any
 
+import httpx
+import openai
 import pytest
 import yaml
 from langchain_core.messages import HumanMessage
@@ -15,6 +17,7 @@ from shopassist.llm.gateway import (
     create_gateway,
     offline_gateway,
 )
+from tests.fakes.llm import ScriptedChatModel
 
 SETTINGS = Settings(
     _env_file=None,
@@ -156,3 +159,12 @@ async def test_a_timed_out_call_goes_to_the_fallback_without_a_retry(
 
     assert reply.choices[0].message.content == "hi"
     assert attempts == ["openai/gpt-6-luna", "anthropic/claude-haiku-5-5"]
+
+
+async def test_bad_request_error_is_not_masked_as_llm_unavailable() -> None:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://llm.invalid"))
+    bad_request = openai.BadRequestError("invalid tool schema", response=response, body=None)
+    model = ScriptedChatModel(replies=[bad_request])
+
+    with pytest.raises(openai.BadRequestError):
+        await call_model(model, [HumanMessage("hi")])

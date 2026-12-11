@@ -71,25 +71,47 @@ def test_nested_variables_use_double_underscore(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_prod_rejects_default_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM__FAKE", "true")
     monkeypatch.setenv("ENV", "prod")
+    monkeypatch.setenv("AUTH__ACCESS_CODE", "prod-invite-code")
 
     with pytest.raises(ValidationError, match="AUTH__JWT_SECRET"):
         Settings(_env_file=None)
 
 
 def test_prod_rejects_short_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM__FAKE", "true")
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.setenv("AUTH__JWT_SECRET", "too-short")
+    monkeypatch.setenv("AUTH__ACCESS_CODE", "prod-invite-code")
 
     with pytest.raises(ValidationError, match="AUTH__JWT_SECRET"):
         Settings(_env_file=None)
 
 
-def test_prod_accepts_long_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM__FAKE", "true")
+def test_prod_rejects_default_and_empty_access_code(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.setenv("AUTH__JWT_SECRET", "x" * 32)
+
+    with pytest.raises(ValidationError, match="AUTH__ACCESS_CODE"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("AUTH__ACCESS_CODE", "")
+    with pytest.raises(ValidationError, match="AUTH__ACCESS_CODE"):
+        Settings(_env_file=None)
+
+
+def test_prod_rejects_fake_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV", "prod")
+    monkeypatch.setenv("LLM__FAKE", "true")
+    monkeypatch.setenv("AUTH__JWT_SECRET", "x" * 32)
+    monkeypatch.setenv("AUTH__ACCESS_CODE", "prod-invite-code")
+
+    with pytest.raises(ValidationError, match="LLM__FAKE"):
+        Settings(_env_file=None)
+
+
+def test_prod_accepts_real_secrets_and_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV", "prod")
+    monkeypatch.setenv("AUTH__JWT_SECRET", "x" * 32)
+    monkeypatch.setenv("AUTH__ACCESS_CODE", "prod-invite-code")
 
     assert Settings(_env_file=None).env == "prod"
