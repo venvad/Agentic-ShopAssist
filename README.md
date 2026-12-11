@@ -1,28 +1,35 @@
 # ShopAssist: Multi-Agent Backend
 
+[![deploy](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml/badge.svg?branch=main)](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml)
+
 A shopping assistant over 1,000 Amazon Electronics products and 55,000+ reviews. A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
 
 It runs on AWS (ECS Fargate, RDS, Qdrant Cloud) and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
 
 ```mermaid
 flowchart LR
-    Shopper(("Shopper")) --> UI["Streamlit UI<br/>thin client"]
-    UI -->|"REST + SSE<br/>JWT auth"| API["FastAPI<br/>rate limits · thread leases"]
-    API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
-    Runner --> Graph["LangGraph<br/>Coordinator + 2 workers"]
+    Shopper(("Shopper")) -->|"HTTPS"| ALB
+
+    subgraph AWS["AWS: deployed by GitHub Actions on every merge"]
+        ALB["ALB<br/>TLS via ACM"] --> UI["Streamlit UI<br/>ECS Fargate"]
+        UI -->|"REST + SSE · JWT<br/>Service Connect"| API["FastAPI on ECS Fargate<br/>rate limits · thread leases"]
+        API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
+        Runner --> Graph["LangGraph<br/>Coordinator + 2 workers"]
+        Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
+        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")]
+        CW["CloudWatch<br/>JSON logs · EMF metrics · alarms"]
+    end
 
     Graph --> Gateway["LiteLLM Router<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
-    Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
-
-    Graph -.->|"checkpoints"| PG[("PostgreSQL 16<br/>catalog · carts · stock · leases")]
+    Graph -.->|"checkpoints"| PG
     API --> PG
     Services --> PG
-    Services --> Qdrant[("Qdrant<br/>dense + BM25, int8")]
+    Services --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
     Services --> Cohere["Cohere Rerank<br/>1 s timeout → RRF fallback"]
+    API -.-> CW
 
     Runner -.->|"traces"| LS["LangSmith"]
     API -.->|"feedback"| LS
-    API -.->|"JSON logs + EMF metrics"| CW["stdout / CloudWatch"]
 ```
 
 ## What's in it
