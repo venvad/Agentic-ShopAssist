@@ -6,7 +6,15 @@ from decimal import Decimal
 from uuid import uuid4
 
 from shopassist.domain.errors import Conflict
-from shopassist.domain.models import Cart, CartItem, LineItem, Product, Reservation, ReviewSnippet
+from shopassist.domain.models import (
+    Cart,
+    CartItem,
+    LineItem,
+    Product,
+    Reservation,
+    ReviewSnippet,
+    quantities,
+)
 from shopassist.domain.ports import AllocationPolicy
 
 
@@ -57,15 +65,31 @@ class FakeCartStore:
     def __init__(self, products: list[Product]) -> None:
         self.titles = {p.asin: p.title for p in products}
         self.lines: dict[str, dict[str, tuple[int, Decimal]]] = {}  # user -> asin -> (qty, price)
+        self.additions: dict[tuple[str, str], dict[str, int]] = {}
         self.add_calls = 0
 
     async def get(self, user_id: str) -> Cart:
         lines = self.lines.get(user_id, {})
         return Cart(tuple(CartItem(a, self.titles[a], q, p) for a, (q, p) in lines.items()))
 
+    async def was_added(self, user_id: str, key: str, requested: Mapping[str, int]) -> bool:
+        existing = self.additions.get((user_id, key))
+        if existing is not None and existing != requested:
+            msg = "this cart key belongs to another order"
+            raise Conflict(msg)
+        return existing is not None
+
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        idempotency_key: str | None = None,
     ) -> None:
+        if idempotency_key:
+            if await self.was_added(user_id, idempotency_key, quantities(items)):
+                return
+            self.additions[user_id, idempotency_key] = quantities(items)
         self.add_calls += 1
         lines = self.lines.setdefault(user_id, {})
         for item in items:
@@ -111,11 +135,13 @@ class FakeInventoryStore:
         items: Sequence[LineItem],
         allocate: AllocationPolicy,
         ttl: timedelta,
+        *,
+        approved_prices: Mapping[str, Decimal | None] | None = None,
     ) -> list[Reservation]:
         if idempotency_key in self.reservations:
             owner, rows = self.reservations[idempotency_key]
-            if owner != user_id:
-                msg = "this reservation key belongs to another user"
+            if owner != user_id or quantities(rows) != quantities(items):
+                msg = "this reservation key belongs to another user or order"
                 raise Conflict(msg)
             return rows
         available = await self.get_availability([item.asin for item in items])

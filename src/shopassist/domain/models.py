@@ -1,5 +1,6 @@
 """Internal value objects shared across layers."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -112,3 +113,11 @@ class RateWindow:
 
     count: int
     retry_after_s: int  # until the window resets
+
+
+def quantities(items: Iterable[LineItem | Reservation]) -> dict[str, int]:
+    """Total units per product, independent of line order or warehouse splits."""
+    totals: dict[str, int] = {}
+    for item in items:
+        totals[item.asin] = totals.get(item.asin, 0) + item.quantity
+    return totals

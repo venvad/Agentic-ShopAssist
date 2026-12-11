@@ -53,7 +53,7 @@ async def test_domain_error_becomes_its_coded_observation() -> None:
     config = fake_context(FakeIndex([]), FakeCatalog([UNPRICED])).to_config()
     call = tool_call("add_to_cart", "c1", items=[{"asin": UNPRICED.asin, "quantity": 1}])
 
-    message = await run_tool(CART_TOOLS, call, config)
+    message = await run_tool(CART_TOOLS, call, config, approval=("key", {UNPRICED.asin: None}))
 
     assert message.content == (
         "ERROR[not_purchasable]: Voltix Mystery Box has no price and can't be bought"

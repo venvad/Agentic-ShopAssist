@@ -40,7 +40,15 @@ async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[st
     """
     context = RequestContext.from_config(config)
     lines = [LineItem(item.asin, item.quantity) for item in items]
-    return _format_cart(await context.carts.add(context.user_id, lines))
+    key, prices = config["configurable"]["approval"]
+    return _format_cart(
+        await context.carts.add(
+            context.user_id,
+            lines,
+            idempotency_key=key,
+            approved_prices=prices,
+        )
+    )
 
 
 @tool(args_schema=RemoveFromCartArgs, response_format="content_and_artifact")

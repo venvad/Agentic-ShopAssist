@@ -1,16 +1,17 @@
 """`inventory.warehouses`, `inventory.stock` and `inventory.reservations`."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 from shopassist.domain.errors import Conflict
-from shopassist.domain.models import LineItem, Reservation, StockLevel, Warehouse
+from shopassist.domain.models import LineItem, Reservation, StockLevel, Warehouse, quantities
 from shopassist.domain.ports import AllocationPolicy
 from shopassist.infra.db import Pool
+from shopassist.infra.repositories.catalog import verify_prices
 
-# Locks every stock row of the requested products in one fixed order, so concurrent
-# reservations (and identical retries) queue here instead of deadlocking.
+# A fixed row order prevents deadlocks between orders with overlapping products.
 _LOCK_STOCK = """
 SELECT warehouse_id, asin FROM inventory.stock
 WHERE asin = ANY(%s) ORDER BY asin, warehouse_id FOR UPDATE
@@ -38,7 +39,6 @@ _INSERT_RESERVATION = """
 INSERT INTO inventory.reservations
   (user_id, warehouse_id, asin, quantity, idempotency_key, expires_at)
 VALUES (%s, %s, %s, %s, %s, now() + %s)
-ON CONFLICT (idempotency_key, warehouse_id, asin) DO NOTHING
 """
 
 
@@ -81,19 +81,31 @@ class InventoryRepository:
         items: Sequence[LineItem],
         allocate: AllocationPolicy,
         ttl: timedelta,
+        *,
+        approved_prices: Mapping[str, Decimal | None] | None = None,
     ) -> list[Reservation]:
         """Reserve all lines in one transaction, or raise and reserve nothing."""
         asins = sorted({item.asin for item in items})
         async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute(_LOCK_STOCK, (asins,))
-            # Checked after the locks: an identical retry waits above, then finds these rows.
+            # Different orders using the same key might share no stock rows.
+            await cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (idempotency_key,)
+            )
             await cur.execute(_RESERVATIONS_FOR_KEY, (idempotency_key,))
             existing = await cur.fetchall()
             if existing:
-                if any(row["user_id"] != user_id for row in existing):
-                    msg = "this reservation key belongs to another user"
+                held = [_to_reservation(row) for row in existing]
+                same_owner = all(row["user_id"] == user_id for row in existing)
+                if not same_owner or quantities(held) != quantities(items):
+                    msg = "this reservation key belongs to another user or order"
                     raise Conflict(msg)
-                return [_to_reservation(row) for row in existing]
+                return held
+            if approved_prices is not None:
+                if approved_prices.keys() != set(asins):
+                    msg = "Approved products do not match this reservation."
+                    raise Conflict(msg)
+                await verify_prices(cur, approved_prices)
+            await cur.execute(_LOCK_STOCK, (asins,))
             # Every hold counts here, the caller's too: one shopper can't reserve a unit twice.
             await cur.execute(_AVAILABLE, {"asins": asins, "user": None})
             allocations = allocate(items, _by_asin(await cur.fetchall()))

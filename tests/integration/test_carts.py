@@ -1,5 +1,6 @@
 """The cart repository and cart tools against real Postgres."""
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 
@@ -95,7 +96,7 @@ async def test_the_remove_tool_takes_a_quantity(pool: Pool) -> None:
     await _seed(pool)
     config = _context(pool).to_config()
     add = tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 3}])
-    await run_tool(CART_TOOLS, add, config)
+    await run_tool(CART_TOOLS, add, config, approval=("key", {EARBUDS.asin: EARBUDS.price}))
 
     remove = tool_call("remove_from_cart", "r1", asin=EARBUDS.asin, quantity=2)
     message = await run_tool(CART_TOOLS, remove, config)
@@ -108,7 +109,7 @@ async def test_cart_tool_lines_carry_the_asins_in_their_artifact(pool: Pool) -> 
     config = _context(pool).to_config()
     add = tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 2}])
 
-    await run_tool(CART_TOOLS, add, config)
+    await run_tool(CART_TOOLS, add, config, approval=("key", {EARBUDS.asin: EARBUDS.price}))
     message = await run_tool(CART_TOOLS, tool_call("get_cart", "g1"), config)
 
     assert message.content == (f"[{EARBUDS.asin}] Voltix Buds Pro × 2 @ $49.99\nTotal: $99.98")
@@ -119,7 +120,9 @@ async def test_unpriced_product_cannot_be_added(pool: Pool) -> None:
     await _seed(pool)
     add = tool_call("add_to_cart", "a1", items=[{"asin": UNPRICED.asin, "quantity": 1}])
 
-    message = await run_tool(CART_TOOLS, add, _context(pool).to_config())
+    message = await run_tool(
+        CART_TOOLS, add, _context(pool).to_config(), approval=("key", {UNPRICED.asin: None})
+    )
 
     assert message.content.startswith("ERROR[not_purchasable]: ")
     assert (await CartRepository(pool).get("user:alice")).items == ()
@@ -131,7 +134,12 @@ async def test_stock_held_by_others_limits_what_can_be_added(pool: Pool) -> None
     await InventoryService(InventoryRepository(pool)).reserve("user:bob", "bob-1", held)
     add = tool_call("add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": 2}])
 
-    message = await run_tool(CART_TOOLS, add, _context(pool).to_config())
+    message = await run_tool(
+        CART_TOOLS,
+        add,
+        _context(pool).to_config(),
+        approval=("key", {HEADPHONES.asin: HEADPHONES.price}),
+    )
 
     assert (
         message.content == f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 2, available 1"
@@ -149,8 +157,18 @@ async def test_a_shoppers_own_reservation_does_not_block_their_cart(pool: Pool) 
             "add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": quantity}]
         )
 
-    alices = await run_tool(CART_TOOLS, add(2), _context(pool).to_config())
-    bobs = await run_tool(CART_TOOLS, add(1), _context(pool, "user:bob").to_config())
+    alices = await run_tool(
+        CART_TOOLS,
+        add(2),
+        _context(pool).to_config(),
+        approval=("alice", {HEADPHONES.asin: HEADPHONES.price}),
+    )
+    bobs = await run_tool(
+        CART_TOOLS,
+        add(1),
+        _context(pool, "user:bob").to_config(),
+        approval=("bob", {HEADPHONES.asin: HEADPHONES.price}),
+    )
 
     assert alices.content.startswith(f"[{HEADPHONES.asin}] Voltix Over-Ear 700 × 2")
     assert bobs.content == f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 1, available 0"
@@ -179,3 +197,50 @@ async def test_repository_turns_quantity_check_violation_into_conflict(pool: Poo
 
     with pytest.raises(Conflict):
         await carts.add("user:alice", [LineItem(EARBUDS.asin, 6)], PRICES)
+
+
+async def test_replayed_cart_add_survives_a_restart_and_a_full_cart(pool: Pool) -> None:
+    await _seed(pool)
+    line = [LineItem(EARBUDS.asin, 20)]
+    await _context(pool).carts.add("user:alice", line, idempotency_key="first")
+    cart = await _context(pool).carts.add("user:alice", line, idempotency_key="first")
+    assert cart.items[0].quantity == 20
+    await _context(pool).carts.remove("user:alice", EARBUDS.asin)
+    replay = await _context(pool).carts.add("user:alice", line, idempotency_key="first")
+    assert not replay.items
+
+
+async def test_concurrent_cart_retries_add_once_and_refuse_different_lines(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    line = [LineItem(EARBUDS.asin, 2)]
+    await asyncio.gather(*(carts.add("alice", line, PRICES, "same") for _ in range(4)))
+    with pytest.raises(Conflict):
+        await carts.add("alice", [LineItem(HEADPHONES.asin, 1)], PRICES, "same")
+    assert [item.quantity for item in (await carts.get("alice")).items] == [2]
+
+
+async def test_price_conflict_rolls_back_cart_and_receipt(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    line = [LineItem(EARBUDS.asin, 2)]
+    with pytest.raises(Conflict, match="Prices changed"):
+        await carts.add("alice", line, {EARBUDS.asin: Decimal("39.99")}, "same")
+    assert not await carts.was_added("alice", "same", {EARBUDS.asin: 2})
+    assert not (await carts.get("alice")).items
+
+
+async def test_add_cannot_reprice_units_already_in_the_cart(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    line = [LineItem(EARBUDS.asin, 1)]
+    await carts.add("alice", line, PRICES)
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog.products SET price = 79.99 WHERE asin = %s", (EARBUDS.asin,)
+        )
+
+    with pytest.raises(Conflict, match="different price"):
+        await carts.add("alice", line, {EARBUDS.asin: Decimal("79.99")}, "second")
+    [item] = (await carts.get("alice")).items
+    assert (item.quantity, item.unit_price) == (1, EARBUDS.price)

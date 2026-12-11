@@ -33,7 +33,7 @@ from shopassist.agents.tools.catalog_tools import (
     search_reviews,
 )
 from shopassist.agents.tools.inventory_tools import check_availability
-from shopassist.agents.tools.registry import ToolDef, run_tool, tool_error
+from shopassist.agents.tools.registry import Approval, ToolDef, run_tool, tool_error
 from shopassist.llm.gateway import ChatRunnable, LLMGateway, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
@@ -71,7 +71,7 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
 
     async def approval_gate(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         _, latest = _latest_ai_message(state.scratchpad)
-        return {"scratchpad": await request_approval(tools, latest.tool_calls, config)}
+        return await request_approval(tools, latest.tool_calls, config, state.pending_approval)
 
     async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         # Only rejections or validation errors from this step sit after the latest AIMessage.
@@ -98,7 +98,13 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
             # Each coroutine is created as it runs: one made ahead is never awaited if an
             # earlier call is cancelled.
             observations = [
-                await _observe(tools, call, config, refuse=call["id"] in over_limit)
+                await _observe(
+                    tools,
+                    call,
+                    config,
+                    refuse=call["id"] in over_limit,
+                    approval=state.approved.get(call["id"] or ""),
+                )
                 for call in calls
             ]
         found = [asin for message in observations for asin in message.artifact["asins"]]
@@ -139,7 +145,11 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
     graph.add_node("force_result", force_result)
     graph.add_edge(START, "worker_llm")
     graph.add_conditional_edges("worker_llm", after_llm, ["approval_gate", END])
-    graph.add_edge("approval_gate", "execute_tools")
+    graph.add_conditional_edges(
+        "approval_gate",
+        lambda state: "approval_gate" if state.pending_approval else "execute_tools",
+        ["approval_gate", "execute_tools"],
+    )
     graph.add_conditional_edges("execute_tools", after_tools, ["worker_llm", "force_result"])
     graph.add_edge("force_result", END)
     # checkpointer=None: the worker uses the parent graph's checkpointer, so an approval
@@ -169,7 +179,12 @@ def _over_limit(
 
 
 async def _observe(
-    tools: Mapping[str, ToolDef], call: ToolCall, config: RunnableConfig, *, refuse: bool
+    tools: Mapping[str, ToolDef],
+    call: ToolCall,
+    config: RunnableConfig,
+    *,
+    refuse: bool,
+    approval: Approval | None = None,
 ) -> ToolMessage:
     """Run the call, or refuse it because its tool is past its `max_calls`."""
     if refuse:
@@ -180,7 +195,7 @@ async def _observe(
             f"{call['name']} can be called at most {limit} times per task. "
             "Report with WorkerResult using what you found, or say that nothing fits.",
         )
-    return await run_tool(tools, call, config)
+    return await run_tool(tools, call, config, approval=approval)
 
 
 async def _invoke_model(
@@ -198,6 +213,9 @@ def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult 
     # A provider safety refusal is a final answer, not an error to retry.
     if reply.response_metadata.get("finish_reason") == "content_filter":
         return WorkerResult(status="failed", summary="declined")
+    ids = [call["id"] for call in reply.tool_calls]
+    if any(not key or not key.strip() for key in ids) or len(set(ids)) != len(ids):
+        return WorkerResult(status="failed", summary="Tool call IDs must be nonempty and unique.")
     # A report sent in the same step as tool calls was written before they ran. Ending on it
     # skipped the approval gate and the tools, and the shopper was told "added to your cart"
     # with nothing added. The tools run first, and the model reports again from their results.

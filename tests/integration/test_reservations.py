@@ -188,3 +188,31 @@ async def test_fake_inventory_store_matches_postgres_repository_contract(
         ALICE, "expired", [LineItem(HEADPHONES.asin, 1)], allocate, timedelta(seconds=-1)
     )
     assert await store.get_availability([HEADPHONES.asin]) == {HEADPHONES.asin: {"wh-east": 1}}
+
+
+async def test_reservation_key_cannot_be_reused_for_different_items(
+    inventory: InventoryService,
+) -> None:
+    await inventory.reserve(ALICE, "one", [LineItem(EARBUDS.asin, 4)])
+    for item in [LineItem(EARBUDS.asin, 3), LineItem(HEADPHONES.asin, 1)]:
+        with pytest.raises(Conflict):
+            await inventory.reserve(ALICE, "one", [item])
+
+
+async def test_price_conflict_does_not_hold_stock(inventory: InventoryService, pool: Pool) -> None:
+    with pytest.raises(Conflict, match="Prices changed"):
+        await inventory.reserve(
+            ALICE, "stale", [LineItem(EARBUDS.asin, 1)], approved_prices={EARBUDS.asin: None}
+        )
+    assert await _rows_for_key(pool, "stale") == 0
+
+
+async def test_disjoint_orders_cannot_race_on_one_key(
+    inventory: InventoryService, pool: Pool
+) -> None:
+    results = await asyncio.gather(
+        *(inventory.reserve(ALICE, "same", [LineItem(p.asin, 1)]) for p in (EARBUDS, HEADPHONES)),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(r, Conflict) for r in results) == 1
+    assert await _rows_for_key(pool, "same") == 1
