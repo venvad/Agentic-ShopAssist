@@ -33,12 +33,12 @@ def _shipped_router_settings() -> dict[str, Any]:
 
 
 def _deployments() -> list[dict[str, Any]]:
-    router = create_gateway(SETTINGS).chat("agent-default").router
+    router = create_gateway(SETTINGS, metrics=False).chat("agent-default").router
     return list(router.registry().all())
 
 
 def test_one_model_per_entry_group_sharing_one_router() -> None:
-    gateway = create_gateway(SETTINGS)
+    gateway = create_gateway(SETTINGS, metrics=False)
 
     models = [gateway.chat(group) for group in ("router-fast", "agent-default")]
 
@@ -54,7 +54,7 @@ def test_each_deployment_gets_its_provider_key_from_settings() -> None:
 
 
 def test_fallbacks_go_from_openai_to_claude_in_each_tier() -> None:
-    router = create_gateway(SETTINGS).chat("agent-default").router
+    router = create_gateway(SETTINGS, metrics=False).chat("agent-default").router
 
     assert router.settings().fallbacks == [
         {"router-fast": ["router-fast-claude"]},
@@ -67,7 +67,8 @@ def test_no_sampling_or_thinking_parameters_reach_claude() -> None:
 
     assert len(claude) == 2
     assert all(not {"temperature", "thinking", "reasoning_effort"} & p.keys() for p in claude)
-    assert create_gateway(SETTINGS).chat("agent-default")._default_params["temperature"] is None
+    gateway = create_gateway(SETTINGS, metrics=False)
+    assert gateway.chat("agent-default")._default_params["temperature"] is None
 
 
 def test_claude_deployments_cache_the_system_prompt() -> None:
@@ -113,16 +114,18 @@ async def test_router_failure_after_fallbacks_is_llm_unavailable(
         ],
         fallbacks=[{"primary": ["fallback"]}],
         num_retries=0,
-        allowed_fails=1,
+        allowed_fails=0,
         cooldown_time=30,
     )
     model = ChatLiteLLMRouter(router=router, model="primary")
 
-    with pytest.raises(LLMUnavailableError):
+    with pytest.raises(LLMUnavailableError) as first:
         await call_model(model, [HumanMessage("hi")])
+    assert isinstance(first.value.__cause__, openai.OpenAIError)
     # Both deployments are now in circuit-breaker cooldown (raises RouterRateLimitError).
-    with pytest.raises(LLMUnavailableError):
+    with pytest.raises(LLMUnavailableError) as second:
         await call_model(model, [HumanMessage("hi again")])
+    assert type(second.value.__cause__).__name__ == "RouterRateLimitError"
 
 
 async def test_a_timed_out_call_goes_to_the_fallback_without_a_retry(

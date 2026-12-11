@@ -4,13 +4,17 @@ import asyncio
 from typing import Any
 from uuid import uuid4
 
+import httpx
+import pytest
 from langchain_core.messages import AIMessage
 
+from shopassist.agents.context import RequestContext
+from shopassist.agents.events import PendingApproval
 from shopassist.config import LimitsSettings
 from shopassist.infra.repositories.threads import ThreadRepository
 from shopassist.services.thread_service import LEASE_TTL
 from tests.api.conftest import EARBUDS, Api, MakeApi, events
-from tests.fakes.llm import SlowChatModel, delegate_reply, report_reply, tool_call, tool_call_reply
+from tests.fakes.llm import delegate_reply, report_reply, tool_call, tool_call_reply
 
 ADD_EARBUDS = tool_call_reply(
     tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}])
@@ -133,28 +137,49 @@ async def test_an_approval_while_thread_is_busy_is_409_thread_busy(make_api: Mak
     assert await api.lease_owner(thread_id) == running
 
 
-async def test_concurrent_approvals_run_only_once(make_api: MakeApi) -> None:
-    coordinator = SlowChatModel(
-        delay_s=0.05,
-        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Added.")],
-    )
-    api = await make_api(
-        coordinator_model=coordinator,
-        workers=[ADD_EARBUDS, report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin])],
-    )
-    thread_id = await api.new_thread()
-    stream = events(await api.send(thread_id, "Add the Voltix Buds Pro"))
-    interrupt_id = stream[-1]["interrupt_id"]
+async def test_concurrent_approvals_run_only_once(
+    make_api: MakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, thread_id, request = await _paused_turn(make_api)
+    interrupt_id = request["interrupt_id"]
+    runner = api.app.state.deps.runner
+    read_pending = runner.pending_approval
+    first_reading = asyncio.Event()
+    first_done = asyncio.Event()
+    calls = 0
 
-    first, second = await asyncio.gather(
-        api.decide(thread_id, interrupt_id, APPROVE),
-        api.decide(thread_id, interrupt_id, APPROVE),
-    )
+    async def slow_pending_approval(context: RequestContext) -> PendingApproval | None:
+        nonlocal calls
+        calls += 1
+        call_num = calls
+        pending = await read_pending(context)
+        if call_num == 1:
+            first_reading.set()
+            # Pause inside the stale check so a second request without a lease-first guard
+            # would also read the active interrupt, then acquire the lease once the first ends.
+            await asyncio.sleep(0.05)
+        else:
+            await first_done.wait()
+        return pending
 
-    by_status = sorted((first, second), key=lambda r: r.status_code)
-    assert [r.status_code for r in by_status] == [200, 409]
-    assert events(by_status[0])[-1]["answer"] == "Added."
-    assert by_status[1].json()["code"] in {"thread_busy", "approval_stale"}
+    monkeypatch.setattr(runner, "pending_approval", slow_pending_approval)
+
+    async def first_decide() -> httpx.Response:
+        try:
+            return await api.decide(thread_id, interrupt_id, APPROVE)
+        finally:
+            first_done.set()
+
+    async def second_decide() -> httpx.Response:
+        await first_reading.wait()
+        return await api.decide(thread_id, interrupt_id, APPROVE)
+
+    first, second = await asyncio.gather(first_decide(), second_decide())
+
+    assert (first.status_code, second.status_code) == (200, 409)
+    assert events(first)[-1]["answer"] == "Added."
+    assert second.json()["code"] == "thread_busy"
+    assert calls == 1
     cart = (await api.client.get("/v1/cart", headers=api.headers())).json()
     assert [(i["asin"], i["quantity"]) for i in cart["items"]] == [(EARBUDS.asin, 1)]
     assert await api.lease_owner(thread_id) is None
