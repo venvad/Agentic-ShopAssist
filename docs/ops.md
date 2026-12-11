@@ -170,6 +170,17 @@ uv run python -m evals.cli run --suite full --suite-filter retrieval --collectio
 uv run shopassist alias --version 2
 ```
 
+## Remove stock from unpriced products
+
+Databases seeded before `seed-inventory` skipped unpriced products still hold stock for them, because seeding never deletes rows. Run this once, through the RDS tunnel (step 5) as the `app` user, or locally with `docker compose exec postgres psql -U app -d shopassist`. Reservations go first because they reference stock rows:
+
+```sql
+BEGIN;
+DELETE FROM inventory.reservations r USING catalog.products p WHERE p.asin = r.asin AND p.price IS NULL;
+DELETE FROM inventory.stock s USING catalog.products p WHERE p.asin = s.asin AND p.price IS NULL;
+COMMIT;
+```
+
 ## Rotate a secret
 
 Tasks read secrets at startup, so update Secrets Manager and force a new deployment:
