@@ -9,22 +9,35 @@ It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deplo
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 6}}}%%
 flowchart LR
-    Shopper(("Shopper")) -->|"HTTPS<br/>ALB · ACM"| UI
+    Shopper(("Shopper")) -->|"HTTPS"| ALB
 
     subgraph AWS["AWS (deployed via GitHub Actions)"]
-        UI["Streamlit UI<br/>ECS Fargate"] -->|"REST + SSE<br/>JWT"| API["FastAPI on ECS Fargate<br/>rate limits · thread leases<br/>60 s turn timeout"]
-        API --> Graph["LangGraph<br/>Coordinator + 2 workers"]
-        Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
-        Graph -.->|"checkpoints"| PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")]
-        API --> PG
-        Services --> PG
-        API -.->|"logs · metrics"| CW["CloudWatch<br/>alarms"]
+        ALB["ALB<br/>TLS via ACM"] --> UI["Streamlit UI<br/>ECS Fargate"]
+        UI -->|"REST + SSE<br/>JWT"| Routes
+
+        subgraph APIC["FastAPI container · ECS Fargate"]
+            Routes["Routes + AgentRunner<br/>rate limits · thread leases<br/>60 s turn timeout"] --> Graph["LangGraph<br/>Coordinator + 2 workers"]
+            Graph --> Services["Domain Services<br/>catalog · cart · inventory<br/>BM25 query encoding"]
+            Graph --> Router["LiteLLM Router<br/>model fallback"]
+        end
+
+        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")] <-.->|"checkpoints"| Graph
+        PG <--> Routes
+        PG <--> Services
+        Routes -.->|"logs · metrics"| CW["CloudWatch<br/>alarms"]
     end
 
-    Graph -->|"LiteLLM Router<br/>in-process"| LLMs["OpenAI · Anthropic<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
-    Services --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
-    Services --> Cohere["Cohere Rerank<br/>1 s timeout → RRF fallback"]
-    API -.->|"traces · feedback"| LS["LangSmith"]
+    LLMs["OpenAI · Anthropic<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
+    Embed["OpenAI Embeddings<br/>query vectors"]
+    Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
+    Cohere["Cohere Rerank"]
+    LS["LangSmith"]
+
+    Router --> LLMs
+    Services --> Embed
+    Services --> Qdrant
+    Services -->|"1 s timeout<br/>→ RRF fallback"| Cohere
+    Routes -.->|"traces · feedback"| LS
 ```
 
 ## What's in it
