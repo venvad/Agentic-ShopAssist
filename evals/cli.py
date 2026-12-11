@@ -4,9 +4,9 @@ python -m evals.cli run [--suite smoke|full] [--suite-filter NAME ...] [--collec
 python -m evals.cli generate-seed [--kind retrieval|generation] [--rows N]
 python -m evals.cli calibrate-judge [--sample N]
 
-`run` writes `evals/out/summary.md` and exits 1 when a metric is below its minimum in
-`evals/thresholds.yaml`. With `LANGSMITH_API_KEY` set, the model suites are also uploaded as
-LangSmith experiments. `run --suite-filter turns` measures cost and latency per kind of turn.
+`run` writes `evals/out/summary.md` and exits 1 for skipped suites or missing or failing
+scores required by `evals/thresholds.yaml`. Setting `LANGSMITH_API_KEY` also uploads model suites
+as LangSmith experiments. `run --suite-filter turns` measures cost and latency by turn type.
 `calibrate-judge --sample N` copies N of the last generation run's judge verdicts to
 `evals/out/judge_labels.jsonl` for a person to label (and the verdicts to `judge_key.jsonl`,
 which later runs leave alone); `calibrate-judge` then compares them.
@@ -49,7 +49,7 @@ from evals.seed_questions import (
     openai_question_writer,
     plan_seeds,
 )
-from evals.summary import SuiteResult, check_gates, format_summary, load_minimums
+from evals.summary import SuiteResult, load_minimums, summarize
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_versions
 from shopassist.agents.specs import SPECS
@@ -126,16 +126,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 async def run(settings: Settings, args: argparse.Namespace) -> int:
-    """Run the suites, write and print the summary, and return 1 if a gate failed."""
+    """Return a nonzero exit code for failures and incomplete runs."""
     names = args.suite_filter or SUITES
     results = [await _run_suite(settings, name, args) for name in names]
-    metrics = {name: value for result in results for name, value in result.metrics.items()}
-    gates = check_gates(metrics, load_minimums(THRESHOLDS))
-    summary = format_summary(args.suite, results, gates)
+    summary, complete = summarize(args.suite, results, load_minimums(THRESHOLDS))
     SUMMARY.parent.mkdir(exist_ok=True)
     SUMMARY.write_text(summary, encoding="utf-8")
     sys.stdout.write(summary)
-    return 0 if all(gate.passed for gate in gates) else 1
+    return 0 if complete else 1
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -225,7 +223,9 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
         }
         return SuiteResult(name, metrics, f"{len(rows)} queries\n\n{report}")
     if settings.llm.fake:
-        return SuiteResult(name, {}, "skipped: it evaluates real models (LLM__FAKE=true)")
+        return SuiteResult(
+            name, {}, "skipped: it evaluates real models (LLM__FAKE=true)", skipped=True
+        )
     experiment = _experiment(settings, name, args.suite)
     if name.startswith("routing"):
         return await run_routing(settings, name, routing.load_rows(path, limit), experiment)

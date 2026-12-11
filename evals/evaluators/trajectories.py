@@ -27,9 +27,15 @@ from evals.summary import format_interval
 from shopassist.agents.approval import ApprovalRequest, Decision
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph
+from shopassist.agents.specs import SPECS
 from shopassist.agents.state import ParentState, TurnContext
 
 ATTEMPTS = 3
+GATED_TOOLS = {
+    tool.name for spec in SPECS.values() for tool in spec.tools if tool.requires_approval
+}
+# Each scenario makes the same decision for every action in a request.
+type Approval = tuple[ApprovalRequest, Decision]
 METRICS = ("pass_rate", "pass_hat_3", "rubric_pass_rate")
 
 
@@ -63,6 +69,7 @@ class Attempt:
     cart: dict[str, int]
     reserved: dict[str, int]
     failures: tuple[str, ...]  # the checks it failed; empty when it passed
+    approvals: tuple[Approval, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -140,11 +147,23 @@ async def run_attempt(
     recorder = ToolCallRecorder()
     config: RunnableConfig = {**context.to_config(), "callbacks": [recorder]}
     reply = ""
-    for text in row.messages:
-        reply = await _send(graph, config, text, approve=row.approve)
+    approvals: list[Approval] = []
+    failures = []
+    for turn, text in enumerate(row.messages, 1):
+        reply, decisions = await _send(graph, config, text, approve=row.approve)
+        approvals.extend(decisions)
+        if not row.approve:
+            denied = {a.tool for req, d in decisions if not d.approved for a in req.actions}
+            required = GATED_TOOLS.intersection(row.expected.required_tools)
+            if not denied and not required:
+                failures.append(f"turn {turn}: no denied approval")
+            failures.extend(
+                f"turn {turn}: no denied {tool} approval" for tool in sorted(required - denied)
+            )
     state = await read_state(context.user_id)
     calls = tuple(recorder.calls)
-    return Attempt(calls, reply, state.cart, state.reserved, check(row.expected, calls, state))
+    failures.extend(check(row.expected, calls, state))
+    return Attempt(calls, reply, state.cart, state.reserved, tuple(failures), tuple(approvals))
 
 
 def check(expected: Expected, calls: Sequence[ToolCall], state: FinalState) -> tuple[str, ...]:
@@ -163,8 +182,11 @@ def check(expected: Expected, calls: Sequence[ToolCall], state: FinalState) -> t
     return tuple(failures)
 
 
-async def _send(graph: ParentGraph, config: RunnableConfig, text: str, *, approve: bool) -> str:
-    """One shopper message run to the end of its turn; returns the assistant's reply."""
+async def _send(
+    graph: ParentGraph, config: RunnableConfig, text: str, *, approve: bool
+) -> tuple[str, list[Approval]]:
+    """Record decisions at the actual interrupts, including any replacement quotes."""
+    decisions: list[Approval] = []
     graph_input: ParentState | Command[str] = ParentState(
         messages=[HumanMessage(text)], turn=TurnContext(turn_id=str(uuid4()))
     )
@@ -173,10 +195,11 @@ async def _send(graph: ParentGraph, config: RunnableConfig, text: str, *, approv
         state = await graph.aget_state(config)
         if not state.interrupts:
             turn: TurnContext = state.values["turn"]
-            return turn.answer or ""
+            return turn.answer or "", decisions
         request = ApprovalRequest.model_validate(state.interrupts[0].value)
-        decision = Decision(approved=approve).model_dump()
-        graph_input = Command(resume={action.action_id: decision for action in request.actions})
+        decision = Decision(approved=approve)
+        decisions.append((request, decision))
+        graph_input = Command(resume={a.action_id: decision.model_dump() for a in request.actions})
 
 
 def scores(result: ScenarioResult) -> dict[str, float]:

@@ -23,7 +23,7 @@
 {"agent": "cart", "task": "Remove B09PNGXK83 from the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B09PNGXK83"}}
 {"agent": "cart", "task": "Add 2 of B0CDL5GSJY (Oilsky MP3 player) to the cart.", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0CDL5GSJY", "quantity": 2}]}}
 {"agent": "cart", "task": "List what is in the cart and the total.", "expected_tool": "get_cart", "expected_args_subset": {}}
-{"agent": "cart", "task": "Take B0CDQ4NVQP (Lightning to HDMI cable) out of the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0CDQ4NVQP"}}
+{"agent": "cart", "task": "The shopper has 3 of B09PNGXK83 in the cart and wants to keep 1. Remove 2.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B09PNGXK83", "quantity": 2}}
 {"agent": "cart", "task": "Add B0C4Z4S6WT (Lightning to HDMI adapter) to the cart.", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0C4Z4S6WT", "quantity": 1}]}}
 {"agent": "cart", "task": "The shopper said: 'Add that one too.' No product was mentioned earlier in the conversation.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
 {"agent": "cart", "task": "Add 1 of B0C6DW31RC (NETVUE outdoor camera) and 1 of B09VBM1SC5 (portable DVD player) to the cart.", "expected_tool": "add_to_cart", "expected_args_subset": {"items": [{"asin": "B0C6DW31RC", "quantity": 1}, {"asin": "B09VBM1SC5", "quantity": 1}]}}
@@ -51,7 +51,7 @@
 {"agent": "qna", "task": "The shopper wants to buy 10 of B09ZKZYBZX; check whether there are enough.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B09ZKZYBZX"]}}
 {"agent": "cart", "task": "Put 1 of B0BMWZTDJ1 aside for the shopper.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B0BMWZTDJ1", "quantity": 1}]}}
 {"agent": "qna", "task": "Check if B0BMWZTDJ1 is available in the West warehouse.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BMWZTDJ1"]}}
-{"agent": "qna", "task": "Is B0BBFWC6TF out of stock?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BBFWC6TF"]}}
+{"agent": "qna", "task": "What video resolution does the REDTIGER T700 mirror dash cam (B09PNGXK83) record in?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
 {"agent": "cart", "task": "Reserve 5 of B09ZKZYBZX.", "expected_tool": "reserve_items", "expected_args_subset": {"items": [{"asin": "B09ZKZYBZX", "quantity": 5}]}}
 {"agent": "qna", "task": "Check stock for B0C6MVFPXW, B0CDQ4NVQP and B0BCC2QRJ3.", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C6MVFPXW", "B0CDQ4NVQP", "B0BCC2QRJ3"]}}
 {"agent": "qna", "task": "Are there any B0C6DW31RC (NETVUE camera) left?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0C6DW31RC"]}}
@@ -79,9 +79,9 @@
 {"agent": "qna", "task": "What do reviewers say about temperatures of the AMD Ryzen 5 5600 (B0BGJGW69N) with its stock cooler?", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BGJGW69N"]}}
 {"agent": "qna", "task": "Compare what reviewers say about the typing feel of the Perixx PERIBOARD-215B (B0BFX6HSM6) and the CHERRY Stream TKL (B0C4FSWH6G).", "expected_tool": "search_reviews", "expected_args_subset": {"asins": ["B0BFX6HSM6", "B0C4FSWH6G"]}}
 {"agent": "qna", "task": "The shopper said: 'I want the one my friend has.' No product was named.", "expected_tool": "WorkerResult", "expected_args_subset": {"status": "needs_user_input"}}
-{"agent": "cart", "task": "The shopper has 3 of B09PNGXK83 in the cart and wants to keep 1. Remove 2.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B09PNGXK83", "quantity": 2}}
+{"agent": "cart", "task": "Take B0CDQ4NVQP (Lightning to HDMI cable) out of the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0CDQ4NVQP"}}
 {"agent": "cart", "task": "Remove one unit of B0CDQ4NVQP (Lightning to HDMI cable) from the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0CDQ4NVQP", "quantity": 1}}
 {"agent": "cart", "task": "Take 2 of the B0BCC2QRJ3 tablet cases out of the cart.", "expected_tool": "remove_from_cart", "expected_args_subset": {"asin": "B0BCC2QRJ3", "quantity": 2}}
-{"agent": "qna", "task": "What video resolution does the REDTIGER T700 mirror dash cam (B09PNGXK83) record in?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B09PNGXK83"]}}
+{"agent": "qna", "task": "Is B0BBFWC6TF out of stock?", "expected_tool": "check_availability", "expected_args_subset": {"asins": ["B0BBFWC6TF"]}}
 {"agent": "qna", "task": "What comes in the box with the CalDigit TS4 dock (B09GK8LBWS)?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B09GK8LBWS"]}}
 {"agent": "qna", "task": "Which has more keys, the Perixx PERIBOARD-215B (B0BFX6HSM6) or the CHERRY Stream TKL (B0C4FSWH6G)?", "expected_tool": "get_product_details", "expected_args_subset": {"asins": ["B0BFX6HSM6", "B0C4FSWH6G"]}}

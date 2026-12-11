@@ -1,5 +1,5 @@
-# Fixed minimums: `evals.cli run` exits 1 when a metric this run measured is below its minimum.
-# A suite that didn't run (filtered out, or skipped offline) has nothing to gate.
+# Selected suites must run and report every required score at or above its minimum.
+# Filters exclude suites from the run. Offline skips and missing grades exit 1.
 minimums:
   routing.accuracy: 0.90
   routing.adversarial_pass_rate: 0.95

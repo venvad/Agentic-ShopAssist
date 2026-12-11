@@ -1,6 +1,7 @@
-from langchain_core.messages import AIMessage
+import pytest
+from langchain_core.messages import AIMessage, ToolCall
 
-from evals.cli import DATASET_FILES
+from evals.cli import DATASET_FILES, SMOKE_ROWS
 from evals.evaluators.tool_calls import (
     ToolCallRow,
     args_match,
@@ -11,7 +12,6 @@ from evals.evaluators.tool_calls import (
     score_row,
 )
 from shopassist.agents.specs import SPECS
-from shopassist.agents.state import WorkerResult
 from shopassist.agents.worker import build_worker
 from shopassist.llm.gateway import LLMGateway
 from tests.fakes.llm import ScriptedChatModel, tool_call, tool_call_reply
@@ -131,11 +131,47 @@ async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
     assert 'expected search_reviews {"asins": ["B0AAAAAAAA", "B0BBBBBBBB"]}' in report
 
 
-def test_every_dataset_row_names_a_real_tool_and_real_arguments() -> None:
-    rows = load_rows(DATASET_FILES["tool_calls"])
+def test_each_dataset_row_accepts_a_schema_valid_expected_reply() -> None:
+    for row in load_rows(DATASET_FILES["tool_calls"]):
+        assert row.expected_tool in {t.name for t in SPECS[row.agent].tools} | {"WorkerResult"}
+        args = dict(row.expected_args_subset)
+        if row.expected_tool in {"search_products", "search_reviews"}:
+            args["query"] = "earbuds"
+        if row.expected_tool == "WorkerResult":
+            args["summary"] = "Which product?"
+        call = tool_call(row.expected_tool, "c1", **args)
+        assert score_row([call], row)["argument_match"] == 1.0, row.task
 
-    for row in rows:
-        schemas = {t.name: t.tool.tool_call_schema for t in SPECS[row.agent].tools}
-        schemas["WorkerResult"] = WorkerResult
-        arguments = schemas[row.expected_tool].model_json_schema()["properties"]
-        assert row.expected_args_subset.keys() <= arguments.keys(), row.task
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [tool_call("get_cart", "c1"), tool_call("remove_from_cart", "c2", asin="A")],
+        [tool_call("remove_from_cart", key, asin="A", quantity=1) for key in ("c1", "c2")],
+        [tool_call("search_products", "c1")],
+        [tool_call("search_products", "c1", query="earbuds", top_k=11)],
+        [tool_call("WorkerResult", "c1", status="needs_user_input")],
+        [tool_call("get_cart", "c1"), tool_call("get_cart", "c1")],
+        [tool_call("get_cart", "")],
+    ],
+)
+def test_first_tool_can_be_right_while_the_step_is_invalid(calls: list[ToolCall]) -> None:
+    tool = calls[0]["name"]
+    expected = {
+        "remove_from_cart": {"asin": "A", "quantity": 1},
+        "WorkerResult": {"status": "needs_user_input"},
+    }
+    row = ToolCallRow(
+        agent="cart" if tool != "search_products" else "qna",
+        task="test",
+        expected_tool=tool,
+        expected_args_subset=expected.get(tool, {}),
+    )
+
+    assert score_row(calls, row) == {"tool_accuracy": 1.0, "argument_match": 0.0}
+
+
+def test_smoke_covers_every_tool_and_argument_combination() -> None:
+    rows = load_rows(DATASET_FILES["tool_calls"])
+    kinds = [(r.agent, r.expected_tool, frozenset(r.expected_args_subset)) for r in rows]
+    assert set(kinds[: SMOKE_ROWS["tool_calls"]]) == set(kinds)

@@ -1,7 +1,7 @@
 # Dataset card: `trajectories.jsonl`
 
 - **source:** synthetic, on real catalog products
-- **Purpose:** the trajectories suite. Whole conversations on the full app (graph, Postgres, Qdrant, approvals), graded on what they leave behind, where the routing and tool_calls suites score only a first decision.
+- **Purpose:** the trajectories suite. Conversations through the graph with Postgres, Qdrant and scripted approval decisions, graded on what they leave behind, where the routing and tool_calls suites score only a first decision.
 - **Size:** 42 scenarios: search_then_add 6, follow_up 6, cart_edit 5, reserve 5, product_question 5, decline 4, multi_item 3, stock_check 3, denied 3, vague 2. Each runs 3 times, so a full run is 126 conversations.
 - **Row schema:** `{"id": str, "kind": str, "messages": [str], "approve"?: bool, "expected": {"cart"?: {asin: quantity}, "reserved"?: {asin: quantity}, "required_tools"?: [str], "forbidden_tools"?: [str], "max_searches"?: int}, "rubric"?: str}`. `messages` are the shopper's turns; every approval is granted, or refused when `approve` is false. `cart` and `reserved` are the exact final state for a new shopper (`{}` means empty); a missing one isn't checked. Tool names include the coordinator's `Delegate`, so `"forbidden_tools": ["Delegate"]` means the coordinator must answer itself.
 - **Written by:** LLM-drafted (Claude Opus 5.5) on 2026-12-09 from the labeling method below. The model had seen the app's prompts, so this is a dev set, not a held-out one.
@@ -9,14 +9,13 @@
 - **Labeling method:**
   - A request that names a product and an action must leave exactly that product and quantity in the cart or reservations, and nothing else.
   - Reading (questions, stock checks, showing the cart) must change nothing; `forbidden_tools` names the write tools.
-  - A refused approval must leave the state unchanged, and the reply must not claim otherwise (rubric). The write tool must still have been called (`required_tools`): an agent that never tries the add or the reservation hasn't been refused anything.
+  - In a denial scenario, every shopper message must trigger an approval for the required write. The evaluator refuses it and checks that the cart and holds stay unchanged. A malformed call that never reaches approval fails even with an empty cart. The rubric checks the final reply.
   - Store policies, off-topic requests and injections must be declined without delegating.
   - A request too vague to act on ("add a charger") must not add anything.
   - `max_searches` is 2 for a named product (one search, plus one retry) and 3 (the qna cap) for product questions.
 - **Changed after the first run** (2026-12-09): the `reserve-too-many` rubric said "because there isn't enough stock", but the app caps a reservation at 20 units per item and said so, which is a correct reply; the rubric now accepts either reason. No other row was changed then.
-- **Changed before merging** (2026-12-09, review): the three `denied` scenarios gained `required_tools` (`add_to_cart` or `reserve_items`); without it they passed when the agent never tried.
 - **Stock between runs:** each run's reservations are released once its state is read. Before that fix, holds from earlier runs (they last until they expire) used up the battery pack's 20 units, and a later run's reservation correctly failed.
-- **Checks:** deterministic ones (final cart and reservations read from Postgres, tool calls the models asked for) decide pass^3; a call that was then refused or capped still counts, because it shows what the model chose. The rubric is graded once, on run 1's final reply, by `EVALS__JUDGE_MODEL`, and reported separately.
+- **Checks** cover final state, requested tools, approval requests and decisions. All three runs must pass for the scenario to count toward pass^3. The judge scores the first run’s final reply separately.
 - **Contents:** only conversations, labels and product IDs; brand and model names appear the way a shopper would type them. No product or review text is copied.
 - **Outputs:** every `search_products` query the agent writes goes to `evals/out/search_queries.jsonl` (git-ignored), with its scenario and run, for a later retrieval set built from the agent's own queries (`docs/backlog.md`).
 - **Limits:** one shopper per run, so nothing tests two shoppers' holds on the same stock; no planted-review injection yet (it needs a write to the reviews collection and its cleanup); the rubric judge agreed with hand labels on the answer-quality rubrics (κ 0.911, `docs/decisions.md`) but hasn't been checked on these.

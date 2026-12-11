@@ -10,13 +10,18 @@ from pathlib import Path
 from typing import Any, cast
 
 from langchain_core.messages import ToolCall
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from evals.summary import format_interval
-from shopassist.agents.state import AgentName, WorkerState
+from shopassist.agents.specs import SPECS
+from shopassist.agents.state import AgentName, WorkerResult, WorkerState
 from shopassist.agents.worker import WorkerGraph
 
 METRICS = ("tool_accuracy", "argument_match")
+SCHEMAS = {
+    tool.name: tool.tool.get_input_schema() for spec in SPECS.values() for tool in spec.tools
+}
+SCHEMAS["WorkerResult"] = WorkerResult
 # Arguments a call may pass without the row expecting them: free text, and how many results
 # to show. Any other argument a row doesn't list must be left out.
 FREE_ARGS = {
@@ -61,32 +66,40 @@ async def first_tool_calls(worker: WorkerGraph, task: str) -> list[ToolCall]:
     return list(update["worker_llm"]["scratchpad"][-1].tool_calls)
 
 
+def _valid_step(calls: Sequence[ToolCall], tool: str) -> bool:
+    schema = SCHEMAS.get(tool)
+    if schema is None or not issubclass(schema, BaseModel):
+        return False
+    if not calls or any(call["name"] != tool for call in calls):
+        return False
+    ids = [call["id"] for call in calls]
+    if any(not key or not key.strip() for key in ids) or len(set(ids)) != len(ids):
+        return False
+    if len(calls) > 1 and tool in {"remove_from_cart", "WorkerResult"}:
+        return False
+    try:
+        for call in calls:
+            schema.model_validate(call["args"], strict=True, extra="forbid")
+    except ValidationError:
+        return False
+    return True
+
+
 def args_match(calls: Sequence[ToolCall], tool: str, expected: Mapping[str, JsonValue]) -> bool:
-    """Whether the calls to `tool` carry exactly the expected arguments.
-
-    Every expected argument must have its value, and the calls may pass nothing else (null
-    counts as left out) except the free arguments in `FREE_ARGS`. So an invented `max_price`, a
-    `quantity` on a whole-product removal or an extra product all miss.
-
-    A list may be split over parallel calls (two `search_reviews` calls with one ASIN each match
-    `asins: [a, b]`), so lists are joined across the calls and compared without order. Products
-    to look up compare as sets, since looking one up twice does no harm. Items to add or
-    reserve compare with their counts, since adding one twice does. The arguments are the
-    model's raw output, not yet validated, so a value of the wrong type simply doesn't match.
-    """
-    calls_args = [call["args"] for call in calls if call["name"] == tool]
+    """Check the whole first step. Parallel calls may split a list across products."""
+    if not _valid_step(calls, tool):
+        return False
+    calls_args = [call["args"] for call in calls]
     passed = {key for args in calls_args for key, value in args.items() if value is not None}
-    if not calls_args or not passed <= expected.keys() | FREE_ARGS.get(tool, set()):
+    if not passed <= expected.keys() | FREE_ARGS.get(tool, set()):
         return False
     for key, want in expected.items():
-        got = [args[key] for args in calls_args if args.get(key) is not None]
+        got = [args.get(key) for args in calls_args]
         if isinstance(want, list):
-            if not got or not all(isinstance(value, list) for value in got):
-                return False
             found = [item for value in got if isinstance(value, list) for item in value]
             if not _same_items(found, want):
                 return False
-        elif not got or any(value != want for value in got):
+        elif any(value != want for value in got):
             return False
     return True
 
