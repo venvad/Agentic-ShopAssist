@@ -4,7 +4,7 @@ import asyncio
 import gc
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -56,6 +56,7 @@ class Chat:
     coordinator: ScriptedChatModel
     workers: ScriptedChatModel  # every worker shares the agent-default model group
     carts: FakeCartStore
+    catalog: FakeCatalog
     config: Any  # the run config for this chat's thread
 
     async def send(self, text: str) -> dict[str, Any]:
@@ -94,7 +95,7 @@ def _chat(
     context = fake_context(
         FakeIndex([EARBUDS.asin, HEADPHONES.asin]), catalog, carts=carts, inventory=inventory
     )
-    return Chat(graph, coordinator_model, worker_model, carts, context.to_config())
+    return Chat(graph, coordinator_model, worker_model, carts, catalog, context.to_config())
 
 
 def _search(call_id: str = "s1") -> AIMessage:
@@ -397,12 +398,16 @@ class _SlowEarbudsCart(FakeCartStore):
     """Adding the earbuds takes longer than adding anything else, as one write may."""
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        idempotency_key: str | None = None,
     ) -> None:
         if items[0].asin == EARBUDS.asin:
             for _ in range(3):
                 await asyncio.sleep(0)
-        await super().add(user_id, items, unit_prices)
+        await super().add(user_id, items, unit_prices, idempotency_key)
 
 
 async def test_cart_changes_in_one_step_run_in_order_so_each_result_shows_the_earlier_ones() -> (
@@ -433,7 +438,11 @@ class _CancelledCart(FakeCartStore):
     """The first add is cancelled, as when the shopper disconnects or the turn times out."""
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        idempotency_key: str | None = None,
     ) -> None:
         raise asyncio.CancelledError
 
@@ -611,3 +620,97 @@ async def test_product_ids_in_the_answer_become_titles_in_the_turn_and_the_conve
         clean,
         "Thanks",
     ]
+
+
+@pytest.mark.parametrize("call_id", [None, "", "  ", "a1"])
+async def test_ambiguous_ids_abort_the_entire_step(call_id: str | None) -> None:
+    second = tool_call("add_to_cart", "a2", items=[{"asin": HEADPHONES.asin, "quantity": 1}])
+    second["id"] = call_id
+    chat = _chat(
+        [delegate_reply("cart", "Add both"), AIMessage("Could not add.")],
+        [tool_call_reply(*_add("a1", EARBUDS.asin).tool_calls, second)],
+    )
+
+    state = await chat.send("Add both")
+
+    assert not (await chat.graph.aget_state(chat.config)).interrupts
+    assert state["turn"].worker_results[0].result.status == "failed"
+    assert chat.carts.add_calls == 0
+
+
+@pytest.mark.parametrize("tool", ["add_to_cart", "reserve_items"])
+async def test_changed_price_needs_a_new_approval(tool: str) -> None:
+    inventory = FakeInventoryStore({EARBUDS.asin: {"wh-east": 2}})
+    call = tool_call(tool, "a1", items=[{"asin": EARBUDS.asin, "quantity": 1}])
+    chat = _chat(
+        [delegate_reply("cart", "Get buds"), AIMessage("Done.")],
+        [tool_call_reply(call), report_reply("done", "Done.", [])],
+        inventory=inventory,
+    )
+    await chat.send("Get buds")
+    [original] = (await chat.graph.aget_state(chat.config)).interrupts
+    assert "$49.99" in original.value["actions"][0]["description"]
+    chat.catalog.products[EARBUDS.asin] = replace(EARBUDS, price=Decimal("79.99"))
+
+    await chat.decide({"a1": {"approved": True}})
+
+    assert chat.carts.add_calls == 0
+    assert not inventory.reservations
+    [updated] = (await chat.graph.aget_state(chat.config)).interrupts
+    assert updated.id != original.id
+    assert "$79.99" in updated.value["actions"][0]["description"]
+    await chat.decide({"a1": {"approved": True}})
+    assert chat.carts.add_calls + len(inventory.reservations) == 1
+    chat.assert_script_used()
+
+
+async def test_reused_reservation_call_id_in_a_later_step_means_a_new_hold() -> None:
+    inventory = FakeInventoryStore({p.asin: {"wh-east": 2} for p in (EARBUDS, HEADPHONES)})
+    chat = _chat(
+        [delegate_reply("cart", "Reserve both"), AIMessage("Reserved.")],
+        [
+            *[
+                tool_call_reply(
+                    tool_call("reserve_items", "same", items=[{"asin": p.asin, "quantity": 1}])
+                )
+                for p in (EARBUDS, HEADPHONES)
+            ],
+            report_reply("done", "Reserved.", []),
+        ],
+        inventory=inventory,
+    )
+    await chat.send("Reserve both")
+    await chat.decide({"same": {"approved": True}})
+    await chat.decide({"same": {"approved": True}})
+
+    assert [rows[0].asin for _, rows in inventory.reservations.values()] == [
+        EARBUDS.asin,
+        HEADPHONES.asin,
+    ]
+
+
+async def test_resuming_after_a_committed_cart_write_does_not_add_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chat = _chat(
+        [delegate_reply("cart", "Add buds"), AIMessage("Added.")],
+        [_add("a1", EARBUDS.asin), report_reply("done", "Added.", [])],
+    )
+    await chat.send("Add buds")
+    add = chat.carts.add
+
+    async def disconnect_after_commit(*args: Any, **kwargs: Any) -> None:
+        await add(*args, **kwargs)
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chat.carts, "add", disconnect_after_commit)
+        with pytest.raises(NodeCancelledError):
+            await chat.decide({"a1": {"approved": True}})
+    assert chat.carts.add_calls == 1
+
+    await chat.graph.ainvoke(None, chat.config)
+
+    chat.assert_script_used()
+    assert chat.carts.add_calls == 1
+    assert chat.carts.lines["user:alice"][EARBUDS.asin][0] == 1

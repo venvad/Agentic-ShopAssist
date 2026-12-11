@@ -28,14 +28,14 @@ async def test_availability_lists_each_warehouse_and_unstocked_products() -> Non
     assert message.artifact == {"asins": ["B0EAR00001"]}
 
 
-async def test_reservation_key_is_thread_and_tool_call_so_a_replay_reserves_once() -> None:
+async def test_reservation_replay_uses_the_checkpointed_key() -> None:
     store, config = _store_and_config()
     call = tool_call("reserve_items", "r1", items=[{"asin": "B0EAR00001", "quantity": 4}])
 
-    first = await run_tool(TOOLS, call, config)
-    replay = await run_tool(TOOLS, call, config)
+    first = await run_tool(TOOLS, call, config, approval=("key", {"B0EAR00001": None}))
+    replay = await run_tool(TOOLS, call, config, approval=("key", {"B0EAR00001": None}))
 
-    assert list(store.reservations) == ["t1:r1"]
+    assert list(store.reservations) == ["key"]
     assert replay.content == first.content
     assert str(first.content).startswith("[B0EAR00001] 3 reserved at wh-east until ")
     assert first.artifact == {"asins": ["B0EAR00001"]}
@@ -45,6 +45,6 @@ async def test_insufficient_stock_is_an_observation() -> None:
     _, config = _store_and_config()
     call = tool_call("reserve_items", "r1", items=[{"asin": "B0EAR00001", "quantity": 6}])
 
-    message = await run_tool(TOOLS, call, config)
+    message = await run_tool(TOOLS, call, config, approval=("key", {"B0EAR00001": None}))
 
     assert message.content == "ERROR[insufficient_stock]: B0EAR00001: requested 6, available 5"

@@ -60,11 +60,22 @@ async def test_invalid_gated_call_is_answered_with_an_error_instead_of_asking() 
         tool_call("get_cart", "g1"),
     ]
 
-    observations = await request_approval(CART_TOOLS, calls, config)
+    result = await request_approval(CART_TOOLS, calls, config, None)
+    assert result["pending_approval"] is None
 
-    assert [(m.tool_call_id, m.content) for m in observations] == [
+    assert [(m.tool_call_id, m.content) for m in result["scratchpad"]] == [
         (
             "a1",
             "ERROR[invalid_arguments]: items.0.quantity: Input should be less than or equal to 20",
         )
     ]
+
+
+def test_repeated_products_have_one_quantity_limit_and_one_approval_line() -> None:
+    args = _items((EARBUDS.asin, 9), (EARBUDS.asin, 11))
+    assert (
+        describe_action("reserve_items", args, PRODUCTS)
+        == "Reserve: 20 × Voltix Buds Pro ($49.99 each)"
+    )
+    with pytest.raises(ValueError, match="20"):
+        _items((EARBUDS.asin, 9), (EARBUDS.asin, 12))

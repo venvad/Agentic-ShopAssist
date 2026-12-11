@@ -12,6 +12,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from shopassist.agents.approval import ApprovalRequest
 from shopassist.agents.context import RequestContext
 from shopassist.agents.coordinator import PROMPT as COORDINATOR_PROMPT
 from shopassist.agents.coordinator import Coordinator
@@ -70,7 +71,7 @@ def checkpoint_serializer() -> JsonPlusSerializer:
 
     LangGraph only loads the custom types it's told about (and will soon refuse the rest).
     """
-    return JsonPlusSerializer(allowed_msgpack_modules=[TurnContext, WorkerResult])
+    return JsonPlusSerializer(allowed_msgpack_modules=[TurnContext, WorkerResult, ApprovalRequest])
 
 
 def prompt_versions() -> dict[str, str]:

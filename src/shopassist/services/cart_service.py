@@ -1,9 +1,10 @@
 """The shopper's cart. Prices always come from the catalog."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
 
 from shopassist.domain.errors import Conflict, InsufficientStock, NotFound, NotPurchasable
-from shopassist.domain.models import Cart, LineItem
+from shopassist.domain.models import Cart, LineItem, quantities
 from shopassist.domain.ports import CartStore, CatalogReader, InventoryStore
 
 MAX_QUANTITY = 20  # per product, as the cart_items CHECK constraint allows
@@ -18,20 +19,28 @@ class CartService:
     async def get(self, user_id: str) -> Cart:
         return await self._carts.get(user_id)
 
-    async def add(self, user_id: str, items: Sequence[LineItem]) -> Cart:
+    async def add(
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        *,
+        idempotency_key: str | None = None,
+        approved_prices: Mapping[str, Decimal | None] | None = None,
+    ) -> Cart:
         """Add products at their catalog price; a product already in the cart adds to its quantity.
 
         Raises:
             NotFound: an ASIN isn't in the catalog.
             NotPurchasable: a product has no price.
-            Conflict: a product would exceed 20 units in the cart.
+            Conflict: the price, quantity limit or operation key conflicts with this addition.
             InsufficientStock: the cart would hold more units than all warehouses have available.
         """
-        requested: dict[str, int] = {}
-        for item in items:
-            requested[item.asin] = requested.get(item.asin, 0) + item.quantity
+        requested = quantities(items)
         products = await self._catalog.get_many(list(requested))
         in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
+        # Check after reading the cart so a retry sees the receipt for any units just read.
+        if idempotency_key and await self._carts.was_added(user_id, idempotency_key, requested):
+            return await self._carts.get(user_id)
         # The shopper's own reservations are units they hold, so they don't block their cart.
         stock = await self._inventory.get_availability(list(requested), excluding_user=user_id)
         for asin, quantity in requested.items():
@@ -53,8 +62,11 @@ class CartService:
         prices = {
             asin: product.price for asin, product in products.items() if product.price is not None
         }
+        if approved_prices is not None and prices != approved_prices:
+            msg = "Prices changed. Request fresh approval."
+            raise Conflict(msg)
         lines = [LineItem(asin, quantity) for asin, quantity in requested.items()]
-        await self._carts.add(user_id, lines, prices)
+        await self._carts.add(user_id, lines, prices, idempotency_key)
         return await self._carts.get(user_id)
 
     async def remove(self, user_id: str, asin: str, quantity: int | None = None) -> Cart:
