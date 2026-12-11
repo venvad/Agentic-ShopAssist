@@ -12,15 +12,17 @@ flowchart LR
 
     subgraph AWS["AWS (ECS Fargate + RDS)"]
         ALB["ALB"] --> UI["Streamlit UI<br/>Fargate"]
+        ALB -->|"/v1 · /health"| API
         UI -->|"REST + SSE · JWT"| API["FastAPI Backend · Fargate<br/>LangGraph · LiteLLM · BM25"]
         PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · checkpoints")] <--> API
-        CW["CloudWatch<br/>logs · metrics · alarms"] <-.- API
+        CW["CloudWatch<br/>logs · metrics · alarms"] <-.- UI
+        CW <-.- API
     end
 
-    API --> LLMs["OpenAI · Anthropic<br/>LLMs + embeddings"]
+    API --> LLMs["OpenAI: LLMs + embeddings<br/>Anthropic: fallback LLMs"]
     API --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
     API -->|"1 s timeout"| Cohere["Cohere Rerank"]
-    API -.-> LS["LangSmith<br/>traces · feedback"]
+    API -.-> LS["LangSmith (optional)<br/>traces · feedback"]
 ```
 
 ## What's in it
