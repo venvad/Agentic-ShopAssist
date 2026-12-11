@@ -159,8 +159,20 @@ async def test_every_model_failing_ends_with_a_retryable_error_event() -> None:
     assert (error.code, error.retryable) == ("llm_unavailable", True)
 
 
-async def test_an_unexpected_failure_ends_with_an_internal_error_event() -> None:
-    runner, context = _runner(ScriptedChatModel(replies=[ValueError("bug")]))
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ValueError("bug"),
+        openai.BadRequestError(
+            "context overflow",
+            response=httpx.Response(400, request=httpx.Request("POST", "https://llm.invalid")),
+            body=None,
+        ),
+    ],
+    ids=["unexpected", "bad-request"],
+)
+async def test_an_unexpected_failure_ends_with_an_internal_error_event(failure: Exception) -> None:
+    runner, context = _runner(ScriptedChatModel(replies=[failure]))
 
     events = await _collect(runner.run_turn(context, "Any earbuds?"))
 

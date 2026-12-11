@@ -1,17 +1,19 @@
 """Reservations against real Postgres: all-or-nothing, idempotent, and safe under concurrency."""
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 
 from shopassist.domain.errors import Conflict, InsufficientStock
 from shopassist.domain.models import LineItem, Reservation, StockLevel
+from shopassist.domain.ports import InventoryStore
 from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
 from shopassist.ingestion.seed_inventory import WAREHOUSES
-from shopassist.services.inventory_service import InventoryService
-from tests.fakes.ports import make_product
+from shopassist.services.inventory_service import RESERVATION_TTL, InventoryService, allocate
+from tests.fakes.ports import FakeInventoryStore, make_product
 
 EARBUDS = make_product("B0EAR00001", "Voltix Buds Pro", "49.99")
 HEADPHONES = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
@@ -153,3 +155,36 @@ async def test_repeated_asins_in_one_call_reserve_their_combined_quantity(
         ("wh-east", EARBUDS.asin, 3),
         ("wh-west", EARBUDS.asin, 1),
     ]
+
+
+@pytest.mark.parametrize("kind", ["fake", "postgres"])
+async def test_fake_inventory_store_matches_postgres_repository_contract(
+    kind: str, inventory: InventoryService, pool: Pool
+) -> None:
+    """`FakeInventoryStore` enforces the same depletion, `excluding_user`, and replay rules."""
+    store: InventoryStore = (
+        FakeInventoryStore(
+            {EARBUDS.asin: {"wh-east": 3, "wh-west": 2}, HEADPHONES.asin: {"wh-east": 1}}
+        )
+        if kind == "fake"
+        else InventoryRepository(pool)
+    )
+    held = await store.reserve(ALICE, "k1", [LineItem(EARBUDS.asin, 4)], allocate, RESERVATION_TTL)
+    assert _split(held) == [("wh-east", EARBUDS.asin, 3), ("wh-west", EARBUDS.asin, 1)]
+    assert await store.get_availability([EARBUDS.asin]) == {
+        EARBUDS.asin: {"wh-east": 0, "wh-west": 1}
+    }
+    assert await store.get_availability([EARBUDS.asin], excluding_user=ALICE) == {
+        EARBUDS.asin: {"wh-east": 3, "wh-west": 2}
+    }
+    with pytest.raises(InsufficientStock):
+        await store.reserve(ALICE, "k2", [LineItem(EARBUDS.asin, 2)], allocate, RESERVATION_TTL)
+    await store.reserve("user:bob", "k3", [LineItem(EARBUDS.asin, 1)], allocate, RESERVATION_TTL)
+    assert (
+        await store.reserve(ALICE, "k1", [LineItem(EARBUDS.asin, 4)], allocate, RESERVATION_TTL)
+        == held
+    )
+    await store.reserve(
+        ALICE, "expired", [LineItem(HEADPHONES.asin, 1)], allocate, timedelta(seconds=-1)
+    )
+    assert await store.get_availability([HEADPHONES.asin]) == {HEADPHONES.asin: {"wh-east": 1}}

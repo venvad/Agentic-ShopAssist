@@ -66,8 +66,9 @@ def test_thread_state_restores_the_chat_history_and_pending_approval(
             {"action_id": "a1", "tool": "add_to_cart", "args": {}, "description": "Add to cart"}
         ],
     }
+    thread_id = "00000000-0000-0000-0000-000000000001"
     body = {
-        "thread_id": "th1",
+        "thread_id": thread_id,
         "messages": [
             {"role": "user", "text": "Any earbuds?"},
             {"role": "assistant", "text": "The Voltix Buds Pro cost $49.99."},
@@ -80,7 +81,7 @@ def test_thread_state_restores_the_chat_history_and_pending_approval(
     client = httpx.Client(transport=transport, base_url="http://test")
     monkeypatch.setattr("ui.app.api", lambda: client)
 
-    history, restored = thread_state("th1")
+    history, restored = thread_state(thread_id)
 
     assert history == body["messages"]
     assert restored is not None
