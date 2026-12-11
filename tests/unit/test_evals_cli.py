@@ -35,18 +35,19 @@ async def test_generate_seed_requires_openai_key_even_offline() -> None:
 
 @pytest.mark.parametrize(
     "suite",
-    ["routing", "tool_calls", "generation", "routing_benchmark", "turns"],
+    ["routing", "tool_calls", "generation", "routing_benchmark", "turns", "trajectories"],
 )
-def test_model_suites_are_skipped_offline_and_gate_nothing(
+def test_model_only_run_is_skipped_offline_and_cannot_pass(
     suite: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("LLM__FAKE", "true")
     monkeypatch.setattr(cli, "SUMMARY", tmp_path / "summary.md")
     try:
-        assert main(["run", "--suite-filter", suite]) == 0
+        assert main(["run", "--suite-filter", suite]) == 1
     finally:
         structlog.reset_defaults()
 
     out = capsys.readouterr().out
-    assert "**passed**" in out
+    assert "**SKIPPED**" in out
+    assert "**passed**" not in out
     assert out.endswith(f"## {suite}\n\nskipped: it evaluates real models (LLM__FAKE=true)\n")

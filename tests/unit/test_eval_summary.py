@@ -1,5 +1,4 @@
 import argparse
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -9,17 +8,20 @@ from evals.evaluators import generation, retrieval, routing, tool_calls
 from evals.summary import (
     SuiteResult,
     check_gates,
-    format_summary,
     load_minimums,
+    summarize,
     wilson_interval,
 )
 from shopassist.config import Settings
 
 
-def test_only_metrics_this_run_measured_are_gated() -> None:
+def test_only_selected_suites_are_gated() -> None:
     minimums = {"routing.accuracy": 0.9, "tool_calls.tool_accuracy": 0.9}
 
-    [gate] = check_gates({"routing.accuracy": 0.85, "routing.asin_handoff": 0.5}, minimums)
+    result = SuiteResult(
+        "routing", {"routing.accuracy": 0.85, "routing.asin_handoff": 0.5}, "report"
+    )
+    [gate] = check_gates([result], minimums)
 
     assert (gate.metric, gate.passed) == ("routing.accuracy", False)
 
@@ -35,9 +37,9 @@ def test_summary_shows_the_verdict_each_metric_its_experiment_and_the_reports() 
         ),
         SuiteResult("generation", {"generation.faithfulness": 0.9}, "generation report"),
     ]
-    gates = check_gates({"routing.accuracy": 0.85}, {"routing.accuracy": 0.9})
+    summary, success = summarize("smoke", results, {"routing.accuracy": 0.9})
 
-    summary = format_summary("smoke", results, gates)
+    assert not success
 
     assert "**FAILED**: routing.accuracy" in summary
     assert "| routing.accuracy | 0.850 | 0.640-0.948 | 20 | 0.90 | FAIL |" in summary
@@ -70,17 +72,34 @@ def test_thresholds_file_names_metrics_the_suites_produce() -> None:
     assert set(minimums) <= produced
 
 
-def test_a_metric_below_its_minimum_fails_the_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("name", "scores", "expected", "exit_code"),
+    [
+        ("generation", {"generation.correctness": 0.8}, "**passed**", 0),
+        ("generation", {"generation.correctness": 0.5}, "**FAILED**: generation.correctness", 1),
+        ("generation", {"generation.faithfulness": 1.0}, "**UNGRADED**: generation.correctness", 1),
+        ("turns", {}, "**UNGRADED**: turns", 1),
+        ("turns", {"turns.cart.duration_s_median": 3.0}, "**completed** (no gates)", 0),
+    ],
+)
+async def test_cli_verdict_matches_the_saved_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    scores: dict[str, float],
+    expected: str,
+    exit_code: int,
 ) -> None:
-    async def regressed(settings: Settings, name: str, args: argparse.Namespace) -> SuiteResult:
-        return SuiteResult(name, {"routing.accuracy": 0.5}, "report")
+    async def suite(settings: Settings, name: str, args: argparse.Namespace) -> SuiteResult:
+        return SuiteResult(name, scores, "report")
 
-    monkeypatch.setattr(cli, "_run_suite", regressed)
+    monkeypatch.setattr(cli, "_run_suite", suite)
     monkeypatch.setattr(cli, "SUMMARY", tmp_path / "out" / "summary.md")
-    args = argparse.Namespace(suite="smoke", suite_filter=["routing"])
+    args = argparse.Namespace(suite="smoke", suite_filter=[name])
 
-    exit_code = asyncio.run(cli.run(Settings(_env_file=None), args))
+    code = await cli.run(Settings(_env_file=None), args)
 
-    assert exit_code == 1
-    assert "**FAILED**: routing.accuracy" in (tmp_path / "out" / "summary.md").read_text()
+    summary = cli.SUMMARY.read_text()
+    assert code == exit_code
+    assert expected in summary
+    assert "routing.accuracy" not in summary

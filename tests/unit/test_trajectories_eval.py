@@ -2,6 +2,7 @@ import json
 from collections import Counter
 from uuid import uuid4
 
+import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -18,6 +19,7 @@ from evals.evaluators.trajectories import (
     load_rows,
     metric_rows,
     metrics,
+    run_attempt,
     run_row,
     search_query_records,
 )
@@ -110,6 +112,9 @@ async def test_each_run_is_graded_on_its_cart_and_calls_and_the_rubric_judged_on
     assert result.passed_all
     first = result.attempts[0]
     assert first.cart == {EARBUDS.asin: 1}
+    [(request, decision)] = first.approvals
+    assert decision.approved
+    assert request.actions[0].tool == "add_to_cart"
     names = [call.name for call in first.calls]
     assert names.count("Delegate") == 2  # the coordinator's calls are recorded too
     assert {"search_products", "add_to_cart"} <= set(names)
@@ -138,10 +143,36 @@ async def test_a_refused_approval_leaves_the_cart_empty() -> None:
     )
 
     assert result.attempts[0].cart == {}
+    [(request, decision)] = result.attempts[0].approvals
+    assert not decision.approved
+    assert request.actions[0].action_id == "a1"
     assert result.passed_all
     # Refused, the call still counts as one the model made.
     assert "add_to_cart" in [call.name for call in result.attempts[0].calls]
     assert result.rubric_passed is None
+
+
+@pytest.mark.parametrize(
+    "row",
+    [r for r in load_rows(DATASET_FILES["trajectories"]) if not r.approve],
+    ids=lambda r: r.id,
+)
+async def test_denial_needs_a_real_approval_on_each_turn(row: ScenarioRow) -> None:
+    tool = row.expected.required_tools[0]
+    coordinator, workers = [], []
+    for index, message in enumerate(row.messages):
+        coordinator.extend([delegate_reply("cart", message), AIMessage("Nothing changed.")])
+        # In the two-turn case only the first call reaches approval.
+        qty = 21 if index == len(row.messages) - 1 else 1
+        call = tool_call(tool, "a1", items=[{"asin": EARBUDS.asin, "quantity": qty}])
+        workers.extend([tool_call_reply(call), report_reply("failed", "Nothing changed.", [])])
+    shoppers = Shoppers()
+
+    attempt = await run_attempt(
+        _graph(coordinator, workers), shoppers.new_context(), shoppers.read_state, row
+    )
+
+    assert attempt.failures == (f"turn {len(row.messages)}: no denied {tool} approval",)
 
 
 async def _never_called(conversation: str, reply: str, rubric: str) -> bool:

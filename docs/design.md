@@ -214,7 +214,7 @@ uv run shopassist alias --version 2      # atomic alias swap after evaluating a 
 
 ### Running evaluations
 
-Datasets and dataset cards live in [`evals/datasets/`](../evals/datasets/). Every run writes `evals/out/summary.md`, uploads experiments to LangSmith when `LANGSMITH_API_KEY` is set, and exits non-zero if any gate in [`evals/thresholds.yaml`](../evals/thresholds.yaml) fails.
+Datasets and dataset cards live in [`evals/datasets/`](../evals/datasets/). Runs write `evals/out/summary.md` and upload experiments when `LANGSMITH_API_KEY` is set. A skipped suite, missing required score or [failed gate](../evals/thresholds.yaml) returns exit code 1. Use `--suite-filter` to select only the suites you can run.
 
 ```bash
 make evals-smoke                                                 # fast slice across all suites
@@ -224,7 +224,7 @@ uv run python -m evals.cli run --suite-filter tool_calls         # worker first-
 uv run python -m evals.cli run --suite-filter retrieval --collection-version 2
 uv run python -m evals.cli run --suite-filter retrieval_needs    # 37 hand-labeled need-based queries
 uv run python -m evals.cli run --suite-filter turns              # cost & latency benchmark per turn type
-uv run python -m evals.cli run --suite-filter trajectories       # 42 whole conversations x 3 on the full app
+uv run python -m evals.cli run --suite-filter trajectories       # 42 graph scenarios, three runs each
 uv run python -m evals.cli calibrate-judge --sample 50           # draw judge verdicts to label by hand
 ```
 

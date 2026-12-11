@@ -18,17 +18,18 @@ class SuiteResult:
     experiment: str | None = None  # the LangSmith experiment, when results were uploaded
     # How many rows each pass-rate metric averages over, so the summary can give its interval.
     rows: dict[str, int] = field(default_factory=dict)
+    skipped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Gate:
     metric: str
     minimum: float
-    value: float
+    value: float | None
 
     @property
     def passed(self) -> bool:
-        return self.value >= self.minimum
+        return self.value is not None and self.value >= self.minimum
 
 
 def load_minimums(path: Path) -> dict[str, float]:
@@ -36,12 +37,30 @@ def load_minimums(path: Path) -> dict[str, float]:
     return minimums
 
 
-def check_gates(metrics: Mapping[str, float], minimums: Mapping[str, float]) -> list[Gate]:
-    """A gate for each minimum whose metric this run measured; a suite that didn't run (filtered
-    out, or skipped offline) has nothing to gate.
-    """
+def check_gates(results: Sequence[SuiteResult], minimums: Mapping[str, float]) -> list[Gate]:
+    """A missing grade in a selected suite still counts against the run."""
     return [
-        Gate(name, minimum, metrics[name]) for name, minimum in minimums.items() if name in metrics
+        Gate(metric, minimum, result.metrics.get(metric))
+        for result in results
+        if not result.skipped
+        for metric, minimum in minimums.items()
+        if metric.startswith(f"{result.name}.")
+    ]
+
+
+def _issues(results: Sequence[SuiteResult], gates: Sequence[Gate]) -> list[str]:
+    """List every reason the requested evaluation is incomplete or failed."""
+    failed = [g.metric for g in gates if g.value is not None and not g.passed]
+    ungraded = [g.metric for g in gates if g.value is None]
+    skipped = [r.name for r in results if r.skipped]
+    gated_suites = {g.metric.partition(".")[0] for g in gates}
+    ungraded.extend(
+        r.name for r in results if not r.skipped and not r.metrics and r.name not in gated_suites
+    )
+    return [
+        f"**{label}**: {', '.join(names)}"
+        for label, names in (("FAILED", failed), ("UNGRADED", ungraded), ("SKIPPED", skipped))
+        if names
     ]
 
 
@@ -64,17 +83,20 @@ def format_interval(rate: float, rows: int) -> str:
     return f"{low:.3f}-{high:.3f}"
 
 
-def format_summary(size: str, results: Sequence[SuiteResult], gates: Sequence[Gate]) -> str:
-    """Markdown: every metric with its interval and gate, the LangSmith experiments, then each
-    suite's report.
-    """
+def summarize(
+    size: str, results: Sequence[SuiteResult], minimums: Mapping[str, float]
+) -> tuple[str, bool]:
+    """Build the Markdown report and CLI verdict from the same gate results."""
+    gates = check_gates(results, minimums)
     gated = {gate.metric: gate for gate in gates}
-    failed = [gate.metric for gate in gates if not gate.passed]
-    verdict = f"**FAILED**: {', '.join(failed)}" if failed else "**passed**"
+    issues = _issues(results, gates)
+    status = "**passed**" if gates else "**completed** (no gates)"
+    if issues:
+        status = "\n\n".join(issues)
     lines = [
         f"# Eval summary ({size})",
         "",
-        verdict,
+        status,
         "",
         "| metric | value | 95% interval | rows | minimum | result |",
         "|---|---|---|---|---|---|",
@@ -98,4 +120,4 @@ def format_summary(size: str, results: Sequence[SuiteResult], gates: Sequence[Ga
         ]
     for result in results:
         lines += ["", f"## {result.name}", "", result.report]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n", not issues
