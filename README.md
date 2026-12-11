@@ -7,26 +7,24 @@ A shopping assistant over 1,000 Amazon Electronics products and 55,000+ reviews,
 It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions with database migrations, automatic rollback and a live smoke test. All tests run offline with no API keys.
 
 ```mermaid
-flowchart TB
-    Shopper(("Shopper")) -->|"HTTPS"| ALB
+%%{init: {"flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 6}}}%%
+flowchart LR
+    Shopper(("Shopper")) -->|"HTTPS<br/>ALB · ACM"| UI
 
     subgraph AWS["AWS (deployed via GitHub Actions)"]
-        ALB["ALB<br/>TLS via ACM"] --> UI["Streamlit UI<br/>ECS Fargate"]
-        UI -->|"REST + SSE · JWT<br/>Service Connect"| API["FastAPI on ECS Fargate<br/>rate limits · thread leases"]
-        API --> Runner["AgentRunner<br/>60 s timeout · heartbeats"]
-        Runner --> Graph["LangGraph<br/>Coordinator + 2 workers"]
+        UI["Streamlit UI<br/>ECS Fargate"] -->|"REST + SSE<br/>JWT"| API["FastAPI on ECS Fargate<br/>rate limits · thread leases<br/>60 s turn timeout"]
+        API --> Graph["LangGraph<br/>Coordinator + 2 workers"]
         Graph --> Services["Domain Services<br/>catalog · cart · inventory"]
         Graph -.->|"checkpoints"| PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · leases")]
         API --> PG
         Services --> PG
-        API -.->|"JSON logs · EMF metrics"| CW["CloudWatch<br/>logs · metrics · alarms"]
+        API -.->|"logs · metrics"| CW["CloudWatch<br/>alarms"]
     end
 
-    Graph -->|"LiteLLM Router<br/>in-process, with fallback"| LLMs["OpenAI · Anthropic<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
+    Graph -->|"LiteLLM Router<br/>in-process"| LLMs["OpenAI · Anthropic<br/>GPT-6 Sol → Claude Sonnet 5.5<br/>GPT-6 Luna → Claude Haiku 5.5"]
     Services --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
     Services --> Cohere["Cohere Rerank<br/>1 s timeout → RRF fallback"]
-    Runner -.->|"traces"| LS["LangSmith"]
-    API -.->|"feedback"| LS
+    API -.->|"traces · feedback"| LS["LangSmith"]
 ```
 
 ## What's in it
