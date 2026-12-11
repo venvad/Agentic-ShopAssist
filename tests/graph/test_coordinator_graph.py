@@ -356,6 +356,43 @@ async def test_two_gated_calls_share_one_interrupt_with_mixed_decisions() -> Non
     assert observations["a2"] == "User rejected this action. Comment: none"
 
 
+async def test_a_report_sent_with_an_add_waits_for_the_approval_and_the_add() -> None:
+    # The model reports "added" in the same step as the add itself, before anything ran.
+    early = tool_call_reply(
+        tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 2}]),
+        tool_call(
+            "WorkerResult",
+            "r1",
+            status="done",
+            summary="Added 2 Voltix Buds Pro.",
+            references=[EARBUDS.asin],
+        ),
+    )
+    chat = _chat(
+        coordinator=[
+            delegate_reply("cart", f"Add 2 of {EARBUDS.asin}"),
+            AIMessage("Added 2 Voltix Buds Pro."),
+        ],
+        workers=[early, report_reply("done", "Cart: Voltix Buds Pro × 2", [EARBUDS.asin])],
+    )
+
+    await chat.send("Add two Voltix Buds Pro")
+
+    assert [a["action_id"] for a in (await chat.interrupt_value())["actions"]] == ["a1"]
+    assert chat.carts.add_calls == 0
+
+    state = await chat.decide({"a1": {"approved": True}})
+
+    chat.assert_script_used()
+    assert chat.carts.lines["user:alice"] == {EARBUDS.asin: (2, Decimal("49.99"))}
+    added, too_early = chat.workers.sent[1][-2:]
+    assert added.tool_call_id == "a1"
+    assert added.content.startswith(f"[{EARBUDS.asin}] Voltix Buds Pro × 2 @ $49.99")
+    assert too_early.tool_call_id == "r1"
+    assert too_early.content.startswith("ERROR[report_too_early]: WorkerResult was sent")
+    assert state["turn"].worker_results[0].result.summary == "Cart: Voltix Buds Pro × 2"
+
+
 class _SlowEarbudsCart(FakeCartStore):
     """Adding the earbuds takes longer than adding anything else, as one write may."""
 
