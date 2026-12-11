@@ -68,7 +68,7 @@ class EventTranslator:
 
     def __init__(self, turn_id: str) -> None:
         self.turn_id = turn_id
-        self.awaiting_approval = False
+        self.interrupt: Interrupt | None = None
         self._seq = 0
 
     def next_seq(self) -> int:
@@ -102,7 +102,7 @@ class EventTranslator:
         events: list[StreamEvent] = []
         for node, update in data.items():
             if node == "__interrupt__":
-                events.append(self._approval_required(update[0]))
+                self.interrupt = update[0]
             elif node == "coordinator" and (pending := update["turn"].pending):
                 events.append(self._agent_step(pending.agent, "started"))
             elif node.endswith(WORKER_SUFFIX):
@@ -111,8 +111,7 @@ class EventTranslator:
                 events.append(self._agent_step(agent, "finished"))
         return events
 
-    def _approval_required(self, interrupt: Interrupt) -> ApprovalRequired:
-        self.awaiting_approval = True
+    def approval_required(self, interrupt: Interrupt) -> ApprovalRequired:
         request = ApprovalRequest.model_validate(interrupt.value)
         return ApprovalRequired(
             seq=self.next_seq(),
@@ -128,8 +127,8 @@ class EventTranslator:
 class AgentRunner:
     """Streams turns of the chat graph: progress, approval requests and the final answer.
 
-    The graph runs in its own task. The stream waits on its output with a timeout, so it can
-    send heartbeats while the graph is busy; closing the stream cancels the run.
+    Each request, including a resume, has one deadline for the graph and final response reads.
+    A separate task keeps heartbeats flowing and cancellation away from generator yields.
     """
 
     def __init__(
@@ -192,39 +191,39 @@ class AgentRunner:
         yield TurnStarted(seq=events.next_seq(), turn_id=events.turn_id, trace_id=str(trace_id))
         started = time.perf_counter()
         outcome: TurnOutcome = "cancelled"  # unless the stream reaches one of the endings below
-        chunks: asyncio.Queue[Chunk | None] = asyncio.Queue()
-        run = asyncio.create_task(self._run_graph(graph_input, config, chunks))
-        run.add_done_callback(lambda _: chunks.put_nowait(None))  # wakes the loop at the end
+        progress: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
+        deadline = asyncio.timeout(self._turn_timeout_s)
+
+        run = asyncio.create_task(self._execute(graph_input, config, events, progress, deadline))
+        run.add_done_callback(lambda _: progress.put_nowait(None))
         try:
             while True:
                 try:
-                    chunk = await asyncio.wait_for(chunks.get(), HEARTBEAT_S)
+                    event = await asyncio.wait_for(progress.get(), HEARTBEAT_S)
                 except TimeoutError:
-                    yield Heartbeat(seq=events.next_seq(), turn_id=events.turn_id)
+                    # A progress event may already have taken the next sequence number.
+                    if progress.empty() and not run.done():
+                        yield Heartbeat(seq=events.next_seq(), turn_id=events.turn_id)
                     continue
-                if chunk is None:
+                if event is None:
                     break
-                for event in events.translate(chunk):
-                    yield event
-            run.result()  # raises whatever ended the run
-            if events.awaiting_approval:
-                outcome = "approval_required"
-            else:
-                answer = await self._answer(ctx, config, events)
-                outcome = "answered"
-                yield answer
+                yield event
+            final = run.result()
+            outcome = "approval_required" if isinstance(final, ApprovalRequired) else "answered"
+            yield final
         except LLMUnavailableError:
             outcome = "llm_unavailable"
             message = "The assistant's models are unavailable. Please try again."
             yield events.error(outcome, message, retryable=True)
-        except TimeoutError:
-            outcome = "turn_timeout"
-            yield events.error(outcome, "That took too long. Please try again.", retryable=True)
-        # The stream must end with an event the client understands, whatever went wrong.
-        except Exception:
-            log.exception("turn.failed")
-            outcome = "internal"
-            yield events.error(outcome, "Something went wrong.", retryable=False)
+        except Exception as exc:
+            # A dependency can raise TimeoutError before the stream's own deadline.
+            if isinstance(exc, TimeoutError) and deadline.expired():
+                outcome = "turn_timeout"
+                yield events.error(outcome, "That took too long. Please try again.", retryable=True)
+            else:
+                log.exception("turn.failed")
+                outcome = "internal"
+                yield events.error(outcome, "Something went wrong.", retryable=False)
         finally:
             # Stop the graph before the caller releases the lease, so a checkpoint still being
             # written can't land in the next turn. Shielded, because after a client disconnect
@@ -254,28 +253,35 @@ class AgentRunner:
             },
         }
 
-    async def _run_graph(
-        self, graph_input: GraphInput, config: RunnableConfig, chunks: asyncio.Queue[Chunk | None]
-    ) -> None:
-        async with asyncio.timeout(self._turn_timeout_s):
+    async def _execute(
+        self,
+        graph_input: GraphInput,
+        config: RunnableConfig,
+        events: EventTranslator,
+        progress: asyncio.Queue[StreamEvent | None],
+        deadline: asyncio.Timeout,
+    ) -> AnswerCompleted | ApprovalRequired:
+        async with deadline:
             async for chunk in self._graph.astream(
                 graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
             ):
-                chunks.put_nowait(cast("Chunk", chunk))  # the stubs don't know this shape
+                for event in events.translate(cast("Chunk", chunk)):
+                    progress.put_nowait(event)
+            # Only offer an approval once the graph has finished saving its checkpoint.
+            if events.interrupt:
+                return events.approval_required(events.interrupt)
 
-    async def _answer(
-        self, ctx: RequestContext, config: RunnableConfig, events: EventTranslator
-    ) -> AnswerCompleted:
-        turn: TurnContext = (await self._graph.aget_state(config)).values["turn"]
-        products = await ctx.catalog.get_many(turn.references)
-        cart = await ctx.carts.get(ctx.user_id)
-        return AnswerCompleted(
-            seq=events.next_seq(),
-            turn_id=events.turn_id,
-            answer=turn.answer or "",
-            products=[ProductCard.from_product(p) for p in products.values()],
-            cart=CartView.from_cart(cart),
-        )
+            ctx = RequestContext.from_config(config)
+            turn: TurnContext = (await self._graph.aget_state(config)).values["turn"]
+            products = await ctx.catalog.get_many(turn.references)
+            cart = await ctx.carts.get(ctx.user_id)
+            return AnswerCompleted(
+                seq=events.next_seq(),
+                turn_id=events.turn_id,
+                answer=turn.answer or "",
+                products=[ProductCard.from_product(p) for p in products.values()],
+                cart=CartView.from_cart(cart),
+            )
 
 
 def _pending_approval(state: StateSnapshot) -> PendingApproval | None:

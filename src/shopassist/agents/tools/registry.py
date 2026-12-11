@@ -5,16 +5,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TypedDict
 
-import structlog
 from langchain_core.messages import ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from shopassist.domain.errors import DomainError
+from shopassist.domain.errors import Conflict, InsufficientStock, NotFound, NotPurchasable
 from shopassist.domain.models import LineItem, quantities
-
-log = structlog.get_logger()
 
 
 class ToolArtifact(TypedDict):
@@ -72,11 +69,7 @@ async def run_tool(
     *,
     approval: Approval | None = None,
 ) -> ToolMessage:
-    """Run one tool call and return its observation.
-
-    Failures become `ERROR[<code>]: <message>` observations instead of exceptions, so the model
-    can correct itself (for example after bad arguments) and the turn carries on.
-    """
+    """Return recoverable errors to the model. Unexpected failures end the stream."""
     tool_def = tools.get(call["name"])
     if tool_def is None:
         return tool_error(call, "unknown_tool", f"there is no tool named {call['name']!r}")
@@ -91,12 +84,8 @@ async def run_tool(
         message: ToolMessage = await tool_def.tool.ainvoke(call, config)
     except ValidationError as exc:
         return tool_error(call, "invalid_arguments", describe_validation_error(exc))
-    except DomainError as exc:
+    except (Conflict, InsufficientStock, NotFound, NotPurchasable) as exc:
         return tool_error(call, exc.code, str(exc))
-    # Any other failure must reach the model as an observation, not end the turn.
-    except Exception:
-        log.exception("tool.failed", tool=call["name"])
-        return tool_error(call, "internal", "tool failed")
     return message
 
 

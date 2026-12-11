@@ -65,9 +65,11 @@ flowchart TB
 
 | Agent | Role | Tools | Approval gate | Limits | Models |
 |---|---|---|---|---|---|
-| `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens, 60 s | GPT-6 Sol (low) → Claude Sonnet 5.5 |
+| `coordinator` | Routes tasks, chains multi-step requests, writes final reply | `Delegate` | — | 6 steps, 40k tokens | GPT-6 Sol (low) → Claude Sonnet 5.5 |
 | `qna` | Searches catalog specs and reviews, checks warehouse stock | `search_products`, `search_reviews`, `get_product_details`, `check_availability` | — | 5 steps, max 3 product searches | GPT-6 Luna (med) → Claude Haiku 5.5 |
 | `cart` | Reads and updates the shopper's cart, places 30-min stock holds | `get_cart`, `add_to_cart`, `remove_from_cart`, `reserve_items` | `add_to_cart`, `reserve_items` | 4 steps | GPT-6 Luna (med) → Claude Haiku 5.5 |
+
+The graph and final response reads share a 60-second budget per streamed request. Each approval resume gets a fresh budget.
 
 ### Key state mechanics
 

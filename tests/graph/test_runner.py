@@ -1,7 +1,9 @@
 """The runner streams a turn of the real graph as client events, with scripted models."""
 
+import asyncio
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -28,6 +30,7 @@ from shopassist.agents.events import (
 from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_versions
 from shopassist.agents.runner import AgentRunner
 from shopassist.config import AgentSettings
+from shopassist.domain.models import Cart
 from shopassist.llm.gateway import LLMGateway
 from shopassist.observability.logging import configure_logging
 from tests.fakes.context import fake_context
@@ -190,6 +193,82 @@ async def test_a_turn_past_its_deadline_ends_with_a_timeout_error() -> None:
     error = events[-1]
     assert isinstance(error, ErrorEvent)
     assert (error.code, error.retryable) == ("turn_timeout", True)
+
+
+async def test_deadline_and_heartbeats_cover_final_cart_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(runner_module, "HEARTBEAT_S", 0.01)
+    runner, context = _runner(ScriptedChatModel(replies=[AIMessage("Hello!")]), timeout_s=0.2)
+    read_started = asyncio.Event()
+
+    async def slow_cart(user_id: str) -> Cart:
+        read_started.set()
+        await asyncio.sleep(0.5)
+        return Cart(())
+
+    monkeypatch.setattr(context.carts, "get", slow_cart)
+    events = [e async for e in runner.run_turn(context, "Hi") if read_started.is_set()]
+
+    assert isinstance(events[-1], ErrorEvent)
+    assert (events[-1].code, events[-1].retryable) == ("turn_timeout", True)
+    assert isinstance(events[0], Heartbeat)
+    assert _turn_metrics(capsys)["turn.outcome"]["outcome"] == "turn_timeout"
+
+
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("search unavailable"), TimeoutError("db timeout")]
+)
+async def test_unexpected_search_failure_ends_the_stream_and_records_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: Exception
+) -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("qna", "Find earbuds"), AIMessage("No matches.")]
+    )
+    workers = [
+        tool_call_reply(tool_call("search_products", "s1", query="earbuds")),
+        report_reply("failed", "Search failed.", []),
+    ]
+    runner, context = _runner(coordinator, workers)
+    monkeypatch.setattr(context.catalog, "search_products", AsyncMock(side_effect=failure))
+
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert _kinds(events) == ["turn.started", "agent.step", "tool.call", "error"]
+    error = events[-1]
+    assert isinstance(error, ErrorEvent)
+    assert (error.code, error.retryable) == ("internal", False)
+    assert str(failure) not in error.message
+    assert _turn_metrics(capsys)["turn.outcome"]["outcome"] == "internal"
+
+
+async def test_failed_search_cancels_other_reads_before_the_stream_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner, context = _runner(
+        ScriptedChatModel(replies=[delegate_reply("qna", "Find earbuds")]),
+        [tool_call_reply(*(tool_call("search_products", q, query=q) for q in ("slow", "fail")))],
+    )
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def search(query: str, *args: Any) -> None:
+        if query == "fail":
+            await started.wait()
+            msg = "search failed"
+            raise RuntimeError(msg)
+        started.set()
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(context.catalog, "search_products", search)
+    events = await _collect(runner.run_turn(context, "Any earbuds?"))
+
+    assert isinstance(events[-1], ErrorEvent)
+    assert cancelled.is_set()
 
 
 async def test_heartbeats_are_sent_while_the_graph_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
