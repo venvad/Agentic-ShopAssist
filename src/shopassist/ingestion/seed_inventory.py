@@ -27,5 +27,11 @@ def stock_levels(asins: Iterable[str]) -> list[StockLevel]:
 
 
 async def seed_inventory(catalog: CatalogRepository, inventory: InventoryRepository) -> int:
-    """Seed stock for every product in the catalog; returns stock rows inserted."""
-    return await inventory.seed(WAREHOUSES, stock_levels(await catalog.list_asins()))
+    """Seed stock for every priced product in the catalog; returns stock rows inserted.
+
+    Unpriced listings can't be bought, so leaving them unstocked stops a shopper from seeing
+    available units or holding stock for an item the cart refuses.
+    """
+    products = await catalog.get_many(await catalog.list_asins())
+    priced = [asin for asin, product in products.items() if product.price is not None]
+    return await inventory.seed(WAREHOUSES, stock_levels(priced))

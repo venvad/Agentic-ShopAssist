@@ -48,7 +48,7 @@ async def test_seed_flow_ingests_seeds_and_switches_aliases(
     assert report["points"] == {"products_v1": 30, "reviews_v1": 153}
 
     code, report, _ = await _cli(capsys, "seed-inventory")
-    assert (code, report) == (0, {"warehouses": 3, "stock_rows_inserted": 90})
+    assert (code, report) == (0, {"warehouses": 3, "stock_rows_inserted": 81})
 
     code, report, _ = await _cli(capsys, "alias", "--version", "1")
     assert report == {"aliases": {"products": "products_v1", "reviews": "reviews_v1"}}

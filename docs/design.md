@@ -97,7 +97,7 @@ flowchart LR
 - **Filters pushed inside `Prefetch`:** Filtering `price <= max_price` inside each prefetch stage means budget queries still return matches even when the unfiltered top 20 are all above the price cap.
 - **Review search:** `search_reviews` runs the same two prefetches, filtered to the given ASINs, and returns the fused order. It skips the Postgres fetch and the rerank, because the reviews are already scoped to a few products.
 - **Where product details come from:** Qdrant stores int8-quantized dense vectors (originals kept on disk for rescoring, ~4× less RAM) and minimal filter payloads. Titles, prices, images, and descriptions are hydrated in one Postgres query.
-- **Reindexing:** `shopassist ingest --version N` validates rows with strict Pydantic schemas (rejecting bad types, `price <= 0`, NaN/Infinity; keeping unpriced items searchable but non-purchasable), caps reviews at 200 per product (most helpful first), and writes to versioned collections (`products_v{N}`, `reviews_v{N}`). After retrieval evals pass against `v{N}`, `shopassist alias --version N` atomically moves both aliases in a single request.
+- **Reindexing:** `shopassist ingest --version N` validates rows with strict Pydantic schemas (rejecting bad types, `price <= 0`, NaN/Infinity; keeping unpriced items searchable but non-purchasable and unstocked), caps reviews at 200 per product (most helpful first), and writes to versioned collections (`products_v{N}`, `reviews_v{N}`). After retrieval evals pass against `v{N}`, `shopassist alias --version N` atomically moves both aliases in a single request.
 
 ## Safety, concurrency, and reliability
 

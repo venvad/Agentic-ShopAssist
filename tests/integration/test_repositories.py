@@ -76,6 +76,17 @@ async def test_seed_inventory_is_deterministic_and_idempotent(pool: Pool) -> Non
     assert all(row["on_hand"] == on_hand(row["asin"], row["warehouse_id"]) for row in rows)
 
 
+async def test_seed_inventory_skips_unpriced_products(pool: Pool) -> None:
+    catalog = CatalogRepository(pool)
+    inventory = InventoryRepository(pool)
+    await catalog.upsert_many([_product("B0PRICED01"), _product("B0NOPRICE1", price=None)])
+
+    assert await seed_inventory(catalog, inventory) == len(WAREHOUSES)
+    assert await inventory.get_availability(["B0PRICED01", "B0NOPRICE1"]) == {
+        "B0PRICED01": {w.id: on_hand("B0PRICED01", w.id) for w in WAREHOUSES}
+    }
+
+
 async def test_reseeding_keeps_existing_stock(pool: Pool) -> None:
     catalog = CatalogRepository(pool)
     inventory = InventoryRepository(pool)
