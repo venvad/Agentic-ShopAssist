@@ -16,7 +16,6 @@ and which of its factual claims the search results support (faithfulness).
 import statistics
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -67,12 +66,6 @@ class RowResult:
         return sum(claim.supported for claim in self.claims) / len(self.claims)
 
 
-def load_rows(path: Path, limit: int | None = None) -> list[GenerationRow]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [GenerationRow.model_validate_json(line) for line in lines if line.strip()]
-    return rows[:limit]
-
-
 def shown_label(product: Product) -> str:
     """`title ($price)`, the way the app lists a product it has shown."""
     price = f"${product.price:.2f}" if product.price is not None else "price unavailable"
@@ -81,7 +74,7 @@ def shown_label(product: Product) -> str:
 
 async def run_row(
     graph: ParentGraph,
-    new_context: Callable[[], RequestContext],
+    context: RequestContext,
     check_claims: ClaimsCheck,
     check_rubric: RubricCheck,
     row: GenerationRow,
@@ -90,7 +83,6 @@ async def run_row(
     check the answer against the row's rubric and the turn's raw search results (never the
     workers' summaries).
     """
-    context = new_context()
     products = await context.catalog.get_many(row.context_asins)
     labels = {asin: shown_label(products[asin]) for asin in row.context_asins}
     shown = "\n".join(f"{i}. {label}" for i, label in enumerate(labels.values(), 1))

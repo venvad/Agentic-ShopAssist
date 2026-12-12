@@ -14,7 +14,7 @@
   - A request too vague to act on ("add a charger") must not add anything.
   - `max_searches` is 2 for a named product (one search, plus one retry) and 3 (the qna cap) for product questions.
 - **Changed after the first run** (2026-12-09): the `reserve-too-many` rubric said "because there isn't enough stock", but the app caps a reservation at 20 units per item and said so, which is a correct reply; the rubric now accepts either reason. No other row was changed then.
-- **Stock between runs:** each run's reservations are released once its state is read. Before that fix, holds from earlier runs (they last until they expire) used up the battery pack's 20 units, and a later run's reservation correctly failed.
+- **Isolation.** Use a dedicated evaluation database. Each attempt gets a unique shopper. After grading its cart and active holds, the evaluator deletes that shopper's reservations and cart, including on errors. Concurrent attempts can still compete for stock.
 - **Checks** cover final state, requested tools, approval requests and decisions. All three runs must pass for the scenario to count toward pass^3. The judge scores the first run’s final reply separately.
 - **Contents:** only conversations, labels and product IDs; brand and model names appear the way a shopper would type them. No product or review text is copied.
 - **Outputs:** every `search_products` query the agent writes goes to `evals/out/search_queries.jsonl` (git-ignored), with its scenario and run, for a later retrieval set built from the agent's own queries (`docs/backlog.md`).

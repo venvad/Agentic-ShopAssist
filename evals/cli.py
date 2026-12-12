@@ -16,18 +16,18 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langsmith import Client
-from openai import AsyncOpenAI
-from pydantic import BaseModel, SecretStr
+from pydantic import SecretStr
 
-from evals import calibration
+from evals.calibration import JUDGE_VERDICTS, CalibrationInputError, calibrate_judge
+from evals.datasets import DATASET_FILES, SEED_ROWS, SMOKE_ROWS, SUITES, generate_seed, load_rows
 from evals.evaluators import generation, routing, tool_calls, trajectories, turns
 from evals.evaluators.retrieval import (
     TOP_K,
@@ -38,26 +38,18 @@ from evals.evaluators.retrieval import (
     evaluate,
     format_table,
     latency_summary,
-    load_rows,
 )
 from evals.experiments import Experiment, run_rows
 from evals.judge import create_judge
-from evals.seed import document_frequency, draft_retrieval_rows
-from evals.seed_questions import (
-    draft_questions,
-    leaf_categories,
-    openai_question_writer,
-    plan_seeds,
-)
 from evals.summary import SuiteResult, load_minimums, summarize
 from shopassist.agents.context import RequestContext
-from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_versions
+from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer, prompt_versions
 from shopassist.agents.specs import SPECS
 from shopassist.agents.worker import build_worker
+from shopassist.api.deps import AppDeps
 from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
-from shopassist.ingestion.loaders import load_reviews
 from shopassist.llm.gateway import ChatModels, create_gateway, prepare_litellm_import
 from shopassist.main import build_dependencies, search_providers
 from shopassist.observability.logging import configure_logging
@@ -66,45 +58,9 @@ from shopassist.retrieval.rerank import RERANK_MODEL, NoopReranker
 from shopassist.services.catalog_service import CatalogService
 
 EVALS = Path(__file__).parent
-DATASETS = EVALS / "datasets"
 THRESHOLDS = EVALS / "thresholds.yaml"
 SUMMARY = EVALS / "out" / "summary.md"
 SEARCH_QUERIES = EVALS / "out" / "search_queries.jsonl"  # the trajectories' searches
-# Every judge verdict of the last generation run, and a person's labels for a sample of them.
-JUDGE_VERDICTS = EVALS / "out" / "judge_verdicts.jsonl"
-JUDGE_LABELS = EVALS / "out" / "judge_labels.jsonl"
-# The sampled verdicts, kept apart: a later generation run rewrites JUDGE_VERDICTS.
-JUDGE_KEY = EVALS / "out" / "judge_key.jsonl"
-SUITES = ("retrieval", "routing", "tool_calls", "generation")
-DATASET_FILES = {
-    "retrieval": DATASETS / "retrieval.jsonl",
-    "routing": DATASETS / "routing.jsonl",
-    "tool_calls": DATASETS / "tool_calls.jsonl",
-    "generation": DATASETS / "generation.jsonl",
-    # Not in SUITES: these run only when named with --suite-filter. A default run never scores
-    # the spent benchmark (docs/decisions.md), `retrieval_needs` is a small
-    # hand-labelled set with no gate, `turns` measures cost and latency rather than quality,
-    # and `trajectories` runs every scenario three times on the full app, too slow and costly
-    # for every run.
-    "routing_benchmark": DATASETS / "routing_benchmark.jsonl",
-    "retrieval_needs": DATASETS / "retrieval_needs.jsonl",
-    "turns": DATASETS / "turns.jsonl",
-    "trajectories": DATASETS / "trajectories.jsonl",
-}
-# The smoke suite runs the first N rows of each dataset (None: every row).
-SMOKE_ROWS: dict[str, int | None] = {
-    "retrieval": 50,
-    "routing": None,  # the adversarial rows come last, and smoke must score them
-    "tool_calls": 60,
-    "generation": 30,
-    "routing_benchmark": None,
-    "retrieval_needs": None,
-    "turns": None,
-    "trajectories": None,
-}
-SEED_ROWS = {"retrieval": 150, "generation": 100}
-EVAL_USER = "user:evals"  # the generation suite's turns run as this user, on new threads
-OPENAI_RETRIES = 3
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -171,39 +127,6 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-class CalibrationInputError(Exception):
-    """The verdicts or labels `calibrate-judge` needs are missing or incomplete."""
-
-
-def calibrate_judge(sample: int | None) -> str:
-    """Write a labeling sample, or compare a finished one with the judge's verdicts."""
-    if sample is not None:
-        if not JUDGE_VERDICTS.exists():
-            msg = f"no {JUDGE_VERDICTS}: run --suite-filter generation first"
-            raise CalibrationInputError(msg)
-        if JUDGE_LABELS.exists():
-            msg = f"{JUDGE_LABELS} exists; move it away to draw a new sample"
-            raise CalibrationInputError(msg)
-        records = _read_jsonl(JUDGE_VERDICTS)
-        items = calibration.sample_items(records, sample)
-        sampled = {item["id"] for item in items}
-        key = [r for r in records if r["id"] in sampled]
-        JUDGE_KEY.write_text("".join(json.dumps(r) + "\n" for r in key), encoding="utf-8")
-        JUDGE_LABELS.write_text("".join(json.dumps(i) + "\n" for i in items), encoding="utf-8")
-        return f"wrote {len(items)} items to {JUDGE_LABELS}: set each `human` to true or false"
-    if not JUDGE_LABELS.exists() or not JUDGE_KEY.exists():
-        msg = f"no {JUDGE_LABELS}: draw a sample with --sample N and label it first"
-        raise CalibrationInputError(msg)
-    try:
-        return calibration.format_report(_read_jsonl(JUDGE_KEY), _read_jsonl(JUDGE_LABELS))
-    except ValueError as exc:
-        raise CalibrationInputError(str(exc)) from exc
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
-
-
 def _parse_positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -216,8 +139,10 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
     limit = SMOKE_ROWS[name] if args.suite == "smoke" else None
     path = DATASET_FILES[name]
     if name.startswith("retrieval"):
-        rows = load_rows(path, limit)
-        modes, report = await run_retrieval(settings, rows, args.collection_version)
+        rows = load_rows(RetrievalRow, path, limit)
+        modes, report = await run_retrieval(
+            settings, rows, args.collection_version, needs=name == "retrieval_needs"
+        )
         metrics = {
             f"{name}.{mode}.{k}": v for mode, values in modes.items() for k, v in values.items()
         }
@@ -227,15 +152,23 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
             name, {}, "skipped: it evaluates real models (LLM__FAKE=true)", skipped=True
         )
     experiment = _experiment(settings, name, args.suite)
-    if name.startswith("routing"):
-        return await run_routing(settings, name, routing.load_rows(path, limit), experiment)
-    if name.startswith("tool_calls"):
-        return await run_tool_calls(settings, name, tool_calls.load_rows(path, limit), experiment)
+    if name == "routing":
+        return await run_routing(
+            settings, name, load_rows(routing.RoutingRow, path, limit), experiment
+        )
+    if name == "tool_calls":
+        return await run_tool_calls(
+            settings, name, load_rows(tool_calls.ToolCallRow, path, limit), experiment
+        )
     if name == "turns":
-        return await run_turns(settings, turns.load_rows(path, limit), experiment)
+        return await run_turns(settings, load_rows(turns.TurnRow, path, limit), experiment)
     if name == "trajectories":
-        return await run_trajectories(settings, trajectories.load_rows(path, limit), experiment)
-    return await run_generation(settings, generation.load_rows(path, limit), experiment)
+        return await run_trajectories(
+            settings, load_rows(trajectories.ScenarioRow, path, limit), experiment
+        )
+    return await run_generation(
+        settings, load_rows(generation.GenerationRow, path, limit), experiment
+    )
 
 
 def _experiment(settings: Settings, suite: str, size: str) -> Experiment | None:
@@ -294,26 +227,47 @@ async def run_tool_calls(
     )
 
 
+@asynccontextmanager
+async def _evaluation(
+    settings: Settings,
+) -> AsyncIterator[tuple[ParentGraph, AppDeps, db.Pool, TimedReranker]]:
+    async with (
+        db.create_pool(settings.db) as pool,
+        qdrant.create_client(settings.qdrant) as client,
+        search_providers(settings) as (embedder, sparse, reranker),
+    ):
+        timed = TimedReranker(reranker)
+        graph = build_graph(
+            _gateway(settings), settings.agent, InMemorySaver(serde=checkpoint_serializer())
+        )
+        deps = build_dependencies(settings, pool, client, (embedder, sparse, timed), graph)
+        yield graph, deps, pool, timed
+
+
+@asynccontextmanager
+async def _shopper(pool: db.Pool, deps: AppDeps) -> AsyncIterator[RequestContext]:
+    """Remove only this attempt's writes, including after a model or judge failure."""
+    user = f"eval:{uuid4()}"
+    try:
+        yield deps.request_context(user, uuid4())
+    finally:
+        async with pool.connection() as conn:
+            await conn.execute("DELETE FROM inventory.reservations WHERE user_id = %s", (user,))
+            await conn.execute("DELETE FROM commerce.carts WHERE user_id = %s", (user,))
+
+
 async def run_generation(
     settings: Settings, rows: Sequence[generation.GenerationRow], experiment: Experiment | None
 ) -> SuiteResult:
-    """Answer each question with the whole production app (graph, services, search) on the
-    eval environment's data, and have the judge check each answer.
-    """
     judge = create_judge(settings)
-    async with (
-        db.create_pool(settings.db) as pool,
-        qdrant.create_client(settings.qdrant) as qdrant_client,
-        search_providers(settings) as providers,
-    ):
-        checkpointer = InMemorySaver(serde=checkpoint_serializer())
-        graph = build_graph(_gateway(settings), settings.agent, checkpointer)
-        deps = build_dependencies(settings, pool, qdrant_client, providers, graph)
+    async with _evaluation(settings) as (graph, deps, pool, _):
 
-        def new_context() -> RequestContext:
-            return deps.request_context(EVAL_USER, uuid4())
+        async def run_row(row: generation.GenerationRow) -> generation.RowResult:
+            async with _shopper(pool, deps) as context:
+                return await generation.run_row(
+                    graph, context, judge.claims, judge.meets_rubric, row
+                )
 
-        run_row = partial(generation.run_row, graph, new_context, judge.claims, judge.meets_rubric)
         results, experiment_name = await run_rows(rows, run_row, generation.scores, experiment)
     records = generation.verdict_records(results)
     JUDGE_VERDICTS.parent.mkdir(exist_ok=True)
@@ -332,24 +286,14 @@ async def run_generation(
 async def run_turns(
     settings: Settings, rows: Sequence[turns.TurnRow], experiment: Experiment | None
 ) -> SuiteResult:
-    """Measure each row's last turn with the whole production app on the eval environment's
-    data, one row at a time, so turn times don't include waiting on other rows.
-    """
-    async with (
-        db.create_pool(settings.db) as pool,
-        qdrant.create_client(settings.qdrant) as qdrant_client,
-        search_providers(settings) as (embedder, sparse, reranker),
-    ):
-        timed = TimedReranker(reranker)
-        checkpointer = InMemorySaver(serde=checkpoint_serializer())
-        graph = build_graph(_gateway(settings), settings.agent, checkpointer)
-        deps = build_dependencies(settings, pool, qdrant_client, (embedder, sparse, timed), graph)
+    """Run rows serially so the timing and reranker counters cover one shopper."""
+    price = _rerank_usd_per_call()
+    async with _evaluation(settings) as (graph, deps, pool, timed):
 
-        def new_context() -> RequestContext:
-            # A new shopper per row, so every cart starts empty.
-            return deps.request_context(f"user:turns-{uuid4().hex[:12]}", uuid4())
+        async def run_row(row: turns.TurnRow) -> turns.TurnCost:
+            async with _shopper(pool, deps) as context:
+                return await turns.run_row(graph, context, timed, price, row)
 
-        run_row = partial(turns.run_row, graph, new_context, timed, _rerank_usd_per_call())
         results, experiment_name = await run_rows(
             rows, run_row, turns.scores, experiment, max_concurrency=1
         )
@@ -360,36 +304,23 @@ async def run_turns(
 async def run_trajectories(
     settings: Settings, rows: Sequence[trajectories.ScenarioRow], experiment: Experiment | None
 ) -> SuiteResult:
-    """Run each scenario on the whole production app, three times, and grade the cart and
-    reservations it leaves in Postgres; writes every product search to `SEARCH_QUERIES`.
-    """
+    """Grade full conversations through the graph, including actual cart and stock writes."""
     judge = create_judge(settings)
-    async with (
-        db.create_pool(settings.db) as pool,
-        qdrant.create_client(settings.qdrant) as qdrant_client,
-        search_providers(settings) as providers,
-    ):
-        checkpointer = InMemorySaver(serde=checkpoint_serializer())
-        graph = build_graph(_gateway(settings), settings.agent, checkpointer)
-        deps = build_dependencies(settings, pool, qdrant_client, providers, graph)
+    async with _evaluation(settings) as (graph, deps, pool, _):
 
-        def new_context() -> RequestContext:
-            # A new shopper per run, so every cart starts empty and holds no reservations.
-            return deps.request_context(f"user:trajectory-{uuid4().hex[:12]}", uuid4())
-
-        async def read_and_release(user_id: str) -> trajectories.FinalState:
-            """The run's final state; then its holds are released, or the stock they take
-            would make a later run's reservation fail (they last until they expire).
-            """
+        async def read_state(user_id: str) -> trajectories.FinalState:
             cart = await deps.carts.get(user_id)
             async with pool.connection() as conn, conn.cursor() as cur:
                 await cur.execute(_ACTIVE_RESERVATIONS, (user_id,))
                 held = {row["asin"]: int(row["quantity"]) for row in await cur.fetchall()}
-                await cur.execute(_RELEASE_RESERVATIONS, (user_id,))
             return trajectories.FinalState({i.asin: i.quantity for i in cart.items}, held)
 
         run_row = partial(
-            trajectories.run_row, graph, new_context, read_and_release, judge.meets_rubric
+            trajectories.run_row,
+            graph,
+            partial(_shopper, pool, deps),
+            read_state,
+            judge.meets_rubric,
         )
         results, experiment_name = await run_rows(rows, run_row, trajectories.scores, experiment)
     records = trajectories.search_query_records(results)
@@ -409,9 +340,6 @@ async def run_trajectories(
 _ACTIVE_RESERVATIONS = """
 SELECT asin, SUM(quantity) AS quantity FROM inventory.reservations
 WHERE user_id = %s AND status = 'active' AND expires_at > now() GROUP BY asin
-"""
-_RELEASE_RESERVATIONS = """
-UPDATE inventory.reservations SET status = 'released' WHERE user_id = %s AND status = 'active'
 """
 
 
@@ -444,7 +372,11 @@ def _suite_result(
 
 
 async def run_retrieval(
-    settings: Settings, rows: Sequence[RetrievalRow], collection_version: int | None
+    settings: Settings,
+    rows: Sequence[RetrievalRow],
+    collection_version: int | None,
+    *,
+    needs: bool = False,
 ) -> tuple[dict[str, dict[str, float]], str]:
     """Score `dense`, `hybrid` and `hybrid_rerank`, and report the reranker's latency."""
     products = settings.qdrant.products_alias
@@ -467,54 +399,15 @@ async def run_retrieval(
             "hybrid": _product_search(CatalogService(retriever, catalog, NoopReranker())),
             "hybrid_rerank": _product_search(CatalogService(retriever, catalog, timed)),
         }
-        results = {mode: await evaluate(rows, search) for mode, search in modes.items()}
+        results = {
+            mode: await evaluate(rows, search, needs=needs) for mode, search in modes.items()
+        }
     latency = latency_summary(timed.latencies_ms)
     report = (
         f"collection: {products}\n\n{format_table(results)}\n\n"
         f"rerank latency ms: {json.dumps({k: round(v) for k, v in latency.items()})}"
     )
     return results, report
-
-
-async def generate_seed(settings: Settings, kind: str, rows: int | None) -> str:
-    """Draft `kind`'s dataset from the catalog and overwrite its JSONL file."""
-    # There's no offline seed model, so `LLM__FAKE=true` doesn't waive the key. Without one,
-    # the SDK would read OPENAI_API_KEY from the environment itself, bypassing `Settings`.
-    api_key = _secret_value(settings.openai_api_key)
-    if not api_key:
-        msg = "generate-seed calls the real seed model: set OPENAI_API_KEY"
-        raise MissingAPIKeyError(msg)
-    count = rows or SEED_ROWS[kind]
-    dropped = 0
-    async with (
-        AsyncOpenAI(api_key=api_key, max_retries=OPENAI_RETRIES) as client,
-        db.create_pool(settings.db) as pool,
-    ):
-        catalog, model = CatalogRepository(pool), settings.evals.seed_model
-        drafted: Sequence[BaseModel]
-        if kind == "retrieval":
-            drafted, dropped = await draft_retrieval_rows(catalog, client, model, count)
-        else:
-            drafted, dropped = await _draft_generation_rows(settings, catalog, client, count)
-    path = DATASET_FILES[kind]
-    path.write_text("".join(row.model_dump_json() + "\n" for row in drafted), encoding="utf-8")
-    # `dropped`: rows whose every draft failed its checks (evals/seed.py and seed_questions.py).
-    return json.dumps({"rows": len(drafted), "dropped": dropped, "path": str(path)})
-
-
-async def _draft_generation_rows(
-    settings: Settings, catalog: CatalogRepository, client: AsyncOpenAI, count: int
-) -> tuple[list[generation.GenerationRow], int]:
-    """The answer-quality questions, from the catalog and the same reviews the index holds."""
-    products = await catalog.get_many(await catalog.list_asins())
-    reviews = load_reviews(
-        Path(settings.data.reviews_path), settings.ingest.max_reviews_per_product
-    ).by_product
-    seeds = plan_seeds(products, reviews, leaf_categories(Path(settings.data.products_path)), count)
-    write = openai_question_writer(client, settings.evals.seed_model)
-    drafts = await draft_questions(seeds, write, document_frequency(products.values()))
-    rows = [row for row in drafts if row is not None]
-    return rows, len(drafts) - len(rows)
 
 
 def _product_search(service: CatalogService) -> SearchFn:

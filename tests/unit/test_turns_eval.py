@@ -7,9 +7,9 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langgraph.checkpoint.memory import InMemorySaver
 
-from evals.cli import DATASET_FILES
+from evals.datasets import DATASET_FILES, load_rows
 from evals.evaluators.retrieval import TimedReranker
-from evals.evaluators.turns import TurnCost, TurnRow, format_report, load_rows, metrics, run_row
+from evals.evaluators.turns import TurnCost, TurnRow, format_report, metrics, run_row
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
 from shopassist.config import AgentSettings
@@ -75,7 +75,7 @@ async def test_only_the_last_message_is_measured_and_its_approval_is_granted() -
         return fake_context(index, catalog, carts, thread_id=str(uuid4()), reranker=reranker)
 
     row = TurnRow(kind="add_after_search", messages=["Any earbuds?", "Add the first one."])
-    result = await run_row(graph, new_context, reranker, RERANK_USD, row)
+    result = await run_row(graph, new_context(), reranker, RERANK_USD, row)
 
     assert carts.lines["user:alice"] == {EARBUDS.asin: (1, Decimal("49.99"))}
     # Two coordinator and two worker calls; the approval resumed the worker without a new call.
@@ -99,7 +99,7 @@ async def test_a_search_in_the_measured_turn_adds_its_rerank_cost() -> None:
         return fake_context(index, catalog, thread_id=str(uuid4()), reranker=reranker)
 
     row = TurnRow(kind="product_question", messages=["Any earbuds?"])
-    result = await run_row(graph, new_context, reranker, RERANK_USD, row)
+    result = await run_row(graph, new_context(), reranker, RERANK_USD, row)
 
     # Replies without a LiteLLM cost (as offline) count as calls that cost nothing.
     assert (result.llm_calls, result.llm_usd) == (4, 0.0)
@@ -135,7 +135,7 @@ def test_metrics_and_report_are_per_kind_of_turn() -> None:
 
 
 def test_dataset_covers_every_kind_with_at_least_two_rows() -> None:
-    rows = load_rows(DATASET_FILES["turns"])
+    rows = load_rows(TurnRow, DATASET_FILES["turns"])
 
     kinds = Counter(row.kind for row in rows)
     assert min(kinds.values()) >= 2

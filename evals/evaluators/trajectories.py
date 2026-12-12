@@ -11,8 +11,8 @@ a judge's verdict isn't deterministic, so it stays out of pass^k.
 
 import statistics
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -118,22 +118,19 @@ class ToolCallRecorder(AsyncCallbackHandler):
                 self.calls += [ToolCall(c["name"], c["args"]) for c in message.tool_calls]
 
 
-def load_rows(path: Path, limit: int | None = None) -> list[ScenarioRow]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [ScenarioRow.model_validate_json(line) for line in lines if line.strip()]
-    return rows[:limit]
-
-
 async def run_row(
     graph: ParentGraph,
-    new_context: Callable[[], RequestContext],
+    new_context: Callable[[], AbstractAsyncContextManager[RequestContext]],
     read_state: ReadState,
     rubric_check: RubricCheck,
     row: ScenarioRow,
     attempts: int = ATTEMPTS,
 ) -> ScenarioResult:
     """Run the scenario `attempts` times, each for a new shopper, and judge the first reply."""
-    results = [await run_attempt(graph, new_context(), read_state, row) for _ in range(attempts)]
+    results = []
+    for _ in range(attempts):
+        async with new_context() as context:
+            results.append(await run_attempt(graph, context, read_state, row))
     rubric_passed = None
     if row.rubric is not None:
         conversation = "\n".join(f"Shopper: {text}" for text in row.messages)
