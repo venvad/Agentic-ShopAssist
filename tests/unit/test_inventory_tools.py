@@ -25,7 +25,7 @@ async def test_availability_lists_each_warehouse_and_unstocked_products() -> Non
     assert message.content == (
         "[B0EAR00001] wh-east 3, wh-west 2 (total 5)\n[B0NOP00001] not stocked"
     )
-    assert message.artifact == {"asins": ["B0EAR00001"]}
+    assert message.artifact["asins"] == ["B0EAR00001"]
 
 
 async def test_reservation_replay_uses_the_checkpointed_key() -> None:

@@ -32,7 +32,7 @@ from shopassist.infra.repositories.inventory import InventoryRepository
 from shopassist.infra.repositories.rate_limits import RateLimitRepository
 from shopassist.infra.repositories.threads import ThreadRepository
 from shopassist.infra.repositories.users import UserRepository
-from shopassist.llm.gateway import LLMGateway, create_gateway, offline_gateway
+from shopassist.llm.gateway import ChatModels, create_gateway, offline_gateway
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.embedder import FakeEmbedder, OpenAIEmbedder
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
@@ -52,7 +52,7 @@ MAX_BODY_BYTES = 16 * 1024
 type SearchProviders = tuple[Embedder, SparseEncoder, Reranker]
 
 
-def create_app(settings: Settings | None = None, gateway: LLMGateway | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, gateway: ChatModels | None = None) -> FastAPI:
     """Build the FastAPI app.
 
     Run with `uvicorn shopassist.main:create_app --factory` so settings are read when the

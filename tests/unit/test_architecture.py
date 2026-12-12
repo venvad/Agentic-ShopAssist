@@ -5,12 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from shopassist.agents.approval import ACTION_VERBS
-from shopassist.agents.runner import TOOL_SUMMARIES
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import ItemsArgs
 from shopassist.agents.worker import build_worker
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.llm import ScriptedChatModel
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,7 +93,7 @@ def test_every_gated_tool_runs_only_after_the_approval_gate() -> None:
     assert {s.name for s in gated_specs} == {"cart"}
     for spec in gated_specs:
         model = ScriptedChatModel(replies=[])
-        edges = build_worker(spec, LLMGateway({"agent-default": model})).get_graph().edges
+        edges = build_worker(spec, model).get_graph().edges
         into_tools = {e.source for e in edges if e.target == "execute_tools"}
         assert into_tools == {"approval_gate"}, spec.name
         assert ("worker_llm", "approval_gate") in {(e.source, e.target) for e in edges}
@@ -108,9 +105,3 @@ def test_every_gated_tool_takes_items_the_shopper_can_review() -> None:
     for tool in gated:
         assert isinstance(tool.args_schema, type)
         assert issubclass(tool.args_schema, ItemsArgs), tool.name
-
-
-def test_every_tool_has_progress_and_approval_labels() -> None:
-    gated_names = {t.name for spec in SPECS.values() for t in spec.tools if t.requires_approval}
-    assert set(TOOL_SUMMARIES) == {tool.name for tool in TOOLS}
-    assert set(ACTION_VERBS) == gated_names

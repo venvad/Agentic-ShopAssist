@@ -6,6 +6,7 @@ START → coordinator ─(Delegate)→ {qna,cart}_worker → coordinator …
 
 from functools import partial
 
+from langchain_core.messages import AnyMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -26,23 +27,18 @@ from shopassist.agents.state import (
     WorkerResult,
     WorkerState,
 )
-from shopassist.agents.tools.catalog_tools import entries_about
 from shopassist.agents.worker import FALLBACK_REFERENCES, WorkerGraph, build_worker
 from shopassist.config import AgentSettings
 from shopassist.domain.models import Product
-from shopassist.llm.gateway import LLMGateway
+from shopassist.llm.gateway import ChatModels
 
-MAX_CONTEXTS = 20  # retrieved snippets kept per turn, so checkpoint rows stay small
-# One tool output: up to 3 full listings from get_product_details (2,000 characters each, plus
-# its title line and cut mark), so the judge reads what the coordinator read.
-MAX_CONTEXT_CHARS = 7000
 EVIDENCE_CHARS = 8000  # catalog results passed to the coordinator per delegation (~2k tokens)
 
 ParentGraph = CompiledStateGraph[ParentState, None, ParentState, ParentState]
 
 
 def build_graph(
-    gateway: LLMGateway,
+    models: ChatModels,
     settings: AgentSettings,
     checkpointer: BaseCheckpointSaver[str] | None,
 ) -> ParentGraph:
@@ -51,11 +47,14 @@ def build_graph(
     """
     graph = StateGraph(ParentState)
     graph.add_node(
-        "coordinator", Coordinator(gateway, settings.history_tokens, settings.turn_token_budget)
+        "coordinator",
+        Coordinator(models["router-fast"], settings.history_tokens, settings.turn_token_budget),
     )
     for spec in SPECS.values():
         node = _worker_node(spec.name)
-        graph.add_node(node, partial(_run_worker, spec.name, build_worker(spec, gateway)))
+        graph.add_node(
+            node, partial(_run_worker, spec.name, build_worker(spec, models["agent-default"]))
+        )
         graph.add_edge(node, "coordinator")
     graph.add_node("output_guard", output_guard)
     graph.add_edge(START, "coordinator")
@@ -103,16 +102,15 @@ async def _run_worker(
     result = finished.result or WorkerResult(status="failed", summary="No result.")
     # Remember the products the worker showed, even when it only asked the shopper a question.
     shown = result.references or finished.retrieved_asins[:FALLBACK_REFERENCES]
-    products = await RequestContext.from_config(config).catalog.get_many(shown)
-    snippets = [s[:MAX_CONTEXT_CHARS] for s in finished.retrieved_snippets]
-    evidence = _evidence(result, finished.retrieved_snippets)
+    catalog = RequestContext.from_config(config).catalog
+    products = await catalog.get_many(shown) if shown else {}
+    evidence = _evidence(result, finished.scratchpad)
     report = AgentReport(agent=agent, task=task, result=result, evidence=evidence)
     update = {
         "pending": None,
         "tokens_used": turn.tokens_used + finished.tokens_used,
         "worker_results": [*turn.worker_results, report],
         "references": list(dict.fromkeys([*turn.references, *result.references])),
-        "retrieved_contexts": [*turn.retrieved_contexts, *snippets][:MAX_CONTEXTS],
     }
     return {
         "turn": turn.model_copy(update=update),
@@ -120,7 +118,7 @@ async def _run_worker(
     }
 
 
-def _evidence(result: WorkerResult, snippets: list[str]) -> list[str]:
+def _evidence(result: WorkerResult, messages: list[AnyMessage]) -> list[str]:
     """The search results the coordinator may quote: only for a `done` result, and only about
     the products it names.
 
@@ -132,11 +130,16 @@ def _evidence(result: WorkerResult, snippets: list[str]) -> list[str]:
         return []
     kept: list[str] = []
     size = 0
-    for entry in entries_about(snippets, result.references):
-        size += len(entry)
-        if size > EVIDENCE_CHARS:
-            break
-        kept.append(entry)
+    for message in messages:
+        if not isinstance(message, ToolMessage) or not message.artifact:
+            continue
+        for asin, entry in message.artifact.get("evidence", []):
+            if asin not in result.references or entry in kept:
+                continue
+            size += len(entry)
+            if size > EVIDENCE_CHARS:
+                return kept
+            kept.append(entry)
     return kept
 
 

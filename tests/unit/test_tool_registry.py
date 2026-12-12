@@ -15,7 +15,7 @@ UNPRICED = make_product("B0NOP00001", "Voltix Mystery Box", price=None)
 
 def test_a_tool_that_needs_approval_cannot_be_capped() -> None:
     with pytest.raises(ValueError, match="add_to_cart: a tool that needs approval"):
-        ToolDef(add_to_cart, requires_approval=True, max_calls=3)
+        ToolDef(add_to_cart, "Adding", approval_label="Add to cart", max_calls=3)
 
 
 async def test_run_tool_returns_text_and_asins() -> None:
@@ -25,7 +25,7 @@ async def test_run_tool_returns_text_and_asins() -> None:
 
     assert message.tool_call_id == "c1"
     assert message.content.startswith("[B0EAR00001] Voltix Buds Pro")
-    assert message.artifact == {"asins": ["B0EAR00001"]}
+    assert message.artifact["asins"] == ["B0EAR00001"]
     assert message.status == "success"
 
 

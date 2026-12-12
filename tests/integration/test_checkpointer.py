@@ -10,7 +10,6 @@ from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_seriali
 from shopassist.agents.state import TurnContext
 from shopassist.config import AgentSettings
 from shopassist.infra.db import Pool
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -49,7 +48,7 @@ async def test_an_approval_survives_a_restart_between_interrupt_and_resume(pool:
             report_reply("done", "Cart: Voltix Buds Pro × 1", [EARBUDS.asin]),
         ]
     )
-    gateway = LLMGateway({"router-fast": coordinator, "agent-default": workers})
+    gateway = {"router-fast": coordinator, "agent-default": workers}
     carts = FakeCartStore([EARBUDS])
     config = fake_context(
         FakeIndex([]), FakeCatalog([EARBUDS]), carts=carts, thread_id=str(uuid4())

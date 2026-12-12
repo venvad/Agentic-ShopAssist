@@ -58,7 +58,7 @@ from shopassist.config import MissingAPIKeyError, Settings
 from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.ingestion.loaders import load_reviews
-from shopassist.llm.gateway import LLMGateway, create_gateway, prepare_litellm_import
+from shopassist.llm.gateway import ChatModels, create_gateway, prepare_litellm_import
 from shopassist.main import build_dependencies, search_providers
 from shopassist.observability.logging import configure_logging
 from shopassist.retrieval.hybrid import QdrantHybridRetriever
@@ -279,8 +279,8 @@ async def run_tool_calls(
     experiment: Experiment | None,
 ) -> SuiteResult:
     """Score each agent's first tool choice with the production worker and model router."""
-    gateway = _gateway(settings)
-    workers = {agent: build_worker(SPECS[agent], gateway) for agent in {row.agent for row in rows}}
+    model = _gateway(settings)["agent-default"]
+    workers = {agent: build_worker(SPECS[agent], model) for agent in {row.agent for row in rows}}
     run_row = partial(tool_calls.run_row, workers)
     results, experiment_name = await run_rows(rows, run_row, tool_calls.scores, experiment)
     report = tool_calls.format_report(results)
@@ -425,7 +425,7 @@ def _rerank_usd_per_call() -> float:
     return float(litellm.model_cost[RERANK_MODEL]["input_cost_per_query"])
 
 
-def _gateway(settings: Settings) -> LLMGateway:
+def _gateway(settings: Settings) -> ChatModels:
     # Eval calls aren't production traffic, and their metric lines would bury the summary.
     return create_gateway(settings, metrics=False)
 

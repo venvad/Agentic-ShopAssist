@@ -41,16 +41,6 @@ log = structlog.get_logger()
 
 HEARTBEAT_S = 15.0  # sent after this long without another event; it also renews the run lease
 WORKER_SUFFIX = "_worker"
-TOOL_SUMMARIES = {
-    "search_products": "Searching the catalog",
-    "search_reviews": "Reading reviews",
-    "get_product_details": "Reading product details",
-    "get_cart": "Checking the cart",
-    "add_to_cart": "Adding to the cart",
-    "remove_from_cart": "Removing from the cart",
-    "check_availability": "Checking warehouse stock",
-    "reserve_items": "Reserving stock",
-}
 
 # What `graph.astream(..., stream_mode=[...], subgraphs=True)` yields: (namespace, mode, data).
 # `data` is a node-to-update mapping for "updates" and the writer's payload for "custom".
@@ -69,6 +59,7 @@ class EventTranslator:
     def __init__(self, turn_id: str) -> None:
         self.turn_id = turn_id
         self.interrupt: Interrupt | None = None
+        self.completed: TurnContext | None = None
         self._seq = 0
 
     def next_seq(self) -> int:
@@ -88,13 +79,12 @@ class EventTranslator:
     def translate(self, chunk: Chunk) -> list[StreamEvent]:
         namespace, mode, data = chunk
         if mode == "custom":  # written by a worker's execute_tools as each tool starts
-            tool = data["tool"]
             called = ToolCalled(
                 seq=self.next_seq(),
                 turn_id=self.turn_id,
                 agent=data["agent"],
-                tool=tool,
-                summary=TOOL_SUMMARIES.get(tool, tool),
+                tool=data["tool"],
+                summary=data["summary"],
             )
             return [called]
         if namespace:  # a worker's own steps; the client only sees its tool calls
@@ -103,6 +93,8 @@ class EventTranslator:
         for node, update in data.items():
             if node == "__interrupt__":
                 self.interrupt = update[0]
+            elif node == "output_guard":
+                self.completed = update["turn"]
             elif node == "coordinator" and (pending := update["turn"].pending):
                 events.append(self._agent_step(pending.agent, "started"))
             elif node.endswith(WORKER_SUFFIX):
@@ -272,13 +264,16 @@ class AgentRunner:
                 return events.approval_required(events.interrupt)
 
             ctx = RequestContext.from_config(config)
-            turn: TurnContext = (await self._graph.aget_state(config)).values["turn"]
-            products = await ctx.catalog.get_many(turn.references)
+            turn = events.completed
+            if turn is None or turn.answer is None:
+                msg = "Graph ended without an answer or approval"
+                raise RuntimeError(msg)
+            products = await ctx.catalog.get_many(turn.references) if turn.references else {}
             cart = await ctx.carts.get(ctx.user_id)
             return AnswerCompleted(
                 seq=events.next_seq(),
                 turn_id=events.turn_id,
-                answer=turn.answer or "",
+                answer=turn.answer,
                 products=[ProductCard.from_product(p) for p in products.values()],
                 cart=CartView.from_cart(cart),
             )
