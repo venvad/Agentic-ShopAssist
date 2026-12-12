@@ -4,14 +4,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from evals.cli import DATASET_FILES
+from evals.datasets import DATASET_FILES, load_rows
 from evals.evaluators.retrieval import (
     RetrievalRow,
     TimedReranker,
     evaluate,
     format_table,
     latency_summary,
-    load_rows,
     ndcg_at,
     precision_at,
     recall_at,
@@ -58,6 +57,7 @@ async def test_evaluate_averages_each_metric_over_the_rows() -> None:
 
     assert metrics["recall_at_10"] == 1.0
     assert metrics["mrr"] == (1 + 1 / 2) / 2
+    assert set(await evaluate(rows, search, needs=True)) == {"precision_at_5", "ndcg_at_5"}
     assert metrics["precision_at_5"] == pytest.approx(0.2)
 
 
@@ -68,11 +68,11 @@ def test_load_rows_reads_jsonl_and_applies_the_limit(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    assert load_rows(path) == [
+    assert load_rows(RetrievalRow, path) == [
         RetrievalRow(query="q1", relevant={"a": 3}),
         RetrievalRow(query="q2", relevant={"b": 2}),
     ]
-    assert len(load_rows(path, limit=1)) == 1
+    assert len(load_rows(RetrievalRow, path, limit=1)) == 1
 
 
 def test_format_table_has_a_row_per_mode() -> None:
@@ -109,7 +109,7 @@ def test_retrieval_rows_reject_bad_grades_and_empty_fields(row: dict[str, object
 
 
 def test_the_hand_labelled_set_loads_with_grades_of_1_or_2() -> None:
-    rows = load_rows(DATASET_FILES["retrieval_needs"])
+    rows = load_rows(RetrievalRow, DATASET_FILES["retrieval_needs"])
 
     assert len(rows) >= 30
     assert {grade for row in rows for grade in row.relevant.values()} == {1, 2}

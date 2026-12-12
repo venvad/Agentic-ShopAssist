@@ -1,8 +1,13 @@
 import pytest
 
-from evals.cli import run_retrieval
+from evals.cli import _evaluation, _shopper, run_retrieval
 from evals.evaluators.retrieval import RetrievalRow
 from shopassist.config import Settings
+from shopassist.domain.models import LineItem
+from shopassist.infra.repositories.catalog import CatalogRepository
+from shopassist.infra.repositories.inventory import InventoryRepository
+from shopassist.ingestion.seed_inventory import seed_inventory
+from shopassist.llm.gateway import offline_gateway
 
 pytestmark = pytest.mark.usefixtures("indexed_fixtures")
 
@@ -36,3 +41,29 @@ async def test_retrieval_eval_scores_and_prints_each_search_mode(
     expected_collection = f"products_v{collection_version}" if collection_version else "products"
     assert f"collection: {expected_collection}\n" in report
     assert '"calls": 2' in report
+
+
+async def test_failed_evaluation_removes_only_its_own_writes(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("evals.cli._gateway", lambda _: offline_gateway())
+    async with _evaluation(settings) as (_, deps, pool, _):
+        inventory = InventoryRepository(pool)
+        await seed_inventory(CatalogRepository(pool), inventory)
+        items = [LineItem("B0FIX00005", 1)]
+        await deps.carts.add("user:other", items)
+        stock = await inventory.get_availability([items[0].asin])
+
+        async def fail_attempt() -> None:
+            async with _shopper(pool, deps) as shopper:
+                await deps.carts.add(shopper.user_id, items, idempotency_key="added")
+                await deps.inventory.reserve(shopper.user_id, "held", items)
+                raise RuntimeError
+
+        with pytest.raises(RuntimeError):
+            await fail_attempt()
+        async with pool.connection() as conn:
+            rows = await (await conn.execute("SELECT user_id FROM commerce.carts")).fetchall()
+            assert rows == [{"user_id": "user:other"}]
+        assert (await deps.carts.get("user:other")).items
+        assert await inventory.get_availability([items[0].asin]) == stock

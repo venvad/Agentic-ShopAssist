@@ -6,7 +6,6 @@ from collections import Counter
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, cast
 
 from langchain_core.messages import ToolCall
@@ -44,12 +43,6 @@ class RowResult:
     row: ToolCallRow
     calls: list[ToolCall]
     scores: dict[str, float]
-
-
-def load_rows(path: Path, limit: int | None = None) -> list[ToolCallRow]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [ToolCallRow.model_validate_json(line) for line in lines if line.strip()]
-    return rows[:limit]
 
 
 async def first_tool_calls(worker: WorkerGraph, task: str) -> list[ToolCall]:

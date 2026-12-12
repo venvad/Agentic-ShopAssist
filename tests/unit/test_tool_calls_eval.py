@@ -1,12 +1,11 @@
 import pytest
 from langchain_core.messages import AIMessage, ToolCall
 
-from evals.cli import DATASET_FILES, SMOKE_ROWS
+from evals.datasets import DATASET_FILES, SMOKE_ROWS, load_rows
 from evals.evaluators.tool_calls import (
     ToolCallRow,
     args_match,
     format_report,
-    load_rows,
     metrics,
     run_row,
     score_row,
@@ -131,7 +130,7 @@ async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
 
 
 def test_each_dataset_row_accepts_a_schema_valid_expected_reply() -> None:
-    for row in load_rows(DATASET_FILES["tool_calls"]):
+    for row in load_rows(ToolCallRow, DATASET_FILES["tool_calls"]):
         assert row.expected_tool in {t.name for t in SPECS[row.agent].tools} | {"WorkerResult"}
         args = dict(row.expected_args_subset)
         if row.expected_tool in {"search_products", "search_reviews"}:
@@ -171,6 +170,6 @@ def test_first_tool_can_be_right_while_the_step_is_invalid(calls: list[ToolCall]
 
 
 def test_smoke_covers_every_tool_and_argument_combination() -> None:
-    rows = load_rows(DATASET_FILES["tool_calls"])
+    rows = load_rows(ToolCallRow, DATASET_FILES["tool_calls"])
     kinds = [(r.agent, r.expected_tool, frozenset(r.expected_args_subset)) for r in rows]
     assert set(kinds[: SMOKE_ROWS["tool_calls"]]) == set(kinds)
