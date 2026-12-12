@@ -13,7 +13,6 @@ from evals.evaluators.turns import TurnCost, TurnRow, format_report, load_rows, 
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
 from shopassist.config import AgentSettings
-from shopassist.llm.gateway import LLMGateway
 from shopassist.retrieval.rerank import NoopReranker
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
@@ -42,12 +41,10 @@ def _priced(message: AIMessage, usd: float) -> AIMessage:
 
 
 def _graph(coordinator: list[AIMessage], workers: list[AIMessage]) -> ParentGraph:
-    gateway = LLMGateway(
-        {
-            "router-fast": ScriptedChatModel(replies=list(coordinator)),
-            "agent-default": ScriptedChatModel(replies=list(workers)),
-        }
-    )
+    gateway = {
+        "router-fast": ScriptedChatModel(replies=list(coordinator)),
+        "agent-default": ScriptedChatModel(replies=list(workers)),
+    }
     return build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
 
 

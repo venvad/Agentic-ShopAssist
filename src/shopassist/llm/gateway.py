@@ -19,22 +19,13 @@ from shopassist.config import Settings
 from shopassist.domain.errors import LLMUnavailableError
 from shopassist.observability.metrics import emit
 
+type ChatModels = Mapping[str, BaseChatModel]
 ChatRunnable = Runnable[LanguageModelInput, BaseMessage]
 MODEL_GROUPS = ("router-fast", "agent-default")
 OFFLINE_ANSWER = (
     "Offline mode (LLM__FAKE=true): no model is connected. "
     "Set LLM__FAKE=false and the provider API keys to chat."
 )
-
-
-class LLMGateway:
-    """Hands out the chat model for a model group, such as `agent-default`."""
-
-    def __init__(self, models: Mapping[str, BaseChatModel]) -> None:
-        self._models = dict(models)
-
-    def chat(self, model_group: str) -> BaseChatModel:
-        return self._models[model_group]
 
 
 async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AIMessage:
@@ -61,7 +52,7 @@ async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AI
     return cast("AIMessage", reply)  # chat models always reply with an AIMessage
 
 
-def create_gateway(settings: Settings, *, metrics: bool = True) -> LLMGateway:
+def create_gateway(settings: Settings, *, metrics: bool = True) -> ChatModels:
     """Build one LiteLLM router from `router.yaml` and a chat model for each group calls start in.
 
     Those are the groups that have fallbacks (`agent-default`, not `agent-default-claude`); the
@@ -97,7 +88,7 @@ def create_gateway(settings: Settings, *, metrics: bool = True) -> LLMGateway:
     # gateway doesn't count every call twice.
     litellm.success_callback = [llm_metrics_callback(primary_of)] if metrics else []
     router = Router(model_list=config["model_list"], **router_settings)
-    return LLMGateway({group: ChatLiteLLMRouter(router=router, model=group) for group in groups})
+    return {group: ChatLiteLLMRouter(router=router, model=group) for group in groups}
 
 
 def prepare_litellm_import() -> None:
@@ -138,10 +129,10 @@ def llm_metrics_callback(
     return record
 
 
-def offline_gateway() -> LLMGateway:
+def offline_gateway() -> ChatModels:
     """Models for `LLM__FAKE=true`: every turn ends with `OFFLINE_ANSWER`, and no agent runs."""
     model = OfflineChatModel()
-    return LLMGateway(dict.fromkeys(MODEL_GROUPS, model))
+    return dict.fromkeys(MODEL_GROUPS, model)
 
 
 class OfflineChatModel(BaseChatModel):

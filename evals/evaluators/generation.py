@@ -17,10 +17,10 @@ import statistics
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 
 from evals.judge import Claim
@@ -32,6 +32,8 @@ from shopassist.domain.models import Product
 
 type Slice = Literal["fact", "comparison", "missing_spec", "mixed_reviews"]
 SLICES: tuple[Slice, ...] = ("fact", "comparison", "missing_spec", "mixed_reviews")
+MAX_CONTEXTS = 20
+MAX_CONTEXT_CHARS = 7000  # three full listings with headers
 METRICS = ("correctness", "faithfulness")
 SHOWN_OPENER = "Show me some options."  # the shopper's turn before the products were shown
 
@@ -100,12 +102,22 @@ async def run_row(
     state = ParentState(
         messages=messages, product_context=labels, turn=TurnContext(turn_id=str(uuid4()))
     )
-    final = await graph.ainvoke(state, context.to_config())
-    turn: TurnContext = final["turn"]
-    answer = turn.answer or ""
-    # The shown products' titles and prices are the coordinator's to quote too ("the cheaper
-    # one is $20"), so a claim drawn from them counts as supported.
-    contexts = [f"Products shown so far:\n{shown}", *turn.retrieved_contexts]
+    # Read each batch in model order, even when parallel searches finish out of order.
+    contexts = [f"Products shown so far:\n{shown}"]
+    answer = ""
+    async for chunk in graph.astream(
+        state, context.to_config(), stream_mode="updates", subgraphs=True
+    ):
+        namespace, updates = cast("tuple[tuple[str, ...], dict[str, Any]]", chunk)
+        if not namespace and "output_guard" in updates:
+            answer = updates["output_guard"]["turn"].answer
+        if namespace and "execute_tools" in updates:
+            contexts.extend(
+                message.text[:MAX_CONTEXT_CHARS]
+                for message in updates["execute_tools"]["scratchpad"]
+                if isinstance(message, ToolMessage) and "evidence" in (message.artifact or {})
+            )
+    contexts = contexts[: 1 + MAX_CONTEXTS]
     claims = await check_claims(row.question, contexts, answer) if answer else []
     conversation = f"Shopper: {SHOWN_OPENER}\nAssistant: Here's what I found:\n{shown}\n"
     conversation += f"Shopper: {row.question}"

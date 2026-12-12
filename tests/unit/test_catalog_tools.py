@@ -6,7 +6,6 @@ from shopassist.agents.tools.catalog_tools import (
     REVIEW_CHARS,
     REVIEW_CUT_MARK,
     SNIPPET_CHARS,
-    entries_about,
     format_details,
     format_product,
     format_review,
@@ -59,23 +58,6 @@ def test_a_short_review_without_a_title_is_shown_whole() -> None:
     assert format_review(review) == "[B0EAR00001] ★5: Battery lasts a week."
 
 
-def test_entries_about_keeps_whole_entries_for_the_named_products_once() -> None:
-    earbuds = replace(EARBUDS, title="Voltix Buds\n[2026] Pro")
-    headphones = make_product("B0HDP00001", "Voltix Over-Ear 700", "129.00")
-    products = "\n".join(format_product(p) for p in (earbuds, headphones))
-    reviews = "\n".join(
-        format_review(ReviewSnippet(asin, 5.0, "Five\n[stars]", "Great [really] battery"))
-        for asin in (earbuds.asin, headphones.asin)
-    )
-
-    entries = entries_about([products, reviews, products, "No products found."], {earbuds.asin})
-
-    assert entries == [
-        format_product(earbuds),
-        f'[{earbuds.asin}] ★5 "Five [stars]": Great [really] battery',
-    ]
-
-
 def test_details_give_every_feature_and_the_description_and_mark_a_cut_listing() -> None:
     product = replace(EARBUDS, description="Small\nand light. " + "z" * 5000)
 
@@ -105,6 +87,5 @@ async def test_get_product_details_reads_listings_by_asin_and_flags_unknown_ones
     )
 
     assert message.content == f"{format_details(EARBUDS)}\n[B0MISSING1] not in the catalog"
-    assert message.artifact == {"asins": [EARBUDS.asin]}
-    # The coordinator's evidence picks the listing out by ASIN, like a search result.
-    assert entries_about([message.content], {EARBUDS.asin}) == [format_details(EARBUDS)]
+    assert message.artifact["asins"] == [EARBUDS.asin]
+    assert message.artifact["evidence"][0] == (EARBUDS.asin, format_details(EARBUDS))

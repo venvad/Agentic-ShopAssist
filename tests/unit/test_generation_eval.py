@@ -20,7 +20,6 @@ from evals.judge import Claim
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import build_graph, checkpoint_serializer
 from shopassist.config import AgentSettings
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -53,7 +52,7 @@ async def test_run_row_asks_a_follow_up_on_shown_products_and_has_the_judge_grad
     )
     search = tool_call_reply(tool_call("search_products", "s1", query="Voltix battery"))
     workers = ScriptedChatModel(replies=[search, report_reply("done", "30h", [EARBUDS.asin])])
-    gateway = LLMGateway({"router-fast": coordinator, "agent-default": workers})
+    gateway = {"router-fast": coordinator, "agent-default": workers}
     graph = build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
     claims_checked: list[tuple[str, Sequence[str], str]] = []
     rubrics_checked: list[tuple[str, str, str]] = []

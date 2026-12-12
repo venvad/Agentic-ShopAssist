@@ -26,13 +26,13 @@ def _items(*pairs: tuple[str, int]) -> ItemsArgs:
 def test_description_names_each_product_with_its_catalog_price() -> None:
     args = _items((EARBUDS.asin, 2), (UNPRICED.asin, 1), ("B0UNKNOWN1", 3))
 
-    assert describe_action("add_to_cart", args, PRODUCTS) == (
+    assert describe_action(CART_TOOLS["add_to_cart"], args, PRODUCTS) == (
         "Add to cart: 2 × Voltix Buds Pro ($49.99 each); "
         "1 × Voltix Mystery Box (price unavailable); 3 × B0UNKNOWN1"
     )
-    assert describe_action("reserve_items", _items((EARBUDS.asin, 1)), PRODUCTS).startswith(
-        "Reserve: 1 × Voltix Buds Pro"
-    )
+    assert describe_action(
+        CART_TOOLS["reserve_items"], _items((EARBUDS.asin, 1)), PRODUCTS
+    ).startswith("Reserve: 1 × Voltix Buds Pro")
 
 
 def test_decisions_must_match_proposed_actions_exactly() -> None:
@@ -74,7 +74,7 @@ async def test_invalid_gated_call_is_answered_with_an_error_instead_of_asking() 
 def test_repeated_products_have_one_quantity_limit_and_one_approval_line() -> None:
     args = _items((EARBUDS.asin, 9), (EARBUDS.asin, 11))
     assert (
-        describe_action("reserve_items", args, PRODUCTS)
+        describe_action(CART_TOOLS["reserve_items"], args, PRODUCTS)
         == "Reserve: 20 × Voltix Buds Pro ($49.99 each)"
     )
     with pytest.raises(ValueError, match="20"):

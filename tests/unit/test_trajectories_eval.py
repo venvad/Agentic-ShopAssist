@@ -26,7 +26,6 @@ from evals.evaluators.trajectories import (
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
 from shopassist.config import AgentSettings
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -53,12 +52,10 @@ ADD_EARBUDS = ScenarioRow(
 
 
 def _graph(coordinator: list[AIMessage], workers: list[AIMessage]) -> ParentGraph:
-    gateway = LLMGateway(
-        {
-            "router-fast": ScriptedChatModel(replies=list(coordinator)),
-            "agent-default": ScriptedChatModel(replies=list(workers)),
-        }
-    )
+    gateway = {
+        "router-fast": ScriptedChatModel(replies=list(coordinator)),
+        "agent-default": ScriptedChatModel(replies=list(workers)),
+    }
     return build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
 
 

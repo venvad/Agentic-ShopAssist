@@ -24,7 +24,8 @@ class WorkerResult(BaseModel):
         )
     )
     summary: str = Field(
-        description="Your answer for the coordinator: product titles, prices and the facts found."
+        pattern=r"\S",
+        description="Your answer for the coordinator: product titles, prices and the facts found.",
     )
     references: list[str] = Field(
         default=[], description="ASINs of the products the summary is based on."
@@ -63,7 +64,6 @@ class WorkerState(BaseModel):
     steps: int = 0
     tokens_used: int = 0
     retrieved_asins: list[str] = []  # every ASIN a tool returned in this run, first seen first
-    retrieved_snippets: list[str] = []  # raw search tool outputs, for evals and traces
     result: WorkerResult | None = None
 
 
@@ -74,7 +74,6 @@ class TurnContext(BaseModel):
     coordinator_steps: int = 0
     tokens_used: int = 0
     references: list[str] = []  # verified ASINs for this turn's product cards
-    retrieved_contexts: list[str] = []  # raw search snippets, capped by the worker node
     worker_results: list[AgentReport] = []
     pending: Delegate | None = None  # the coordinator's next delegation
     answer: str | None = None  # the coordinator's answer; output_guard writes the final text
