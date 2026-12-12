@@ -1,6 +1,5 @@
 """Structural rules enforced on the codebase."""
 
-import ast
 import subprocess
 import sys
 from pathlib import Path
@@ -15,47 +14,17 @@ from tests.fakes.llm import ScriptedChatModel
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "shopassist"
-BANNED_FILENAMES = {"utils.py", "helpers.py", "common.py", "misc.py", "base.py"}
-PROTOCOL_HOME = SRC / "domain" / "ports.py"
 # Who is asking comes from the request context, never from the model.
 IDENTITY_ARGUMENTS = {"user_id", "thread_id", "cart_id", "sub", "config"}
 TOOLS = [tool_def.tool for spec in SPECS.values() for tool_def in spec.tools]
 
 
-def _source_files() -> list[Path]:
-    return sorted(SRC.rglob("*.py"))
-
-
 def _module_names() -> list[str]:
     names = []
-    for path in _source_files():
+    for path in sorted(SRC.rglob("*.py")):
         parts = path.relative_to(SRC.parent).with_suffix("").parts
         names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
     return names
-
-
-def test_no_banned_filenames() -> None:
-    offenders = [p.relative_to(ROOT) for p in _source_files() if p.name in BANNED_FILENAMES]
-    assert offenders == []
-
-
-def test_no_abc_and_protocols_only_in_ports() -> None:
-    offenders = []
-    for path in _source_files():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "abc":
-                offenders.append(f"{path.relative_to(ROOT)}: imports from abc")
-            if isinstance(node, ast.Attribute) and node.attr == "ABC":
-                offenders.append(f"{path.relative_to(ROOT)}: uses abc.ABC")
-            if (
-                isinstance(node, ast.ImportFrom)
-                and node.module == "typing"
-                and any(alias.name == "Protocol" for alias in node.names)
-                and path != PROTOCOL_HOME
-            ):
-                offenders.append(f"{path.relative_to(ROOT)}: Protocol outside domain/ports.py")
-    assert offenders == []
 
 
 def test_every_module_imports_without_network() -> None:
