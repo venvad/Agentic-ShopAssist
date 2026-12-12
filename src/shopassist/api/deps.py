@@ -11,10 +11,9 @@ from shopassist.agents.context import RequestContext
 from shopassist.agents.runner import AgentRunner
 from shopassist.api.rate_limit import LoginRateLimiter
 from shopassist.config import Settings
-from shopassist.domain.ports import UserStore
+from shopassist.domain.ports import InventoryStore, UserStore
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
-from shopassist.services.inventory_service import InventoryService
 from shopassist.services.thread_service import ThreadService
 
 # Sends a shopper's rating (1 up, 0 down) and comment for the turn with this trace ID.
@@ -29,7 +28,7 @@ class AppDeps:
     threads: ThreadService
     catalog: CatalogService
     carts: CartService
-    inventory: InventoryService
+    inventory: InventoryStore
     runner: AgentRunner
     record_feedback: FeedbackRecorder | None = None  # None without LangSmith: feedback is dropped
 

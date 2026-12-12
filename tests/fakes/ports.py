@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from shopassist.domain.errors import Conflict
+from shopassist.domain.inventory import RESERVATION_TTL, allocate
 from shopassist.domain.models import (
     Cart,
     CartItem,
@@ -15,7 +16,6 @@ from shopassist.domain.models import (
     ReviewSnippet,
     quantities,
 )
-from shopassist.domain.ports import AllocationPolicy
 
 
 def make_product(asin: str, title: str, price: str | None = "99.00") -> Product:
@@ -132,9 +132,8 @@ class FakeInventoryStore:
         user_id: str,
         idempotency_key: str,
         items: Sequence[LineItem],
-        allocate: AllocationPolicy,
-        ttl: timedelta,
         *,
+        ttl: timedelta = RESERVATION_TTL,
         approved_prices: Mapping[str, Decimal | None] | None = None,
     ) -> list[Reservation]:
         if idempotency_key in self.reservations:

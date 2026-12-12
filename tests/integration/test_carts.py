@@ -19,7 +19,6 @@ from shopassist.ingestion.seed_inventory import WAREHOUSES
 from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
-from shopassist.services.inventory_service import InventoryService
 from tests.fakes.llm import tool_call
 from tests.fakes.ports import FakeIndex, make_product
 
@@ -43,7 +42,7 @@ def _context(pool: Pool, user_id: str = "user:alice") -> RequestContext:
         thread_id="thread-1",
         catalog=CatalogService(FakeIndex([]), catalog, NoopReranker()),
         carts=CartService(CartRepository(pool), catalog, InventoryRepository(pool)),
-        inventory=InventoryService(InventoryRepository(pool)),
+        inventory=InventoryRepository(pool),
     )
 
 
@@ -131,7 +130,7 @@ async def test_unpriced_product_cannot_be_added(pool: Pool) -> None:
 async def test_stock_held_by_others_limits_what_can_be_added(pool: Pool) -> None:
     await _seed(pool)
     held = [LineItem(HEADPHONES.asin, 49)]
-    await InventoryService(InventoryRepository(pool)).reserve("user:bob", "bob-1", held)
+    await InventoryRepository(pool).reserve("user:bob", "bob-1", held)
     add = tool_call("add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": 2}])
 
     message = await run_tool(
@@ -150,7 +149,7 @@ async def test_stock_held_by_others_limits_what_can_be_added(pool: Pool) -> None
 async def test_a_shoppers_own_reservation_does_not_block_their_cart(pool: Pool) -> None:
     await _seed(pool)
     held = [LineItem(HEADPHONES.asin, 50)]  # every unit in stock
-    await InventoryService(InventoryRepository(pool)).reserve("user:alice", "alice-1", held)
+    await InventoryRepository(pool).reserve("user:alice", "alice-1", held)
 
     def add(quantity: int) -> dict[str, Any]:
         return tool_call(
@@ -176,7 +175,7 @@ async def test_a_shoppers_own_reservation_does_not_block_their_cart(pool: Pool) 
 
 async def test_availability_can_leave_out_one_users_reservations(pool: Pool) -> None:
     await _seed(pool)
-    reserve = InventoryService(InventoryRepository(pool)).reserve
+    reserve = InventoryRepository(pool).reserve
     await reserve("user:bob", "bob-1", [LineItem(HEADPHONES.asin, 10)])
     await reserve("user:alice", "alice-1", [LineItem(HEADPHONES.asin, 5)])
     inventory = InventoryRepository(pool)
