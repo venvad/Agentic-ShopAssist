@@ -1,13 +1,13 @@
 """Ports implemented by `retrieval` and `infra` so `domain`, `services` and `api` stay decoupled."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from typing import Literal, Protocol
 from uuid import UUID
 
+from shopassist.domain.inventory import RESERVATION_TTL
 from shopassist.domain.models import (
-    Allocation,
     Cart,
     LineItem,
     Product,
@@ -45,12 +45,6 @@ class CatalogReader(Protocol):
     async def get_many(self, asins: Sequence[str]) -> dict[str, Product]:
         """Products keyed in the order requested; unknown ASINs are omitted."""
         ...
-
-
-# Units available per product and warehouse: {asin: {warehouse_id: units}}.
-type StockAvailability = Mapping[str, Mapping[str, int]]
-# Decides which warehouses fill each line; runs while the stock rows are locked.
-type AllocationPolicy = Callable[[Sequence[LineItem], StockAvailability], list[Allocation]]
 
 
 class CartStore(Protocol):
@@ -94,9 +88,8 @@ class InventoryStore(Protocol):
         user_id: str,
         idempotency_key: str,
         items: Sequence[LineItem],
-        allocate: AllocationPolicy,
-        ttl: timedelta,
         *,
+        ttl: timedelta = RESERVATION_TTL,
         approved_prices: Mapping[str, Decimal | None] | None = None,
     ) -> list[Reservation]:
         """Reserve every line or nothing; a repeated key returns the original reservations."""

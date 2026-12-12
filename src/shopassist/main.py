@@ -7,7 +7,6 @@ from functools import partial
 import cohere
 import structlog
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers import LangChainTracer
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -19,7 +18,7 @@ from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_seriali
 from shopassist.agents.runner import AgentRunner
 from shopassist.api.deps import AppDeps
 from shopassist.api.errors import install_error_handlers
-from shopassist.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from shopassist.api.middleware import RequestContextMiddleware
 from shopassist.api.rate_limit import LoginRateLimiter
 from shopassist.api.routes import approvals, auth, cart, feedback, health, threads
 from shopassist.config import APIKeyName, Settings
@@ -41,7 +40,6 @@ from shopassist.retrieval.rerank import CohereReranker, NoopReranker
 from shopassist.retrieval.sparse import BM25Encoder, FakeSparseEncoder
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
-from shopassist.services.inventory_service import InventoryService
 from shopassist.services.thread_service import ThreadService
 
 log = structlog.get_logger()
@@ -100,12 +98,6 @@ def create_app(settings: Settings | None = None, gateway: ChatModels | None = No
         lifespan=lifespan,
         max_body_size=MAX_BODY_BYTES,
     )
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors.allowed_origins,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
-    )
     app.add_middleware(RequestContextMiddleware)
     install_error_handlers(app)
     for module in (health, auth, threads, approvals, cart, feedback):
@@ -150,7 +142,7 @@ def build_dependencies(
         threads=ThreadService(ThreadRepository(pool), RateLimitRepository(pool), settings.limits),
         catalog=CatalogService(retriever, catalog_repository, reranker),
         carts=CartService(CartRepository(pool), catalog_repository, inventory_repository),
-        inventory=InventoryService(inventory_repository),
+        inventory=inventory_repository,
         runner=AgentRunner(
             graph,
             settings.agent.turn_timeout_s,

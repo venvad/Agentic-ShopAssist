@@ -117,7 +117,6 @@ resource "aws_ecs_task_definition" "api" {
       { name = "APP_VERSION", value = var.image_tag },
       { name = "LLM__FAKE", value = "false" },
       { name = "QDRANT__URL", value = var.qdrant_url },
-      { name = "CORS__ALLOWED_ORIGINS", value = jsonencode(["https://${var.domain_name}"]) },
       { name = "LANGSMITH_TRACING", value = "true" },
     ]
     secrets = [for key in local.api_secret_keys : {

@@ -6,8 +6,8 @@ from decimal import Decimal
 from typing import Any
 
 from shopassist.domain.errors import Conflict
+from shopassist.domain.inventory import RESERVATION_TTL, allocate
 from shopassist.domain.models import LineItem, Reservation, StockLevel, Warehouse, quantities
-from shopassist.domain.ports import AllocationPolicy
 from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import verify_prices
 
@@ -79,9 +79,8 @@ class InventoryRepository:
         user_id: str,
         idempotency_key: str,
         items: Sequence[LineItem],
-        allocate: AllocationPolicy,
-        ttl: timedelta,
         *,
+        ttl: timedelta = RESERVATION_TTL,
         approved_prices: Mapping[str, Decimal | None] | None = None,
     ) -> list[Reservation]:
         """Reserve all lines in one transaction, or raise and reserve nothing."""

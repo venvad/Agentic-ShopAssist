@@ -4,9 +4,9 @@ from dataclasses import dataclass
 
 from langchain_core.runnables import RunnableConfig
 
+from shopassist.domain.ports import InventoryStore
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
-from shopassist.services.inventory_service import InventoryService
 
 _CONFIG_KEY = "request_context"
 RECURSION_LIMIT = 50  # a safety net; the step budgets end a turn long before this
@@ -24,7 +24,7 @@ class RequestContext:
     thread_id: str
     catalog: CatalogService
     carts: CartService
-    inventory: InventoryService
+    inventory: InventoryStore
 
     def to_config(self) -> RunnableConfig:
         """The run config for one graph run on this thread."""

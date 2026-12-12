@@ -50,7 +50,7 @@ def install_error_handlers(app: FastAPI) -> None:
         return problem(HTTPStatus.UNPROCESSABLE_ENTITY, "invalid_request", detail)
 
     # Starlette runs this outside every middleware and re-raises afterwards, so the error is
-    # still logged; the response just carries no request ID or CORS headers.
+    # still logged; the response just carries no request ID.
     @app.exception_handler(Exception)
     async def unexpected_error(_request: Request, _exc: Exception) -> JSONResponse:
         return problem(HTTPStatus.INTERNAL_SERVER_ERROR, "internal", "Internal error.")

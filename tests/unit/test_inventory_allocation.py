@@ -1,8 +1,8 @@
 import pytest
 
 from shopassist.domain.errors import InsufficientStock
+from shopassist.domain.inventory import allocate
 from shopassist.domain.models import Allocation, LineItem
-from shopassist.services.inventory_service import allocate
 
 STOCK = {"B0EAR00001": {"wh-central": 4, "wh-east": 10, "wh-west": 4}}
 

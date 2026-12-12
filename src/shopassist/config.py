@@ -53,10 +53,6 @@ class UISettings(BaseModel):
     api_base_url: str = "http://localhost:8000"
 
 
-class CORSSettings(BaseModel):
-    allowed_origins: list[str] = ["http://localhost:8501"]
-
-
 class LimitsSettings(BaseModel):
     turns_per_minute: int = 20
     turns_per_day: int = 300
@@ -116,7 +112,6 @@ class Settings(BaseSettings):
     retrieval: RetrievalSettings = RetrievalSettings()
     auth: AuthSettings = AuthSettings()
     ui: UISettings = UISettings()
-    cors: CORSSettings = CORSSettings()
     limits: LimitsSettings = LimitsSettings()
     agent: AgentSettings = AgentSettings()
     ingest: IngestSettings = IngestSettings()
