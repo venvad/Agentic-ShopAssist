@@ -1,89 +1,67 @@
-# ShopAssist: Multi-Agent Backend
+# ShopAssist
 
-[![deploy](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml/badge.svg?branch=main)](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml)
+A **Python and FastAPI backend for a shopping assistant** that searches 1,000 electronics products and 55,657 reviews, updates carts and reserves stock across three simulated warehouses.
 
-A shopping assistant over 1,000 Amazon Electronics products and 55,000+ indexed reviews, with generated stock in three warehouses (the dataset has no inventory). A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
+What happens if a connection drops after a shopper approves a cart addition? **LangGraph checkpoints** preserve the proposed action. PostgreSQL records an **idempotency key** in the same transaction as the cart update. Replaying that operation cannot double the quantity.
 
-It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions. All tests run offline with no API keys.
+[Architecture](docs/design.md) · [Decisions](docs/decisions.md) · [Live evaluations](docs/perf.md) · [AWS runbook](docs/ops.md)
+
+## From a question to a stock reservation
+
+> “Which earbuds under $80 have good battery life? Hold two pairs of the cheaper ones.”
 
 ```mermaid
 flowchart LR
-    Shopper(("Shopper")) -->|"HTTPS"| ALB
-
-    subgraph AWS["AWS (ECS Fargate + RDS)"]
-        ALB["ALB"] --> UI["Streamlit UI<br/>Fargate"]
-        ALB -->|"/v1 · /health"| API
-        UI -->|"REST + SSE · JWT"| API["FastAPI Backend · Fargate<br/>LangGraph · LiteLLM · BM25"]
-        PG[("RDS PostgreSQL 16<br/>catalog · carts · stock · checkpoints")] <--> API
-        CW["CloudWatch<br/>logs · metrics · alarms"] <-.- UI
-        CW <-.- API
-    end
-
-    API --> LLMs["OpenAI: LLMs + embeddings<br/>Anthropic: fallback LLMs"]
-    API --> Qdrant[("Qdrant Cloud<br/>dense + BM25, int8")]
-    API -->|"1 s timeout"| Cohere["Cohere Rerank"]
-    API -.-> LS["LangSmith (optional)<br/>traces · feedback"]
+    Client[Streamlit] -->|JWT and SSE| API[FastAPI]
+    API --> C[LangGraph coordinator]
+    C --> Q["Product Q&A"]
+    C --> A[Cart and reservations]
+    Q --> Search[Qdrant and Cohere]
+    Q --> P[(PostgreSQL)]
+    A -->|Cart and stock transactions| P
+    C -->|Checkpoints| P
 ```
 
-## What's in it
+1. **Find evidence.** The coordinator delegates one task at a time to two specialists. The Q&A worker searches dense embeddings and BM25 in Qdrant, applying the budget to both searches before reciprocal rank fusion. Cohere reranks the candidates. Review excerpts stay attached to the product IDs the worker actually retrieved.
+2. **Confirm intent.** If the product is ambiguous, the assistant asks the shopper to choose. The cart worker proposes a reservation. The server resolves titles and prices, saves a checkpoint and streams an approval request. A price change requires a fresh decision.
+3. **Commit once.** PostgreSQL serializes retries by operation key, locks stock rows in a consistent order and allocates all requested units or none. A reservation lasts 30 minutes. Adding to a cart is a separate, approval-gated operation and holds no stock.
 
-- **Agents:** A LangGraph coordinator and two workers built from one generic worker subgraph. Cart additions and stock reservations pause at an approval gate via `interrupt()`; once the shopper approves, the turn resumes from a Postgres checkpoint without repeating earlier model calls.
-- **Agent harness:** Step caps, a cap of 3 product searches per task, a token budget and a 60 s turn timeout, with model fallback (GPT-6 Sol → Claude Sonnet 5.5 for the coordinator, GPT-6 Luna → Claude Haiku 5.5 for the workers) through a LiteLLM router.
-- **Retrieval:** Qdrant dense and BM25 prefetch with filters pushed inside, reciprocal rank fusion, then Cohere rerank behind a 1 s timeout that falls back to the fused order.
-- **Backend:** FastAPI with SSE progress events and JWT auth. One Postgres holds the catalog, carts, stock, checkpoints, per-user rate limits and a fenced lease that allows one active run per thread. Reservations lock stock rows in sorted order to avoid deadlocks and are idempotent per tool call.
-- **Structure:** A layered monolith (`api → agents → services → domain`) whose import rules are enforced in CI.
-- **Evals:** Five evaluation suites on live APIs, from first-step routing to whole conversations graded on the cart and reservations left in Postgres. Routing and tool-choice smoke suites gate pull requests.
-- **Ops:** Terraform for ECS Fargate, RDS and an ALB; GitHub Actions deploys through OIDC with database migrations, automatic rollback and a live smoke test.
+## Where to review the implementation
 
-## Results
+| Failure mode | Implementation and evidence |
+|---|---|
+| A model reports success before its tool runs | The [worker](src/shopassist/agents/worker.py) discards premature reports. [Graph tests](tests/graph/test_coordinator_graph.py) cover approval, replay and price changes. |
+| Two shoppers compete for the last unit | The [inventory repository](src/shopassist/infra/repositories/inventory.py) allocates inside a transaction. [Concurrency tests](tests/integration/test_reservations.py) race 20 requests for five units. |
+| A provider stalls or the client disconnects | [Model fallback](src/shopassist/llm/router.yaml), a [60-second request deadline](src/shopassist/agents/runner.py) and a thread lease bound the work. [Stream tests](tests/graph/test_runner.py) exercise cancellation and recovery. |
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. Answer quality averages two runs (correctness 0.862 and 0.894); search is scored directly against the index, without the agents. The judge is Claude Opus 5.5, which the live app never calls.
+## What the evaluations showed
 
-| What | Result | Rows | Gate |
-|---|---|---|---|
-| Routing accuracy | 1.000 | 102 | ≥ 0.90, in CI |
-| Injections, off-topic, store-policy and price requests declined | 28 of 28 | 28 | ≥ 0.95, in CI |
-| Tool choice: right tool / exact arguments | 0.989 / 0.966 | 87 | ≥ 0.90, in CI (60-row smoke) |
-| Whole conversations passing all 3 runs | 42 of 42 | 42 × 3 | none |
-| Answer correctness | 0.878 | 94 × 2 | ≥ 0.80, local |
-| Answer faithfulness | 0.972 | 94 × 2 | none |
-| Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
+December 11, 2026 · Live OpenAI, Anthropic and Cohere APIs · Local PostgreSQL and Qdrant
 
-- **Judge check:** On 50 verdicts labeled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported rather than gated.
-- **Cost and latency:** A first product question costs about $0.013 and takes about 9 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that cost is the coordinator's stronger model.
-- **Search:** Scored on 37 need-based queries that name no brand or model, with all 276 products across the three search modes' top fives graded by hand. Dense search alone scored nDCG@5 0.904 vs. 0.918 for the full pipeline (BM25 fusion and reranking), a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
+| Measurement | Result |
+|---|---:|
+| Correct coordinator decision | 102/102 |
+| Correct first tool and arguments | 84/87 |
+| Conversation scenarios passing all three attempts | 42/42 |
+| Follow-up answers accepted by the rubric judge | 82/94 |
+| Median time for a first product question | 7.8 s across 4 turns |
 
-Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
+The conversation tests check final carts and reservations in PostgreSQL. These scenarios informed prompt development. Separate [cross-layer tests](tests/api/test_cross_layer.py) exercise authentication, SSE, approval recovery and Streamlit.
 
-## Problems that measuring caught
+**Reranking helped exact lookup.** Mean reciprocal rank rose from 0.921 to 0.957 over 150 synthetic queries. On 37 hand-labeled shopping needs, dense search and the full pipeline tied at 0.827 precision@5. The [full report](docs/perf.md) includes misses, costs, sample sizes and limitations.
 
-Four problems that showed up only once they were measured, and what each led to.
+## Verify locally
 
-1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964.
-2. **Reranking made up about 80% of a product question's cost (before the coordinator model upgrade), and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
-3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time. That benchmark is marked spent instead of being re-quoted.
-4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (the conversation suite scored 0.881 before the fix). Fixing the routing, and later folding `inventory` into `qna` (reads) and `cart` (reservations), removed that handoff altogether.
-
-## Run it
-
-Requires [uv](https://docs.astral.sh/uv/) and Docker.
+With [uv](https://docs.astral.sh/uv/) and Docker running, the following checks need no API keys.
 
 ```bash
 uv python install 3.14
-uv sync
-make check   # lint, import rules, mypy --strict, and the full offline test suite
-make dev     # starts Postgres, Qdrant, API (:8000) and UI (:8501) in the foreground
-make seed    # in another terminal: migrations, 30 synthetic products, warehouse stock
+uv sync --frozen
+make check
 ```
 
-Open http://localhost:8501 and sign in with any lowercase username (`a-z`, `0-9`, `_` or `-`, 3–32 chars), a password of 8 or more characters, and the access code `local-access`. The first sign-in registers the user.
+This runs Ruff, import checks, strict mypy and pytest. Testcontainers starts real PostgreSQL and Qdrant instances. Scripted models exercise tool calls, approvals and retries deterministically.
 
-The stack runs offline by default with a fake model. For live agents, copy [`.env.example`](.env.example) to `.env` (which already sets `LLM__FAKE=false`), add the three API keys, and ingest the real catalog as described in [`docs/design.md`](docs/design.md#catalog-evaluations-and-deployment).
+To explore the UI, run `make dev` without a `.env` file. In another terminal, run `make seed` once. [Open Streamlit](http://localhost:8501) and register with access code `local-access`. Offline chat returns a fixed notice. For real model calls, follow the [live catalog setup](docs/design.md#ingesting-the-amazon-electronics-catalog).
 
-## Docs
-
-- [`docs/design.md`](docs/design.md): architecture, agent graph, retrieval pipeline, safety, all results, tradeoffs
-- [`docs/decisions.md`](docs/decisions.md): each decision and why
-- [`docs/perf.md`](docs/perf.md): cost and latency per turn
-- [`docs/ops.md`](docs/ops.md): AWS setup, deploy and teardown
-- [`docs/backlog.md`](docs/backlog.md): planned work
+[Terraform](infra/terraform/) provisions ECS Fargate, RDS and an HTTPS load balancer. The [deployment workflow](.github/workflows/deploy.yaml) runs migrations before rollout and checks a live search for a known product. CloudWatch records turn outcomes and latency. Optional LangSmith traces connect model calls to shopper feedback.
