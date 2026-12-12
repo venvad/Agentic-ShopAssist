@@ -23,7 +23,7 @@ async def check_availability(asins: list[str], config: RunnableConfig) -> tuple[
 
     Example: check_availability(asins=["B0EXAMPLE1", "B0EXAMPLE2"])
     """
-    stock = await RequestContext.from_config(config).inventory.check_availability(asins)
+    stock = await RequestContext.from_config(config).inventory.get_availability(asins)
     lines = []
     for asin in dict.fromkeys(asins):
         by_warehouse = stock.get(asin)

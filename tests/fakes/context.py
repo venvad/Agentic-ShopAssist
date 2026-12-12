@@ -5,7 +5,6 @@ from shopassist.domain.ports import Reranker
 from shopassist.retrieval.rerank import NoopReranker
 from shopassist.services.cart_service import CartService
 from shopassist.services.catalog_service import CatalogService
-from shopassist.services.inventory_service import InventoryService
 from tests.fakes.ports import FakeCartStore, FakeCatalog, FakeIndex, FakeInventoryStore
 
 
@@ -25,5 +24,5 @@ def fake_context(
         thread_id=thread_id,
         catalog=CatalogService(index, catalog, reranker or NoopReranker()),
         carts=CartService(carts or FakeCartStore(products), catalog, stock),
-        inventory=InventoryService(stock),
+        inventory=stock,
     )

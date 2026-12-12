@@ -21,7 +21,7 @@ Non-obvious architectural choices, grouped by area. Reversed choices live in git
 - **Cart and inventory domain rules:**
   - `CartService.add` caps cart quantity at warehouse availability excluding the shopper's own active holds ("reserve, then add to cart" must work). It is an unlocked read: a cart is not a stock lock, so two shoppers may still add the last unit.
   - `remove_from_cart` accepts an optional `quantity` (1–20); omitting it or requesting at least the current quantity removes the line. Without it, partial removals wiped the whole line with no approval.
-  - `InventoryRepository.reserve` owns the Postgres transaction and sorted `SELECT ... FOR UPDATE` row locks (separate from the `GROUP BY` availability query), and invokes the pure `allocate` function from `services/inventory_service.py` while holding the locks, which keeps the business rule unit-testable without a database.
+  - Both inventory stores use the same allocation rule in domain/inventory.py. Postgres locks stock rows in sorted order before reading availability and allocating units in the same transaction.
   - `seed_inventory` seeds deterministic stock (`SHA-256(asin|warehouse_id)` → 0–25 units in each of 3 warehouses) only for priced products: 796 of the 1,000. The 204 listings with no price in the Amazon dataset stay unstocked, so a shopper is never shown units of an item the cart refuses. `check_availability` reports them as "not stocked", and `reserve_items` fails with `insufficient_stock` (0 available) rather than the cart's `not_purchasable`. Seeding never deletes rows, so a database seeded before this change needs the one-off cleanup in [`ops.md`](ops.md#remove-stock-from-unpriced-products).
 
 ## Search & Ingestion
