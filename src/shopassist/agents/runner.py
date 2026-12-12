@@ -274,8 +274,10 @@ class AgentRunner:
                 seq=events.next_seq(),
                 turn_id=events.turn_id,
                 answer=turn.answer,
-                products=[ProductCard.from_product(p) for p in products.values()],
-                cart=CartView.from_cart(cart),
+                products=[
+                    ProductCard.model_validate(p, from_attributes=True) for p in products.values()
+                ],
+                cart=CartView.model_validate(cart, from_attributes=True),
             )
 
 

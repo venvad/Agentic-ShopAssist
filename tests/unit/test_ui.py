@@ -7,6 +7,7 @@ from ui.app import (
     SignedOutError,
     _problem_detail,
     escape_dollars,
+    open_thread,
     stream_events,
     thread_state,
 )
@@ -86,3 +87,16 @@ def test_thread_state_restores_the_chat_history_and_pending_approval(
     assert history == body["messages"]
     assert restored is not None
     assert (restored.interrupt_id, restored.turn_id) == ("i1", "t2")
+
+
+def test_restore_does_not_replace_a_thread_on_server_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ui.app._auth", lambda: {})
+
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        return httpx.Response(503, json={"detail": "Try later"})
+
+    with httpx.Client(transport=httpx.MockTransport(unavailable), base_url="http://test") as client:
+        monkeypatch.setattr("ui.app.api", lambda: client)
+        with pytest.raises(APIError, match="Try later"):
+            open_thread("existing")

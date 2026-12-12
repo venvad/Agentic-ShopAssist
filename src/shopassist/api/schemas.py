@@ -19,6 +19,7 @@ class TokenRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     expires_in: int  # seconds
+    feedback_enabled: bool
 
 
 class ThreadCreated(BaseModel):

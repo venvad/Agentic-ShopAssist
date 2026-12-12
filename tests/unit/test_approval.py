@@ -2,11 +2,11 @@ import pytest
 
 from shopassist.agents.approval import (
     ApprovalRequest,
-    ProposedAction,
     describe_action,
     read_decisions,
     request_approval,
 )
+from shopassist.agents.events import ProposedAction
 from shopassist.agents.specs import SPECS
 from shopassist.agents.tools.registry import ItemsArgs
 from tests.fakes.context import fake_context

@@ -42,7 +42,9 @@ class SignedOutError(Exception):
 
 
 class APIError(Exception):
-    """The API answered with a problem+json error; the message is its `detail`."""
+    def __init__(self, response: httpx.Response) -> None:
+        super().__init__(_problem_detail(response))
+        self.status = response.status_code
 
 
 @st.cache_resource
@@ -54,6 +56,10 @@ def main() -> None:
     st.set_page_config(page_title="Shopping assistant", page_icon="🛒")
     try:
         if "token" in st.session_state:
+            if st.sidebar.button("Sign out"):
+                st.session_state.clear()
+                st.query_params.clear()
+                st.rerun()
             chat()
         else:
             sign_in()
@@ -81,7 +87,9 @@ def sign_in() -> None:
     if response.is_error:
         st.error(_problem_detail(response))
         return
-    st.session_state.token = response.json()["access_token"]
+    token = response.json()
+    st.session_state.token = token["access_token"]
+    st.session_state.feedback_enabled = token.get("feedback_enabled", False)
     st.rerun()
 
 
@@ -131,7 +139,9 @@ def open_thread(thread_id: str | None) -> None:
     if thread_id:
         try:
             history, pending = thread_state(thread_id)
-        except APIError:
+        except APIError as exc:
+            if exc.status != httpx.codes.NOT_FOUND:
+                raise
             thread_id = None  # gone, or someone else's: start afresh
     if not thread_id:
         thread_id = call("POST", "/v1/threads").json()["thread_id"]
@@ -169,7 +179,7 @@ def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = N
                     if user_text is not None:
                         st.session_state.history.append({"role": "user", "text": user_text})
                 case AgentStep(agent=agent, status="started"):
-                    status.write(f"Asked the {agent} agent")
+                    status.write("Checking products…" if agent == "qna" else "Checking your cart…")
                 case ToolCalled(summary=summary):
                     status.write(f"{summary}…")
                 case ApprovalRequired(interrupt_id=interrupt_id, turn_id=turn_id, actions=actions):
@@ -185,7 +195,7 @@ def stream_turn(path: str, body: dict[str, object], *, user_text: str | None = N
                             "role": "assistant",
                             "text": answer,
                             "products": products,
-                            "trace_id": trace_id,  # what feedback on this answer refers to
+                            "trace_id": trace_id if st.session_state.feedback_enabled else None,
                         }
                     )
                     status.update(label="Done", state="complete")
@@ -210,24 +220,28 @@ def stream_events(path: str, body: dict[str, object]) -> Iterator[StreamEvent]:
 def approval_form(pending: PendingApproval) -> dict[str, object] | None:
     """Ask for a decision on every proposed action; the request body once submitted."""
     st.info("The assistant needs your approval to continue.")
-    with st.form("approval"):
-        decisions = []
-        for action in pending.actions:
-            st.markdown(f"**{escape_dollars(action.description)}**")
-            choice = st.radio(
-                "Decision", ["Approve", "Reject"], key=f"choice-{action.action_id}", horizontal=True
-            )
-            comment = st.text_input("Comment (optional)", key=f"comment-{action.action_id}")
-            decisions.append(
-                {
-                    "action_id": action.action_id,
-                    "approved": choice == "Approve",
-                    "comment": comment or None,
-                }
-            )
-        if not st.form_submit_button("Send"):
-            return None
-    return {"decisions": decisions}
+    decisions = []
+    for action in pending.actions:
+        key = f"{pending.interrupt_id}-{action.action_id}"
+        st.markdown(f"**{escape_dollars(action.description)}**")
+        choice = st.radio(
+            "Decision", ["Approve", "Reject"], index=None, key=f"choice-{key}", horizontal=True
+        )
+        if choice is None:
+            continue
+        comment = None
+        if choice == "Reject":
+            comment = st.text_input("Reason (optional)", key=f"comment-{key}", max_chars=2000)
+        decisions.append(
+            {
+                "action_id": action.action_id,
+                "approved": choice == "Approve",
+                "comment": comment or None,
+            }
+        )
+    if st.button("Send", disabled=len(decisions) != len(pending.actions)):
+        return {"decisions": decisions}
+    return None
 
 
 def show_products(products: list[ProductCard]) -> None:
@@ -292,7 +306,7 @@ def _raise_for_problem(response: httpx.Response) -> None:
     if response.status_code == httpx.codes.UNAUTHORIZED:
         raise SignedOutError
     if response.is_error:
-        raise APIError(_problem_detail(response))
+        raise APIError(response)
 
 
 def _problem_detail(response: httpx.Response) -> str:
