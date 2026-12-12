@@ -33,8 +33,7 @@ resource "aws_db_subnet_group" "main" {
   subnet_ids = aws_subnet.private[*].id
 }
 
-# Every row can be rebuilt from the input files (docs/ops.md), so destroy takes no final
-# snapshot and needs no deletion protection.
+# Disposable demo database. Destroy drops accounts, chats, carts and holds with no final snapshot.
 resource "aws_db_instance" "main" {
   identifier     = "shopassist"
   engine         = "postgres"

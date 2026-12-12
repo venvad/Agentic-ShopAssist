@@ -12,3 +12,9 @@ docs
 tests
 evals
 infra
+
+# Local deployment secrets and saved plans
+app.json
+migrator.json
+tfplan
+*.tfplan

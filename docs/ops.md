@@ -6,7 +6,6 @@ Requires: AWS CLI v2 with the [Session Manager plugin](https://docs.aws.amazon.c
 
 ```bash
 export AWS_REGION=us-east-1
-tf() { terraform -chdir=infra/terraform "$@"; }
 ```
 
 ## One-time setup
@@ -25,22 +24,26 @@ aws s3api put-public-access-block --bucket "$STATE_BUCKET" --public-access-block
 
 ```bash
 cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars   # fill it in
-tf init -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION"
-tf plan -var desired_count=0 -out=tfplan
-tf apply tfplan
+terraform -chdir=infra/terraform init -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION"
 ```
 
-If the account already has a GitHub OIDC provider, import it first:
+**Shared OIDC provider warning.** Importing the account’s GitHub provider gives this stack permission to destroy it. If other projects rely on it, use a Terraform data source and update the trust policy reference before applying. Only import an existing provider if this stack should own it.
 
 ```bash
-tf import aws_iam_openid_connect_provider.github \
+terraform -chdir=infra/terraform import aws_iam_openid_connect_provider.github \
   "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):oidc-provider/token.actions.githubusercontent.com"
+```
+
+Review the proposed changes and approve the apply with both services stopped.
+
+```bash
+terraform -chdir=infra/terraform apply -var desired_count=0
 ```
 
 **3. Push `initial` images** (linux/amd64, even on Apple Silicon):
 
 ```bash
-REGISTRY=$(tf output -json ecr_repository_urls | jq -r .api | cut -d/ -f1)
+REGISTRY=$(terraform -chdir=infra/terraform output -json ecr_repository_urls | jq -r .api | cut -d/ -f1)
 aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
 for image in api ui; do
   docker build --platform linux/amd64 -f "docker/$image.Dockerfile" -t "$REGISTRY/shopassist-$image:initial" .
@@ -51,22 +54,29 @@ done
 **4. Secrets.** Generate the database passwords in this shell now, because step 6 reuses `$APP_DB_PASSWORD` and `$MIGRATOR_DB_PASSWORD`. RDS Postgres 16 requires TLS (`sslmode=require`). ECS fails to start if any referenced key is missing; `LANGSMITH_API_KEY` may be `""` (tracing stays off).
 
 ```bash
-DB=$(tf output -raw db_address)
+DB=$(terraform -chdir=infra/terraform output -raw db_address)
 APP_DB_PASSWORD=$(openssl rand -hex 24)
 MIGRATOR_DB_PASSWORD=$(openssl rand -hex 24)
 
-jq -n --arg db "$DB" --arg pw "$MIGRATOR_DB_PASSWORD" \
-  '{DB__MIGRATOR_DSN: "postgresql://migrator:\($pw)@\($db):5432/shopassist?sslmode=require"}' > migrator.json
+(
+  set -eu
+  umask 077
+  secrets_dir=$(mktemp -d /tmp/shopassist.XXXXXXXX)
+  trap 'rm -f "$secrets_dir/app.json" "$secrets_dir/migrator.json"; rmdir "$secrets_dir"' EXIT
+  cd "$secrets_dir"
+  jq -n --arg db "$DB" --arg pw "$MIGRATOR_DB_PASSWORD" \
+    '{DB__MIGRATOR_DSN: "postgresql://migrator:\($pw)@\($db):5432/shopassist?sslmode=require"}' > migrator.json
 
-jq -n --arg db "$DB" --arg pw "$APP_DB_PASSWORD" --arg jwt "$(openssl rand -hex 32)" '{
-  OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", COHERE_API_KEY: "", QDRANT__API_KEY: "",
-  LANGSMITH_API_KEY: "", AUTH__ACCESS_CODE: "", AUTH__JWT_SECRET: $jwt,
-  DB__DSN: "postgresql://app:\($pw)@\($db):5432/shopassist?sslmode=require"}' > app.json
-# fill in the empty values in app.json, then:
+  jq -n --arg db "$DB" --arg pw "$APP_DB_PASSWORD" --arg jwt "$(openssl rand -hex 32)" '{
+    OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", COHERE_API_KEY: "", QDRANT__API_KEY: "",
+    LANGSMITH_API_KEY: "", AUTH__ACCESS_CODE: "", AUTH__JWT_SECRET: $jwt,
+    DB__DSN: "postgresql://app:\($pw)@\($db):5432/shopassist?sslmode=require"}' > app.json
+  # Fill in the provider keys and access code, then save and close.
+  "${EDITOR:-vi}" app.json
 
-aws secretsmanager put-secret-value --secret-id shopassist/migrator --secret-string file://migrator.json
-aws secretsmanager put-secret-value --secret-id shopassist/app --secret-string file://app.json
-rm migrator.json app.json
+  aws secretsmanager put-secret-value --secret-id shopassist/migrator --secret-string file://migrator.json
+  aws secretsmanager put-secret-value --secret-id shopassist/app --secret-string file://app.json
+)
 ```
 
 **5. Tunnel to private RDS** (run in a second terminal and leave open; also used for reindexing). It re-exports everything it needs because a new terminal has none of the variables above:
@@ -93,7 +103,7 @@ If `start-session` says the target isn't connected yet, wait 30 s and retry. The
 **6. Roles and schemas** (`migrations/bootstrap.sql`), through the tunnel, then replace the script's local passwords:
 
 ```bash
-export PGPASSWORD=$(aws secretsmanager get-secret-value --secret-id "$(tf output -raw db_admin_secret_arn)" \
+export PGPASSWORD=$(aws secretsmanager get-secret-value --secret-id "$(terraform -chdir=infra/terraform output -raw db_admin_secret_arn)" \
   --query SecretString --output text | jq -r .password)
 psql_admin() {
   docker run --rm -i -e PGPASSWORD postgres:16-alpine psql -v ON_ERROR_STOP=1 \
@@ -120,8 +130,8 @@ uv run shopassist seed-inventory
 **8. Start the services** (restore `desired_count` to 1), verify readiness, then stop the tunnel task:
 
 ```bash
-tf plan -out=tfplan && tf apply tfplan
-curl --fail "$(tf output -raw app_url)/health/ready"
+terraform -chdir=infra/terraform apply
+curl --fail "$(terraform -chdir=infra/terraform output -raw app_url)/health/ready"
 ```
 
 **9. GitHub `production` environment and CI settings** (the deploy role trusts only `production`; the smoke-test user registers on first sign-in):
@@ -129,8 +139,8 @@ curl --fail "$(tf output -raw app_url)/health/ready"
 ```bash
 gh api -X PUT "repos/{owner}/{repo}/environments/production"
 gh variable set AWS_REGION --body "$AWS_REGION"
-gh variable set AWS_DEPLOY_ROLE_ARN --body "$(tf output -raw github_deploy_role_arn)"
-gh variable set APP_URL --body "$(tf output -raw app_url)"
+gh variable set AWS_DEPLOY_ROLE_ARN --body "$(terraform -chdir=infra/terraform output -raw github_deploy_role_arn)"
+gh variable set APP_URL --body "$(terraform -chdir=infra/terraform output -raw app_url)"
 gh secret set SMOKE_USERNAME --env production --body smoke-test
 gh secret set SMOKE_PASSWORD --env production --body "$(openssl rand -hex 16)"
 gh secret set ACCESS_CODE --env production   # paste AUTH__ACCESS_CODE
@@ -146,17 +156,17 @@ Migrations must stay backward compatible (expand, deploy, then contract in a lat
 
 ## Rollback
 
-Unhealthy rollouts roll back automatically via the ECS circuit breaker. To roll back manually (`shopassist-ui` works the same way):
+The ECS circuit breaker rolls back an unhealthy service rollout. A later smoke-test failure leaves the new tasks running. The check requires a product search, the Mix Hero earbuds card (B09Y1PXP1N) and a final answer naming the brand. If you change catalogs, update the query and expected product together. Inspect the failure and roll back manually when needed. To roll back manually (`shopassist-ui` works the same way):
 
 ```bash
 aws ecs list-task-definitions --family-prefix shopassist-api --sort DESC --max-items 5
-aws ecs update-service --cluster shopassist --service shopassist-api --task-definition shopassist-api:<revision>
+aws ecs update-service --cluster shopassist --service shopassist-api --task-definition "shopassist-api:${GOOD_REVISION:?Set GOOD_REVISION to the working revision number}"
 ```
 
 If the bad revision was hand-registered with a changed command, env, or size, deregister it so the next CI deploy doesn't inherit it (CI copies the latest active revision and replaces only image + `APP_VERSION`):
 
 ```bash
-aws ecs deregister-task-definition --task-definition shopassist-api:<bad revision>
+aws ecs deregister-task-definition --task-definition "shopassist-api:${BAD_REVISION:?Set BAD_REVISION to the faulty revision number}"
 ```
 
 ## Reindex
@@ -188,9 +198,16 @@ COMMIT;
 Tasks read secrets at startup, so update Secrets Manager and force a new deployment:
 
 ```bash
-aws secretsmanager get-secret-value --secret-id shopassist/app --query SecretString --output text > app.json
-# edit app.json
-aws secretsmanager put-secret-value --secret-id shopassist/app --secret-string file://app.json && rm app.json
+(
+  set -eu
+  umask 077
+  secrets_dir=$(mktemp -d /tmp/shopassist.XXXXXXXX)
+  trap 'rm -f "$secrets_dir/app.json" "$secrets_dir/migrator.json"; rmdir "$secrets_dir"' EXIT
+  cd "$secrets_dir"
+  aws secretsmanager get-secret-value --secret-id shopassist/app --query SecretString --output text > app.json
+  "${EDITOR:-vi}" app.json
+  aws secretsmanager put-secret-value --secret-id shopassist/app --secret-string file://app.json
+)
 aws ecs update-service --cluster shopassist --service shopassist-api --force-new-deployment
 ```
 
@@ -223,13 +240,21 @@ filter ispresent(`turn.duration_ms`) | stats pct(`turn.duration_ms`, 50), pct(`t
 
 ## Cost control
 
-Roughly $115/month with 1 task per service (`us-east-1` list prices): NAT gateway ~$35, ALB ~$20, RDS ~$15, public IPv4s ~$11, Fargate API (0.5 vCPU / 2 GB) ~$21, UI ~$9. LLM spend is separate (`shopassist-llm-daily-cost` alarms above `daily_llm_budget_usd`).
+### Pause or resume
+
+Disable automatic deployment and stop the Fargate services. The load balancer, NAT gateway, database and other resources still incur charges.
 
 ```bash
-tf apply -var desired_count=0           # pause Fargate; NAT, ALB and RDS still bill (~$80/month)
-
-gh variable delete AWS_DEPLOY_ROLE_ARN  # deploy.yaml skips green instead of failing on merges
-tf destroy                              # removes stack, ECR images, secrets (no recovery window) and logs
+gh variable delete AWS_DEPLOY_ROLE_ARN
+terraform -chdir=infra/terraform apply -var desired_count=0
 ```
 
-Only the S3 state bucket and Route 53 hosted zone (~$0.50/month) remain after `tf destroy`. Rebuild from step 2.
+To resume, run `terraform -chdir=infra/terraform apply` with the usual task count, check readiness and restore `AWS_DEPLOY_ROLE_ARN` as in step 9.
+
+## Permanent teardown
+
+**Destroying this stack deletes the database without a final snapshot.** The catalog files cannot restore accounts, passwords, conversations, checkpoints, carts or reservations. Back up any data you need and verify you can restore it first. ECR images, logs and secrets are also deleted. Secrets have no recovery window.
+
+Disable automatic deployments as above. Review `terraform -chdir=infra/terraform plan -destroy` before running `terraform -chdir=infra/terraform destroy`. Stop if the plan includes a shared GitHub OIDC provider. Transfer its management out of this stack first or deployments in other repositories may break.
+
+The state bucket, hosted zone and external Qdrant cluster are managed separately. Check their ongoing costs.
