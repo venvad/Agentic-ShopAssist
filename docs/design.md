@@ -72,7 +72,9 @@ Review searches use the same two retrieval methods, restricted to the requested 
 
 ## Measured results
 
-[Performance measurements](perf.md) record the environment, sample sizes and limitations. The [evaluation datasets](../evals/datasets/) cover retrieval, routing, tool arguments, answer quality, multi-turn behavior and cost. [Thresholds](../evals/thresholds.yaml) determine which scores can fail a run.
+The [December 11 evaluation](perf.md) covers 102 routing cases, 87 first-step tool decisions and 42 conversation scenarios. The largest gap was answer quality. The judge accepted 82 of 94 follow-ups, including 13 of 16 questions where a specification was missing.
+
+The [evaluation datasets](../evals/datasets/) cover retrieval, routing, tool arguments, answer quality, multi-turn behavior and cost. [Thresholds](../evals/thresholds.yaml) determine which scores can fail a run.
 
 ## Known shortfalls and open gaps
 

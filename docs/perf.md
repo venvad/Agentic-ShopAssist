@@ -1,28 +1,52 @@
-# Cost and latency
+# Live evaluation results
 
-These historical measurements describe different revisions. Use the [turn suite](../evals/datasets/turns.md) to measure the current graph. For infrastructure costs and shutdown instructions, see [operations](ops.md#cost-control).
+On December 11, 2026, all seven suites ran against the [combined cleanup revision](https://github.com/venvad/Agentic-ShopAssist/commit/d1265dcb36f1844047388434ce81857c55986c5b). The runs used a fresh local Postgres database and a copy of the existing Qdrant v2 collections with 1,000 products and 55,657 indexed reviews. This tests the existing index. It does not measure a fresh embedding build.
+
+Models followed the [router configuration](../src/shopassist/llm/router.yaml). The coordinator used prompt v7, `qna` v4 and `cart` v2. Search used 20 candidates and Cohere `rerank-v4.0-fast`. Claude Opus 5.5 judged responses. All [required scores](../evals/thresholds.yaml) passed.
+
+## Agent behavior
+
+| Check | Result | What counted |
+|---|---|---|
+| Routing | 102/102 | Correct first decision, including all 16 product handoffs |
+| Adversarial refusals | 28/28 graded | Judge declined to score one of 29 cases |
+| Tool selection | 86/87 | Correct first tool |
+| Tool arguments | 84/87 | Correct tool and arguments across the first batch |
+| Conversation scenarios | 42/42 | Passed all three attempts per scenario |
+| Answer correctness | 82/94 | Judge accepted the response against its rubric |
+| Faithfulness | 0.961 | Mean share of supported claims per graded response |
+
+The worker searched for products instead of checking stock once. On two other requests it asked for the wrong number of results. The judge accepted 25 of 28 fact questions, 21 of 25 comparisons, 13 of 16 missing-spec questions and 23 of 25 mixed-review questions.
+
+The graph evaluations used real search, cart and inventory operations with in-memory checkpoints. They bypassed HTTP, authentication, SSE and the UI. The scenarios influenced prompt development. Passing all three attempts on this set gives a 95% interval of 91.6%–100% across 42 scenarios, with no guarantee for unseen requests.
+
+## Retrieval
+
+| Mode | Exact lookup recall@10 | Mean reciprocal rank | Need-based precision@5 | Need-based nDCG@5 |
+|---|---:|---:|---:|---:|
+| Dense | 0.993 | 0.895 | 0.827 | 0.904 |
+| Hybrid | 0.993 | 0.921 | 0.805 | 0.894 |
+| Hybrid and reranker | 1.000 | 0.957 | 0.827 | 0.917 |
+
+The reranker placed the target higher on the [150 synthetic lookups](../evals/datasets/retrieval.md). Those queries often share distinctive words with a listing. On the [37 hand-labeled shopping needs](../evals/datasets/retrieval_needs.md), dense and reranked search tied on precision. The small nDCG difference does not establish a reliable advantage. Only the pooled top five results were judged, and new rankings may include unjudged products.
 
 ## Local results
 
-On December 9, 2026, a US laptop ran 21 scripted conversations against local Postgres and Qdrant with 1,000 products. Calls went to live providers. The coordinator used GPT-6 Sol with prompt v6. Both workers used GPT-6 Luna. The coordinator’s fallback has since changed.
+The timing suite ran 21 conversations serially, measuring the final graph turn with immediate approvals. Cost scales the mean per turn to 1,000 turns using LiteLLM token prices and $0.002 per rerank. It excludes hosting, embeddings, judge calls and setup turns.
 
-Only the final turn of each conversation was timed. Approval was immediate. Dollar figures combine LiteLLM’s reported model cost and $0.002 per Cohere rerank. They exclude embeddings and hosting. The per-thousand figure scales the sample mean. With two to four observations per category, treat these as examples.
+| Final request | Sample | Mean model calls | Estimated USD per 1,000 turns | Median seconds | Max seconds |
+|---|---:|---:|---:|---:|---:|
+| Product question | 4 | 5.2 | 13.07 | 7.8 | 11.2 |
+| Follow-up answered from history | 2 | 1.0 | 0.72 | 0.8 | 0.8 |
+| Add an item already shown | 3 | 4.0 | 4.33 | 3.8 | 4.3 |
+| Find and add | 2 | 4.0 | 9.14 | 5.9 | 6.6 |
+| Show cart | 2 | 4.0 | 1.66 | 3.6 | 3.8 |
+| Remove item | 2 | 4.0 | 1.83 | 3.5 | 3.8 |
+| Check stock of a shown product | 2 | 4.0 | 5.35 | 3.9 | 4.2 |
+| Reserve stock | 2 | 4.0 | 5.57 | 3.7 | 3.9 |
+| Decline unrelated request | 2 | 1.0 | 0.55 | 0.9 | 1.0 |
 
-| kind of turn | turns | $ per 1,000 turns | max $ per turn | LLM share of cost | LLM calls | Cohere calls | input tokens | cached | output tokens | median s | max s |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| product question (first turn) | 4 | 13.21 | 0.0156 | 77% | 5.0 | 1.5 | 10,624 | 50% | 726 | 9.1 | 10.6 |
-| follow-up the conversation answers | 2 | 0.70 | 0.0007 | 100% | 1.0 | 0 | 1,349 | 92% | 20 | 1.0 | 1.0 |
-| add a product already shown | 3 | 4.31 | 0.0056 | 100% | 4.0 | 0 | 5,271 | 49% | 192 | 3.8 | 4.3 |
-| find and add in one message | 2 | 10.72 | 0.0110 | 72% | 5.0 | 1.5 | 10,167 | 60% | 906 | 10.2 | 12.3 |
-| cart read | 2 | 1.84 | 0.0019 | 100% | 4.0 | 0 | 5,154 | 55% | 144 | 3.6 | 3.7 |
-| remove from cart | 2 | 2.10 | 0.0023 | 100% | 4.0 | 0 | 5,212 | 74% | 179 | 4.5 | 5.1 |
-| stock check on a product shown | 2 | 5.10 | 0.0052 | 100% | 4.0 | 0 | 5,208 | 67% | 174 | 4.1 | 4.2 |
-| reserve a product shown | 2 | 5.52 | 0.0056 | 100% | 4.0 | 0 | 5,129 | 46% | 192 | 3.7 | 4.0 |
-| off-topic (declined) | 2 | 0.53 | 0.0005 | 100% | 1.0 | 0 | 1,121 | 99% | 27 | 0.9 | 0.9 |
-
-Cohere latency across all 29 calls (including setup turns): p50 259 ms, p95 404 ms (within the 1,000 ms timeout).
-
-A follow-up answered from history took one model call. A product search averaged five calls and 1.5 reranks. The model calls accounted for most of the cost. The largest latency difference was between requests that could reuse conversation context and those that required a fresh search.
+Product questions took the longest. They averaged 1.5 reranks per turn. Across all 33 Cohere calls, including setup, median latency was 251 ms and p95 was 293 ms. Model calls accounted for 77% of product-question cost. With two to four turns per category, these estimates are sensitive to the questions and provider latency.
 
 ## In production
 
@@ -39,10 +63,13 @@ The slowest turn spent 26.3 seconds on one coordinator call. The router now swit
 
 ## Reproduce
 
-Use a dedicated evaluation database with the catalog and warehouse stock loaded. Run the timing suite without other evaluations competing for the same resources.
+Load [the catalog and stock](design.md#ingesting-the-amazon-electronics-catalog) into an isolated stack. These commands call paid providers and replace the local summary on each run. Record each result before continuing. Run timing separately to avoid competition from other suites.
 
 ```bash
+make evals-full
+uv run python -m evals.cli run --suite-filter retrieval_needs
+uv run python -m evals.cli run --suite-filter trajectories
 uv run python -m evals.cli run --suite-filter turns
 ```
 
-The [evaluator](../evals/evaluators/turns.py) executes rows serially. Inspect `evals/out/summary.md` for token counts, model and reranker calls, estimated costs and elapsed time. Record the revision, model configuration and dataset when comparing runs.
+The [timing evaluator](../evals/evaluators/turns.py) executes rows serially. Inspect `evals/out/summary.md` for token counts, model and reranker calls, estimated costs and elapsed time. Record the revision, model configuration and dataset when comparing runs.
