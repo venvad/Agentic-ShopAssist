@@ -131,14 +131,19 @@ jobs:
               '{username: $u, password: $p, access_code: $c}' \
             | curl --fail --silent --show-error -H 'Content-Type: application/json' -d @- \
               "$APP_URL/v1/auth/token" \
-            | jq -r .access_token
+            | jq -er .access_token
           )
           thread=$(
             curl --fail --silent --show-error -X POST -H "Authorization: Bearer $token" \
-              "$APP_URL/v1/threads" | jq -r .thread_id
+              "$APP_URL/v1/threads" | jq -er .thread_id
           )
           curl --fail --silent --show-error --no-buffer --max-time 90 \
             -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-            -d '{"text": "Which wireless earbuds do you have?"}' \
+            -d '{"text": "Find the Mix Hero 200H wireless earbuds with charging case. Include the brand in your answer."}' \
             "$APP_URL/v1/threads/$thread/messages" > stream.txt
-          grep -q '^event: answer.completed' stream.txt || { cat stream.txt; exit 1; }
+          sed -n 's/^data: //p' stream.txt | jq -es '
+            any(.[]; .type == "tool.call" and .tool == "search_products") and
+            (last | .type == "answer.completed" and
+              (.answer | test("mix[ -]?hero"; "i")) and
+              any(.products[]; .asin == "B09Y1PXP1N"))
+          ' >/dev/null

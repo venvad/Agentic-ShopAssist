@@ -36,3 +36,9 @@ evals/out/
 *.tfstate
 *.tfstate.*
 terraform.tfvars
+
+# Local deployment secrets and saved plans
+app.json
+migrator.json
+tfplan
+*.tfplan
