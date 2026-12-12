@@ -24,5 +24,6 @@ async def create_token(body: TokenRequest, deps: Deps) -> TokenResponse:
     await login(deps.users, body.username, body.password)
     return TokenResponse(
         access_token=issue_token(deps.settings.auth, body.username),
+        feedback_enabled=deps.record_feedback is not None,
         expires_in=deps.settings.auth.token_ttl_min * 60,
     )

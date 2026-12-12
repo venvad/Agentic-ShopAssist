@@ -7,9 +7,8 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
 from shopassist.agents.approval import ApprovalRequest
+from shopassist.agents.events import AgentName as AgentName
 from shopassist.agents.tools.registry import Approval
-
-AgentName = Literal["qna", "cart"]
 
 PRODUCT_CONTEXT_SIZE = 20
 
