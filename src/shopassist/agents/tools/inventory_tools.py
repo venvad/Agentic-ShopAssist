@@ -7,7 +7,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from shopassist.agents.context import RequestContext
-from shopassist.agents.tools.registry import ItemArgs, ItemsArgs, ToolArtifact
+from shopassist.agents.tools.registry import ItemArgs, ItemsArgs, ToolArtifact, read_result
 from shopassist.domain.models import LineItem
 
 
@@ -24,15 +24,15 @@ async def check_availability(asins: list[str], config: RunnableConfig) -> tuple[
     Example: check_availability(asins=["B0EXAMPLE1", "B0EXAMPLE2"])
     """
     stock = await RequestContext.from_config(config).inventory.check_availability(asins)
-    lines = []
+    entries = []
     for asin in dict.fromkeys(asins):
         by_warehouse = stock.get(asin)
         if by_warehouse is None:
-            lines.append(f"[{asin}] not stocked")
+            entries.append((asin, f"[{asin}] not stocked"))
             continue
         counts = ", ".join(f"{w} {units}" for w, units in sorted(by_warehouse.items()))
-        lines.append(f"[{asin}] {counts} (total {sum(by_warehouse.values())})")
-    return "\n".join(lines), {"asins": [asin for asin in dict.fromkeys(asins) if asin in stock]}
+        entries.append((asin, f"[{asin}] {counts} (total {sum(by_warehouse.values())})"))
+    return read_result(entries, known=stock)
 
 
 @tool(args_schema=ItemsArgs, response_format="content_and_artifact")

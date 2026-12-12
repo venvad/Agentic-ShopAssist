@@ -33,14 +33,14 @@ def _shipped_router_settings() -> dict[str, Any]:
 
 
 def _deployments() -> list[dict[str, Any]]:
-    router = create_gateway(SETTINGS, metrics=False).chat("agent-default").router
+    router = create_gateway(SETTINGS, metrics=False)["agent-default"].router
     return list(router.registry().all())
 
 
 def test_one_model_per_entry_group_sharing_one_router() -> None:
     gateway = create_gateway(SETTINGS, metrics=False)
 
-    models = [gateway.chat(group) for group in ("router-fast", "agent-default")]
+    models = [gateway[group] for group in ("router-fast", "agent-default")]
 
     assert [m.model for m in models] == ["router-fast", "agent-default"]
     assert len({id(m.router) for m in models}) == 1
@@ -54,7 +54,7 @@ def test_each_deployment_gets_its_provider_key_from_settings() -> None:
 
 
 def test_fallbacks_go_from_openai_to_claude_in_each_tier() -> None:
-    router = create_gateway(SETTINGS, metrics=False).chat("agent-default").router
+    router = create_gateway(SETTINGS, metrics=False)["agent-default"].router
 
     assert router.settings().fallbacks == [
         {"router-fast": ["router-fast-claude"]},
@@ -68,7 +68,7 @@ def test_no_sampling_or_thinking_parameters_reach_claude() -> None:
     assert len(claude) == 2
     assert all(not {"temperature", "thinking", "reasoning_effort"} & p.keys() for p in claude)
     gateway = create_gateway(SETTINGS, metrics=False)
-    assert gateway.chat("agent-default")._default_params["temperature"] is None
+    assert gateway["agent-default"]._default_params["temperature"] is None
 
 
 def test_claude_deployments_cache_the_system_prompt() -> None:
@@ -88,7 +88,7 @@ async def test_offline_models_answer_every_group_with_the_offline_notice() -> No
     gateway = offline_gateway()
 
     for group in MODEL_GROUPS:
-        model = gateway.chat(group).bind_tools([], tool_choice="auto")
+        model = gateway[group].bind_tools([], tool_choice="auto")
         reply = await call_model(model, [HumanMessage("Any earbuds?")])
         assert reply.text == OFFLINE_ANSWER
         assert reply.tool_calls == []

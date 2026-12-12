@@ -18,7 +18,6 @@ from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
 from shopassist.ingestion.seed_inventory import WAREHOUSES
-from shopassist.llm.gateway import LLMGateway
 from shopassist.main import create_app
 from tests.fakes.llm import ScriptedChatModel
 from tests.fakes.ports import make_product
@@ -98,7 +97,7 @@ async def make_api(settings: Settings, pool: Pool) -> AsyncIterator[MakeApi]:
         ) -> Api:
             coordinator_model = coordinator_model or ScriptedChatModel(replies=coordinator or [])
             worker_model = ScriptedChatModel(replies=workers or [])
-            gateway = LLMGateway({"router-fast": coordinator_model, "agent-default": worker_model})
+            gateway = {"router-fast": coordinator_model, "agent-default": worker_model}
             app_settings = settings.model_copy(update={"limits": limits or LimitsSettings()})
             app = create_app(app_settings, gateway=gateway)
             await stack.enter_async_context(app.router.lifespan_context(app))

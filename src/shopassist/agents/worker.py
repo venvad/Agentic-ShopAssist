@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     AnyMessage,
@@ -27,33 +28,18 @@ from pydantic import ValidationError
 from shopassist.agents.approval import request_approval
 from shopassist.agents.specs import AgentSpec
 from shopassist.agents.state import WorkerResult, WorkerState
-from shopassist.agents.tools.catalog_tools import (
-    get_product_details,
-    search_products,
-    search_reviews,
-)
-from shopassist.agents.tools.inventory_tools import check_availability
 from shopassist.agents.tools.registry import Approval, ToolDef, run_tool, tool_error
-from shopassist.llm.gateway import ChatRunnable, LLMGateway, call_model
+from shopassist.llm.gateway import ChatRunnable, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
-# Catalog and stock reads: their output feeds the coordinator's evidence, evals and traces,
-# and they are independent of each other, so one step's reads run together.
-READ_TOOLS = {
-    search_products.name,
-    search_reviews.name,
-    get_product_details.name,
-    check_availability.name,
-}
 WorkerGraph = CompiledStateGraph[WorkerState, None, WorkerState, WorkerState]
 
 
-def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
+def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
     """Compile the worker graph for one agent; it's invoked with `{"task": ...}`."""
-    prompt = (files("shopassist.agents") / "prompts" / f"{spec.prompt}.jinja").read_text("utf-8")
+    prompt = (files("shopassist.agents") / "prompts" / f"{spec.prompt}.txt").read_text("utf-8")
     system = SystemMessage(prompt)
     tools = {tool_def.name: tool_def for tool_def in spec.tools}
-    model = gateway.chat("agent-default")
     # tool_choice="auto" for every agent: current Claude models reject a forced tool choice.
     model_with_tools = model.bind_tools(
         [*(tool_def.tool for tool_def in spec.tools), WorkerResult], tool_choice="auto"
@@ -84,9 +70,10 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
         over_limit = _over_limit(tools, state.scratchpad[:ai_index], calls)
         write = get_stream_writer()
         for call in calls:
-            if call["name"] in tools and call["id"] not in over_limit:
-                write({"agent": spec.name, "tool": call["name"]})  # progress for the client
-        if len(calls) > 1 and all(call["name"] in READ_TOOLS for call in calls):
+            tool = tools.get(call["name"])
+            if tool and call["id"] not in over_limit:
+                write({"agent": spec.name, "tool": tool.name, "summary": tool.summary})
+        if len(calls) > 1 and all(c["name"] in tools and tools[c["name"]].parallel for c in calls):
             # If a read fails, cancel and join its siblings before releasing the thread lease.
             async with asyncio.TaskGroup() as group:
                 reads = [
@@ -114,24 +101,17 @@ def build_worker(spec: AgentSpec, gateway: LLMGateway) -> WorkerGraph:
                 for call in calls
             ]
         found = [asin for message in observations for asin in message.artifact["asins"]]
-        snippets = [m.text for m in observations if m.name in READ_TOOLS and m.status != "error"]
         # A report sent with these calls (see `_result_if_finished`) still needs an answer:
         # providers reject a tool call that has none.
         early = [_early_report(c) for c in unanswered if c["name"] == WorkerResult.__name__]
         return {
             "scratchpad": [*observations, *early],
             "retrieved_asins": list(dict.fromkeys([*state.retrieved_asins, *found])),
-            "retrieved_snippets": [*state.retrieved_snippets, *snippets],
         }
 
     async def force_result(state: WorkerState) -> dict[str, object]:
         reply = await _invoke_model(model_result_only, system, state)
-        # No tool can run here, so a report counts even next to a call the model made up.
-        result = (
-            _result_if_finished(reply, state.retrieved_asins)
-            or _reported(reply, state.retrieved_asins)
-            or _text_result(reply.text, state.retrieved_asins)
-        )
+        result = _result_if_finished(reply, state.retrieved_asins, forced=True)
         return {
             "scratchpad": [reply],
             "tokens_used": state.tokens_used + _total_tokens(reply),
@@ -214,32 +194,31 @@ def _total_tokens(reply: AIMessage) -> int:
     return reply.usage_metadata["total_tokens"] if reply.usage_metadata else 0
 
 
-def _result_if_finished(reply: AIMessage, retrieved: list[str]) -> WorkerResult | None:
-    """The worker's result if this reply ends the run, or None if it asks for tools."""
-    # A provider safety refusal is a final answer, not an error to retry.
+def _result_if_finished(
+    reply: AIMessage, retrieved: list[str], *, forced: bool = False
+) -> WorkerResult | None:
+    """Return None only when the worker still has tools to run."""
     if reply.response_metadata.get("finish_reason") == "content_filter":
         return WorkerResult(status="failed", summary="declined")
     ids = [call["id"] for call in reply.tool_calls]
     if any(not key or not key.strip() for key in ids) or len(set(ids)) != len(ids):
         return WorkerResult(status="failed", summary="Tool call IDs must be nonempty and unique.")
-    # A report sent in the same step as tool calls was written before they ran. Ending on it
-    # skipped the approval gate and the tools, and the shopper was told "added to your cart"
-    # with nothing added. The tools run first, and the model reports again from their results.
-    if any(call["name"] != WorkerResult.__name__ for call in reply.tool_calls):
+    reports = [call for call in reply.tool_calls if call["name"] == WorkerResult.__name__]
+    if reply.invalid_tool_calls or len(reports) > 1:
+        return WorkerResult(status="failed", summary="Invalid worker report.")
+    # A report alongside a tool call predates its result and must never bypass approval.
+    # At the step cap no tools can run, so only the final report matters.
+    if not forced and len(reports) != len(reply.tool_calls):
         return None
-    return _reported(reply, retrieved) or _text_result(reply.text, retrieved)
-
-
-def _reported(reply: AIMessage, retrieved: list[str]) -> WorkerResult | None:
-    """The result the reply's first `WorkerResult` call reports, if it has one."""
-    for call in reply.tool_calls:
-        if call["name"] == WorkerResult.__name__:
-            try:
-                reported = WorkerResult.model_validate(call["args"])
-            except ValidationError:
-                return _salvage_worker_result(call["args"], reply.text, retrieved)
-            return _with_verified_references(reported, retrieved)
-    return None
+    if reports:
+        return _validate_report(reports[0], retrieved)
+    if reply.text.strip() and not reply.tool_calls:
+        result = WorkerResult(
+            status="done", summary=reply.text, references=retrieved[:FALLBACK_REFERENCES]
+        )
+    else:
+        result = WorkerResult(status="failed", summary="The worker gave no answer.")
+    return result
 
 
 def _early_report(call: ToolCall) -> ToolMessage:
@@ -251,41 +230,16 @@ def _early_report(call: ToolCall) -> ToolMessage:
     )
 
 
-def _salvage_worker_result(
-    args: dict[str, object], fallback_text: str, retrieved: list[str]
-) -> WorkerResult:
-    """Salvage a `WorkerResult` call when a field failed validation (a reply with a tool call
-    rarely carries plain text of its own).
-    """
-    raw_summary = args.get("summary")
-    summary = raw_summary if isinstance(raw_summary, str) else fallback_text
-    if not summary.strip():
-        return WorkerResult(status="failed", summary="The worker gave no answer.")
-    match args.get("status"):
-        case "done" | "needs_user_input" | "failed" as status:
-            pass
-        case _:
-            status = "done"
-    raw_refs = args.get("references")
-    refs = [r for r in raw_refs if isinstance(r, str)] if isinstance(raw_refs, list) else []
-    return _with_verified_references(
-        WorkerResult(status=status, summary=summary, references=refs), retrieved
-    )
-
-
-def _with_verified_references(result: WorkerResult, retrieved: list[str]) -> WorkerResult:
-    """Keep only references a tool actually returned, so the model can't cite made-up ASINs."""
+def _validate_report(report: ToolCall, retrieved: list[str]) -> WorkerResult:
+    try:
+        result = WorkerResult.model_validate(report["args"], strict=True, extra="forbid")
+    except ValidationError:
+        return WorkerResult(status="failed", summary="Invalid worker report.")
+    # A worker can cite only products a tool actually returned.
     references = list(dict.fromkeys(asin for asin in result.references if asin in retrieved))
     if not references and result.status == "done":
         references = retrieved[:FALLBACK_REFERENCES]
     return result.model_copy(update={"references": references})
-
-
-def _text_result(summary: str, retrieved: list[str]) -> WorkerResult:
-    """Treat text as the answer, citing the products the tools returned. No text is a failure."""
-    if not summary.strip():
-        return WorkerResult(status="failed", summary="The worker gave no answer.")
-    return WorkerResult(status="done", summary=summary, references=retrieved[:FALLBACK_REFERENCES])
 
 
 def _latest_ai_message(messages: list[AnyMessage]) -> tuple[int, AIMessage]:

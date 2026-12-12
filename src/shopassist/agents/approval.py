@@ -22,8 +22,6 @@ from shopassist.agents.tools.registry import (
 )
 from shopassist.domain.models import Product
 
-ACTION_VERBS = {"add_to_cart": "Add to cart", "reserve_items": "Reserve"}
-
 
 class ProposedAction(BaseModel):
     action_id: str  # the tool call's ID
@@ -89,7 +87,7 @@ async def request_approval(
                 action_id=key,
                 tool=name,
                 args=args.model_dump(),
-                description=describe_action(name, args, products),
+                description=describe_action(tools[name], args, products),
             )
             for key, (name, args) in proposed.items()
         ]
@@ -105,7 +103,7 @@ async def request_approval(
     return {"scratchpad": observations, "pending_approval": refresh, "approved": approved}
 
 
-def describe_action(tool: str, args: ItemsArgs, products: Mapping[str, Product]) -> str:
+def describe_action(tool: ToolDef, args: ItemsArgs, products: Mapping[str, Product]) -> str:
     """A line the shopper can approve, with titles and prices from the catalog."""
     parts = []
     for item in args.items:
@@ -116,7 +114,7 @@ def describe_action(tool: str, args: ItemsArgs, products: Mapping[str, Product])
             parts.append(f"{item.quantity} × {product.title} (price unavailable)")
         else:
             parts.append(f"{item.quantity} × {product.title} (${product.price:.2f} each)")
-    return f"{ACTION_VERBS.get(tool, tool)}: {'; '.join(parts)}"
+    return f"{tool.approval_label}: {'; '.join(parts)}"
 
 
 def read_decisions(raw: object, request: ApprovalRequest) -> dict[str, Decision]:

@@ -3,7 +3,7 @@
 from importlib.resources import files
 
 import structlog
-from jinja2 import Environment, StrictUndefined
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
@@ -14,13 +14,11 @@ from langchain_core.messages import (
 from langchain_core.messages.utils import count_tokens_approximately
 from pydantic import ValidationError
 
-from shopassist.agents.specs import SPECS
 from shopassist.agents.state import AgentReport, Delegate, ParentState
-from shopassist.llm.gateway import LLMGateway, call_model
+from shopassist.llm.gateway import call_model
 
 log = structlog.get_logger()
 
-MODEL_GROUP = "router-fast"
 PROMPT = "coordinator.v7"
 MAX_STEPS = 6  # the last step must answer: it gets no tools
 FALLBACK_ANSWER = "Sorry, I couldn't complete that request. Please try again."
@@ -37,14 +35,10 @@ EVIDENCE_HEADER = (
 class Coordinator:
     """The coordinator node: sets `turn.pending` to delegate, or `turn.answer` to finish."""
 
-    def __init__(self, gateway: LLMGateway, history_tokens: int, token_budget: int) -> None:
-        template = (files("shopassist.agents") / "prompts" / f"{PROMPT}.jinja").read_text("utf-8")
-        environment = Environment(undefined=StrictUndefined, autoescape=False)  # noqa: S701 - not HTML
-        # Rendered once, so the system prompt is byte-identical on every call and can be cached.
-        self._system = SystemMessage(
-            environment.from_string(template).render(agents=SPECS.values())
-        )
-        self._model = gateway.chat(MODEL_GROUP)
+    def __init__(self, model: BaseChatModel, history_tokens: int, token_budget: int) -> None:
+        prompt = (files("shopassist.agents") / "prompts" / f"{PROMPT}.txt").read_text("utf-8")
+        self._system = SystemMessage(prompt.removesuffix("\n"))
+        self._model = model
         # tool_choice="auto": current Claude models reject a forced tool choice.
         self._model_with_delegate = self._model.bind_tools([Delegate], tool_choice="auto")
         self._history_tokens = history_tokens

@@ -1,9 +1,9 @@
 """Registry entries for LLM tools, and running a model's tool call."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from langchain_core.messages import ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
@@ -18,6 +18,16 @@ class ToolArtifact(TypedDict):
     """What every tool returns next to its text: the ASINs it showed the model, best first."""
 
     asins: list[str]
+    evidence: NotRequired[list[tuple[str, str]]]
+
+
+def read_result(
+    entries: list[tuple[str, str]], *, empty: str = "", known: Collection[str] | None = None
+) -> tuple[str, ToolArtifact]:
+    """Keep each entry tied to its ASIN. Missing IDs can be reported but never cited."""
+    asins = dict.fromkeys(asin for asin, _ in entries if known is None or asin in known)
+    text = "\n".join(entry for _, entry in entries) or empty
+    return text, {"asins": list(asins), "evidence": entries}
 
 
 class ItemArgs(BaseModel):
@@ -43,10 +53,12 @@ type Approval = tuple[str, dict[str, Decimal | None]]
 
 @dataclass(frozen=True, slots=True)
 class ToolDef:
-    """A tool an agent may call. `requires_approval` is the only source of approval policy."""
+    """A shopper-facing approval label makes the tool subject to the approval gate."""
 
     tool: BaseTool
-    requires_approval: bool = False
+    summary: str
+    approval_label: str | None = None
+    parallel: bool = False
     # Calls allowed per worker run; later calls get an ERROR[call_limit] observation instead.
     max_calls: int | None = None
 
@@ -56,6 +68,10 @@ class ToolDef:
         if self.requires_approval and self.max_calls is not None:
             msg = f"{self.name}: a tool that needs approval can't have max_calls"
             raise ValueError(msg)
+
+    @property
+    def requires_approval(self) -> bool:
+        return self.approval_label is not None
 
     @property
     def name(self) -> str:
