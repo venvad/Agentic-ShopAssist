@@ -302,10 +302,15 @@ def test_ui_round_trips_real_api_schemas_sse_reload_feedback_and_error_recovery(
             reloaded = AppTest.from_function(_run_ui)
             reloaded.query_params["thread"] = thread_id
             _sign_in_ui(reloaded.run())
+            assert reloaded.radio[0].value is None
+            assert [b for b in reloaded.button if b.label == "Send"][-1].disabled
+            reloaded.radio[0].set_value("Approve").run()
             _click(reloaded, "Send")
             assert r"**Total: \$79.98**" in "\n".join(m.value for m in reloaded.sidebar.markdown)
 
             # Stale approval in the original tab gets 409 and clears pending; 401 signs out.
+            at.radio[0].set_value("Reject").run()
+            assert at.text_input[0].label == "Reason (optional)"
             _click(at, "Send")
             assert at.session_state["pending"] is None
             reloaded.session_state["token"] = "invalid-jwt"  # noqa: S105 - invalid test bearer token

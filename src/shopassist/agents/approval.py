@@ -4,7 +4,6 @@ Every gated tool takes `ItemsArgs`, so a request can always say which products a
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 from langchain_core.messages import ToolCall, ToolMessage
@@ -13,6 +12,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from shopassist.agents.context import RequestContext
+from shopassist.agents.events import ProposedAction
 from shopassist.agents.tools.registry import (
     Approval,
     ItemsArgs,
@@ -21,13 +21,6 @@ from shopassist.agents.tools.registry import (
     tool_error,
 )
 from shopassist.domain.models import Product
-
-
-class ProposedAction(BaseModel):
-    action_id: str  # the tool call's ID
-    tool: str
-    args: dict[str, Any]  # validated arguments with duplicate products merged
-    description: str  # what the shopper reads, e.g. "Add to cart: 2 × Voltix Buds ($49.99 each)"
 
 
 class ApprovalRequest(BaseModel):

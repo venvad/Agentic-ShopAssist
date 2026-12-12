@@ -11,4 +11,4 @@ router = APIRouter(prefix="/v1/cart", tags=["cart"])
 
 @router.get("")
 async def get_cart(user: CurrentUser, deps: Deps) -> CartView:
-    return CartView.from_cart(await deps.carts.get(user))
+    return CartView.model_validate(await deps.carts.get(user), from_attributes=True)

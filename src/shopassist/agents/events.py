@@ -1,14 +1,11 @@
 """What a turn streams to the client. The UI validates against these models too."""
 
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from shopassist.agents.approval import ProposedAction
-from shopassist.agents.state import AgentName
-from shopassist.domain.models import Cart, Product
-
+AgentName = Literal["qna", "cart"]
 type ErrorCode = Literal["llm_unavailable", "turn_timeout", "internal"]
 type StepStatus = Literal["started", "finished"]
 
@@ -19,16 +16,6 @@ class ProductCard(BaseModel):
     price: Decimal | None  # None: the product can't be bought
     image_url: str | None
     avg_rating: float | None
-
-    @classmethod
-    def from_product(cls, product: Product) -> ProductCard:
-        return cls(
-            asin=product.asin,
-            title=product.title,
-            price=product.price,
-            image_url=product.image_url,
-            avg_rating=product.avg_rating,
-        )
 
 
 class CartLine(BaseModel):
@@ -42,20 +29,19 @@ class CartView(BaseModel):
     items: list[CartLine]
     total: Decimal
 
-    @classmethod
-    def from_cart(cls, cart: Cart) -> CartView:
-        lines = [
-            CartLine(asin=i.asin, title=i.title, quantity=i.quantity, unit_price=i.unit_price)
-            for i in cart.items
-        ]
-        return cls(items=lines, total=cart.total)
-
 
 class ChatMessage(BaseModel):
     """A message of the conversation as the shopper saw it: theirs, or a final answer."""
 
     role: Literal["user", "assistant"]
     text: str
+
+
+class ProposedAction(BaseModel):
+    action_id: str  # the tool call's ID
+    tool: str
+    args: dict[str, Any]  # validated arguments with duplicate products merged
+    description: str  # what the shopper reads, e.g. "Add to cart: 2 × Voltix Buds ($49.99 each)"
 
 
 class PendingApproval(BaseModel):
