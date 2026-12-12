@@ -16,7 +16,6 @@ from shopassist.agents.tools.registry import ToolDef
 @dataclass(frozen=True, slots=True)
 class AgentSpec:
     name: AgentName
-    description: str  # shown to the coordinator when it picks an agent
     prompt: str  # a file in agents/prompts/ without its extension, e.g. "qna.v4"
     tools: tuple[ToolDef, ...]
     max_steps: int  # rounds of tool calls before the worker must report its result
@@ -25,30 +24,25 @@ class AgentSpec:
 SPECS: dict[AgentName, AgentSpec] = {
     "qna": AgentSpec(
         name="qna",
-        description=(
-            "Answers questions about this store's products from the catalog and reviews, "
-            "and checks warehouse stock"
-        ),
         prompt="qna.v4",
         # Each product search costs a Cohere rerank; a question the catalog can't answer
         # otherwise keeps searching (docs/perf.md).
         tools=(
-            ToolDef(search_products, max_calls=3),
-            ToolDef(search_reviews),
-            ToolDef(get_product_details),
-            ToolDef(check_availability),
+            ToolDef(search_products, "Searching the catalog", parallel=True, max_calls=3),
+            ToolDef(search_reviews, "Reading reviews", parallel=True),
+            ToolDef(get_product_details, "Reading product details", parallel=True),
+            ToolDef(check_availability, "Checking warehouse stock", parallel=True),
         ),
         max_steps=5,
     ),
     "cart": AgentSpec(
         name="cart",
-        description="Reads and changes the shopper's own cart, and reserves stock for them",
         prompt="cart.v2",
         tools=(
-            ToolDef(get_cart),
-            ToolDef(add_to_cart, requires_approval=True),
-            ToolDef(remove_from_cart),
-            ToolDef(reserve_items, requires_approval=True),
+            ToolDef(get_cart, "Checking the cart"),
+            ToolDef(add_to_cart, "Adding to the cart", approval_label="Add to cart"),
+            ToolDef(remove_from_cart, "Removing from the cart"),
+            ToolDef(reserve_items, "Reserving stock", approval_label="Reserve"),
         ),
         max_steps=4,
     ),

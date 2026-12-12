@@ -8,9 +8,11 @@ Precision is how often the judge's yes is right; recall, how many right answers 
 Cohen's κ, agreement beyond what two raters who said yes as often would reach by chance.
 """
 
+import json
 import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 KINDS = ("rubric", "claim")
@@ -114,3 +116,43 @@ def format_report(records: Sequence[Mapping[str, Any]], labels: Sequence[Mapping
 
 def _value(value: float | None) -> str:
     return "-" if value is None else f"{value:.3f}"
+
+
+# Every judge verdict of the last generation run, and a person's labels for a sample of them.
+JUDGE_VERDICTS = Path(__file__).parent / "out" / "judge_verdicts.jsonl"
+JUDGE_LABELS = Path(__file__).parent / "out" / "judge_labels.jsonl"
+# The sampled verdicts, kept apart: a later generation run rewrites JUDGE_VERDICTS.
+JUDGE_KEY = Path(__file__).parent / "out" / "judge_key.jsonl"
+
+
+class CalibrationInputError(Exception):
+    """The verdicts or labels `calibrate-judge` needs are missing or incomplete."""
+
+
+def calibrate_judge(sample: int | None) -> str:
+    """Write a labeling sample, or compare a finished one with the judge's verdicts."""
+    if sample is not None:
+        if not JUDGE_VERDICTS.exists():
+            msg = f"no {JUDGE_VERDICTS}: run --suite-filter generation first"
+            raise CalibrationInputError(msg)
+        if JUDGE_LABELS.exists():
+            msg = f"{JUDGE_LABELS} exists; move it away to draw a new sample"
+            raise CalibrationInputError(msg)
+        records = _read_jsonl(JUDGE_VERDICTS)
+        items = sample_items(records, sample)
+        sampled = {item["id"] for item in items}
+        key = [r for r in records if r["id"] in sampled]
+        JUDGE_KEY.write_text("".join(json.dumps(r) + "\n" for r in key), encoding="utf-8")
+        JUDGE_LABELS.write_text("".join(json.dumps(i) + "\n" for i in items), encoding="utf-8")
+        return f"wrote {len(items)} items to {JUDGE_LABELS}: set each `human` to true or false"
+    if not JUDGE_LABELS.exists() or not JUDGE_KEY.exists():
+        msg = f"no {JUDGE_LABELS}: draw a sample with --sample N and label it first"
+        raise CalibrationInputError(msg)
+    try:
+        return format_report(_read_jsonl(JUDGE_KEY), _read_jsonl(JUDGE_LABELS))
+    except ValueError as exc:
+        raise CalibrationInputError(str(exc)) from exc
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]

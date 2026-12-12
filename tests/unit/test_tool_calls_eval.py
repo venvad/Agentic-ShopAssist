@@ -1,19 +1,17 @@
 import pytest
 from langchain_core.messages import AIMessage, ToolCall
 
-from evals.cli import DATASET_FILES, SMOKE_ROWS
+from evals.datasets import DATASET_FILES, SMOKE_ROWS, load_rows
 from evals.evaluators.tool_calls import (
     ToolCallRow,
     args_match,
     format_report,
-    load_rows,
     metrics,
     run_row,
     score_row,
 )
 from shopassist.agents.specs import SPECS
 from shopassist.agents.worker import build_worker
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.llm import ScriptedChatModel, tool_call, tool_call_reply
 
 REVIEWS_ROW = ToolCallRow(
@@ -119,7 +117,7 @@ def test_wrong_first_tool_scores_zero_on_both_metrics() -> None:
 async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
     first = tool_call_reply(tool_call("search_reviews", "c1", query="q", asins=["B0AAAAAAAA"]))
     model = ScriptedChatModel(replies=[first, AIMessage(content="never sent")])
-    worker = build_worker(SPECS["qna"], LLMGateway({"agent-default": model}))
+    worker = build_worker(SPECS["qna"], model)
 
     results = [await run_row({"qna": worker}, REVIEWS_ROW)]
 
@@ -132,7 +130,7 @@ async def test_run_row_uses_first_reply_only_without_running_tools() -> None:
 
 
 def test_each_dataset_row_accepts_a_schema_valid_expected_reply() -> None:
-    for row in load_rows(DATASET_FILES["tool_calls"]):
+    for row in load_rows(ToolCallRow, DATASET_FILES["tool_calls"]):
         assert row.expected_tool in {t.name for t in SPECS[row.agent].tools} | {"WorkerResult"}
         args = dict(row.expected_args_subset)
         if row.expected_tool in {"search_products", "search_reviews"}:
@@ -172,6 +170,6 @@ def test_first_tool_can_be_right_while_the_step_is_invalid(calls: list[ToolCall]
 
 
 def test_smoke_covers_every_tool_and_argument_combination() -> None:
-    rows = load_rows(DATASET_FILES["tool_calls"])
+    rows = load_rows(ToolCallRow, DATASET_FILES["tool_calls"])
     kinds = [(r.agent, r.expected_tool, frozenset(r.expected_args_subset)) for r in rows]
     assert set(kinds[: SMOKE_ROWS["tool_calls"]]) == set(kinds)

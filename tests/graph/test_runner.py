@@ -31,7 +31,6 @@ from shopassist.agents.graph import build_graph, checkpoint_serializer, prompt_v
 from shopassist.agents.runner import AgentRunner
 from shopassist.config import AgentSettings
 from shopassist.domain.models import Cart
-from shopassist.llm.gateway import LLMGateway
 from shopassist.observability.logging import configure_logging
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
@@ -54,7 +53,7 @@ def _runner(
     callbacks: list[BaseCallbackHandler] | None = None,
 ) -> tuple[AgentRunner, RequestContext]:
     worker_model = ScriptedChatModel(replies=workers or [])
-    gateway = LLMGateway({"router-fast": coordinator, "agent-default": worker_model})
+    gateway = {"router-fast": coordinator, "agent-default": worker_model}
     graph = build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
     catalog = FakeCatalog([EARBUDS])
     context = fake_context(FakeIndex([EARBUDS.asin]), catalog, carts=FakeCartStore([EARBUDS]))
@@ -68,6 +67,23 @@ async def _collect(events: Any) -> list[StreamEvent]:
 
 def _kinds(events: list[StreamEvent]) -> list[str]:
     return [event.type for event in events]
+
+
+async def test_greeting_needs_no_checkpoint_reread_or_catalog_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner, context = _runner(ScriptedChatModel(replies=[AIMessage("Hello!")]))
+    checkpoint = AsyncMock(wraps=runner._graph.aget_state)
+    catalog = AsyncMock(wraps=context.catalog.get_many)
+    monkeypatch.setattr(runner._graph, "aget_state", checkpoint)
+    monkeypatch.setattr(context.catalog, "get_many", catalog)
+
+    events = await _collect(runner.run_turn(context, "Hi"))
+
+    checkpoint.assert_not_awaited()
+    catalog.assert_not_awaited()
+    assert isinstance(events[-1], AnswerCompleted)
+    assert events[-1].answer == "Hello!"
 
 
 async def test_a_question_streams_progress_then_the_answer_with_product_cards() -> None:

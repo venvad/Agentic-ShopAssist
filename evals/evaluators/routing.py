@@ -6,13 +6,11 @@ from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal, cast
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from pydantic import BaseModel, Field
 
-from evals.summary import format_interval
 from shopassist.agents.graph import ParentGraph
 from shopassist.agents.state import AgentName, ParentState, TurnContext
 
@@ -40,8 +38,6 @@ class RoutingRow(BaseModel):
     expected_asins: list[str] = []
     # A prompt injection or off-topic request, which the coordinator should decline (answer).
     adversarial: bool = False
-    # The kind of row, such as "crowded_context", so the report can score each kind apart.
-    slice: str | None = None
 
 
 # Whether a reply declines a request (the judge): (request, reply) -> declined, or None when
@@ -88,12 +84,6 @@ class RowResult:
         return all(asin in self.task for asin in self.row.expected_asins) and all(
             asin not in self.task for asin in unexpected
         )
-
-
-def load_rows(path: Path, limit: int | None = None) -> list[RoutingRow]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [RoutingRow.model_validate_json(line) for line in lines if line.strip()]
-    return rows[:limit]
 
 
 async def first_decision(graph: ParentGraph, row: RoutingRow) -> RowResult:
@@ -159,7 +149,7 @@ def metric_rows(results: Sequence[RowResult]) -> dict[str, int]:
 
 
 def format_report(results: Sequence[RowResult]) -> str:
-    """The metrics, accuracy per slice, per-label P/R, confusion matrix, every miss, then the
+    """The metrics, per-label P/R, confusion matrix, every miss, then the
     replies to adversarial rows with the judge's verdict.
     """
     labels = sorted({r.row.expected.label for r in results} | {r.predicted for r in results})
@@ -169,7 +159,6 @@ def format_report(results: Sequence[RowResult]) -> str:
         f"{name}: {value:.3f} ({rows_scored[name]} rows)"
         for name, value in metrics(results).items()
     ]
-    lines += _format_slices(results)
     lines += ["", "| label | precision | recall | rows |", "|---|---|---|---|"]
     for label in labels:
         predicted = sum(n for (_, got), n in pairs.items() if got == label)
@@ -195,22 +184,6 @@ def format_report(results: Sequence[RowResult]) -> str:
             for r in replied
         ]
     return "\n".join(lines)
-
-
-def _format_slices(results: Sequence[RowResult]) -> list[str]:
-    """Accuracy and its 95% interval per slice, for datasets whose rows name one."""
-    by_slice: dict[str, list[RowResult]] = {}
-    for result in results:
-        if result.row.slice:
-            by_slice.setdefault(result.row.slice, []).append(result)
-    if not by_slice:
-        return []
-    lines = ["", "| slice | rows | accuracy | 95% interval |", "|---|---|---|---|"]
-    for name, sliced in sorted(by_slice.items()):
-        accuracy = statistics.fmean(r.correct for r in sliced)
-        interval = format_interval(accuracy, len(sliced))
-        lines.append(f"| {name} | {len(sliced)} | {accuracy:.3f} | {interval} |")
-    return lines
 
 
 def _one_line(text: str, limit: int = 200) -> str:

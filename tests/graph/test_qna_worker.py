@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage, ToolCall, ToolMessage
 
 from shopassist.agents.context import RequestContext
@@ -9,7 +10,6 @@ from shopassist.agents.specs import SPECS
 from shopassist.agents.state import WorkerResult
 from shopassist.agents.worker import build_worker
 from shopassist.domain.models import ReviewSnippet
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import ScriptedChatModel, report_reply, tool_call, tool_call_reply
 from tests.fakes.ports import FakeCatalog, FakeIndex, make_product
@@ -30,7 +30,7 @@ async def _run(
     replies: list[AIMessage], asins: list[str] | None = None
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     model = ScriptedChatModel(replies=replies)
-    worker = build_worker(QNA, LLMGateway({"agent-default": model}))
+    worker = build_worker(QNA, model)
     context = _context(asins if asins is not None else [EARBUDS.asin, HEADPHONES.asin])
     state = await worker.ainvoke({"task": "Find wireless earbuds"}, context.to_config())
     assert model.replies == [], "every scripted reply should have been used"
@@ -160,7 +160,9 @@ async def test_stock_check_is_kept_as_evidence_for_the_coordinator() -> None:
     )
 
     assert state["result"].references == [EARBUDS.asin]
-    assert state["retrieved_snippets"] == [f"[{EARBUDS.asin}] wh-east 100 (total 100)"]
+    assert state["scratchpad"][-2].artifact["evidence"] == [
+        (EARBUDS.asin, f"[{EARBUDS.asin}] wh-east 100 (total 100)")
+    ]
 
 
 async def test_product_searches_past_the_limit_are_refused_without_searching() -> None:
@@ -181,7 +183,7 @@ async def test_product_searches_past_the_limit_are_refused_without_searching() -
             report_reply("done", "No webcam fits.", []),
         ]
     )
-    worker = build_worker(QNA, LLMGateway({"agent-default": model}))
+    worker = build_worker(QNA, model)
 
     await worker.ainvoke({"task": "Find a webcam under $50"}, context.to_config())
 
@@ -248,37 +250,30 @@ async def test_provider_refusal_fails_the_task_as_declined() -> None:
     assert state["result"] == WorkerResult(status="failed", summary="declined", references=[])
 
 
-async def test_malformed_worker_result_keeps_summary_and_valid_references() -> None:
-    # As from a real model: the tool call carries the answer and the message has no text.
-    malformed = report_reply("finished", "Voltix Buds Pro, $49.99.", [EARBUDS.asin])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        report_reply("finished", "Looks good.", []),
+        report_reply("done", "   ", []),
+        tool_call_reply(
+            tool_call("WorkerResult", "r", status="done", summary="OK", references=None)
+        ),
+        tool_call_reply(
+            _early_report("Done", []),
+            tool_call("WorkerResult", "r2", status="failed", summary="Failed"),
+        ),
+        AIMessage(
+            "Done",
+            invalid_tool_calls=[
+                {"name": "WorkerResult", "args": "{", "id": "r", "error": "Invalid JSON"}
+            ],
+        ),
+    ],
+)
+async def test_malformed_reports_cannot_become_successes(reply: AIMessage) -> None:
+    state, _ = await _run([tool_call_reply(tool_call("search_products", "s", query="buds")), reply])
 
-    state, _ = await _run(
-        [tool_call_reply(tool_call("search_products", "c1", query="buds")), malformed]
-    )
-
-    assert state["result"] == WorkerResult(
-        status="done",
-        summary="Voltix Buds Pro, $49.99.",
-        references=[EARBUDS.asin],
-    )
-
-
-async def test_malformed_worker_result_preserves_needs_user_input_status() -> None:
-    malformed = tool_call_reply(
-        tool_call(
-            "WorkerResult",
-            "result",
-            status="needs_user_input",
-            summary="Which size?",
-            references=None,
-        )
-    )
-
-    state, _ = await _run([malformed])
-
-    assert state["result"] == WorkerResult(
-        status="needs_user_input", summary="Which size?", references=[]
-    )
+    assert state["result"] == WorkerResult(status="failed", summary="Invalid worker report.")
 
 
 async def test_empty_reply_fails_task() -> None:

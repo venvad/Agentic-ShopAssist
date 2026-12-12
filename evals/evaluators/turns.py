@@ -7,9 +7,8 @@ once, so a gated turn is measured through its resume and none of its time is a s
 
 import statistics
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -76,15 +75,9 @@ class LLMUsage(AsyncCallbackHandler):
                 self.cached_tokens += usage.get("input_token_details", {}).get("cache_read", 0)
 
 
-def load_rows(path: Path, limit: int | None = None) -> list[TurnRow]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [TurnRow.model_validate_json(line) for line in lines if line.strip()]
-    return rows[:limit]
-
-
 async def run_row(
     graph: ParentGraph,
-    new_context: Callable[[], RequestContext],
+    context: RequestContext,
     reranker: TimedReranker,
     rerank_usd_per_call: float,
     row: TurnRow,
@@ -93,7 +86,7 @@ async def run_row(
 
     Rows must run one at a time: reranks are counted on the reranker all turns share.
     """
-    config = new_context().to_config()
+    config = context.to_config()
     *setup, measured = row.messages
     for text in setup:
         await _send(graph, config, text)

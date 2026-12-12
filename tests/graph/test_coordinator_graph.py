@@ -29,7 +29,6 @@ from shopassist.agents.state import TurnContext, WorkerResult
 from shopassist.config import AgentSettings
 from shopassist.domain.errors import LLMUnavailableError
 from shopassist.domain.models import LineItem
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -87,7 +86,7 @@ def _chat(
 ) -> Chat:
     coordinator_model = ScriptedChatModel(replies=coordinator)
     worker_model = ScriptedChatModel(replies=workers or [])
-    gateway = LLMGateway({"router-fast": coordinator_model, "agent-default": worker_model})
+    gateway = {"router-fast": coordinator_model, "agent-default": worker_model}
     checkpointer = InMemorySaver(serde=checkpoint_serializer())
     graph = build_graph(gateway, settings or AgentSettings(), checkpointer)
     catalog = FakeCatalog([EARBUDS, HEADPHONES])
@@ -132,7 +131,7 @@ async def test_question_is_delegated_to_qna_and_answered_from_its_result() -> No
     turn = state["turn"]
     assert turn.answer == "The Voltix Buds Pro cost $49.99."
     assert turn.references == [EARBUDS.asin]
-    assert turn.retrieved_contexts[0].startswith("[B0EAR00001] Voltix Buds Pro")
+    assert HEADPHONES.title not in turn.model_dump_json()
     assert state["product_context"] == {EARBUDS.asin: "Voltix Buds Pro ($49.99)"}
     # The coordinator's second call ends with its delegation and qna's report, after the
     # question, so the model reads the question as handled rather than delegating it again.
@@ -171,7 +170,9 @@ def test_search_results_for_the_coordinator_are_capped() -> None:
     many = [f"{entry}{i}" for i in range(8)]
     done = WorkerResult(status="done", summary="Buds", references=[EARBUDS.asin])
 
-    kept = _evidence(done, ["\n".join(many)])
+    entries = [(HEADPHONES.asin, "unrelated"), *((EARBUDS.asin, entry) for entry in many)]
+    message = ToolMessage("display text", tool_call_id="s", artifact={"evidence": entries})
+    kept = _evidence(done, [message, message])
 
     assert kept == many[: EVIDENCE_CHARS // 1014]
 

@@ -1,12 +1,13 @@
 import json
 from collections import Counter
+from contextlib import nullcontext
 from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from evals.cli import DATASET_FILES, SUITES
+from evals.datasets import DATASET_FILES, SUITES, load_rows
 from evals.evaluators.trajectories import (
     Attempt,
     Expected,
@@ -16,7 +17,6 @@ from evals.evaluators.trajectories import (
     ToolCall,
     check,
     format_report,
-    load_rows,
     metric_rows,
     metrics,
     run_attempt,
@@ -26,7 +26,6 @@ from evals.evaluators.trajectories import (
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph, build_graph, checkpoint_serializer
 from shopassist.config import AgentSettings
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -53,12 +52,10 @@ ADD_EARBUDS = ScenarioRow(
 
 
 def _graph(coordinator: list[AIMessage], workers: list[AIMessage]) -> ParentGraph:
-    gateway = LLMGateway(
-        {
-            "router-fast": ScriptedChatModel(replies=list(coordinator)),
-            "agent-default": ScriptedChatModel(replies=list(workers)),
-        }
-    )
+    gateway = {
+        "router-fast": ScriptedChatModel(replies=list(coordinator)),
+        "agent-default": ScriptedChatModel(replies=list(workers)),
+    }
     return build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
 
 
@@ -105,7 +102,11 @@ async def test_each_run_is_graded_on_its_cart_and_calls_and_the_rubric_judged_on
         return True
 
     result = await run_row(
-        graph, shoppers.new_context, shoppers.read_state, rubric_check, ADD_EARBUDS
+        graph,
+        lambda: nullcontext(shoppers.new_context()),
+        shoppers.read_state,
+        rubric_check,
+        ADD_EARBUDS,
     )
 
     assert len(result.attempts) == 3
@@ -139,7 +140,12 @@ async def test_a_refused_approval_leaves_the_cart_empty() -> None:
     )
 
     result = await run_row(
-        graph, shoppers.new_context, shoppers.read_state, _never_called, row, attempts=1
+        graph,
+        lambda: nullcontext(shoppers.new_context()),
+        shoppers.read_state,
+        _never_called,
+        row,
+        attempts=1,
     )
 
     assert result.attempts[0].cart == {}
@@ -154,7 +160,7 @@ async def test_a_refused_approval_leaves_the_cart_empty() -> None:
 
 @pytest.mark.parametrize(
     "row",
-    [r for r in load_rows(DATASET_FILES["trajectories"]) if not r.approve],
+    [r for r in load_rows(ScenarioRow, DATASET_FILES["trajectories"]) if not r.approve],
     ids=lambda r: r.id,
 )
 async def test_denial_needs_a_real_approval_on_each_turn(row: ScenarioRow) -> None:
@@ -238,7 +244,7 @@ def test_pass_hat_3_needs_every_run_to_pass() -> None:
 
 def test_dataset_rows_are_valid_and_cover_every_kind() -> None:
     path = DATASET_FILES["trajectories"]
-    rows = load_rows(path)
+    rows = load_rows(ScenarioRow, path)
     raw = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     assert "trajectories" not in SUITES  # three full-app runs per scenario: named runs only

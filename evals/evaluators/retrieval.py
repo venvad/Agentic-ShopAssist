@@ -4,7 +4,6 @@ import math
 import statistics
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, Field
@@ -30,12 +29,6 @@ class RetrievalRow(BaseModel):
     # How the query was written (`evals/seed.py` QUERY_STYLES); None in sets from before it was
     # recorded.
     style: str | None = None
-
-
-def load_rows(path: Path, limit: int | None = None) -> list[RetrievalRow]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    rows = [RetrievalRow.model_validate_json(line) for line in lines if line.strip()]
-    return rows[:limit]
 
 
 def recall_at(ranked: Sequence[str], relevant: Mapping[str, int], k: int) -> float:
@@ -64,7 +57,15 @@ def _discounted_gain(gains: Sequence[int]) -> float:
     return sum(gain / math.log2(rank + 1) for rank, gain in enumerate(gains, start=1))
 
 
-def score_query(ranked: Sequence[str], relevant: Mapping[str, int]) -> dict[str, float]:
+def score_query(
+    ranked: Sequence[str], relevant: Mapping[str, int], *, needs: bool = False
+) -> dict[str, float]:
+    # Only the pooled top five were judged for the need-based queries.
+    if needs:
+        return {
+            "precision_at_5": precision_at(ranked, relevant, 5),
+            "ndcg_at_5": ndcg_at(ranked, relevant, 5),
+        }
     return {
         "recall_at_5": recall_at(ranked, relevant, 5),
         "recall_at_10": recall_at(ranked, relevant, 10),
@@ -86,19 +87,25 @@ async def dense_search(
     return [(point.payload or {})["asin"] for point in response.points]
 
 
-async def evaluate(rows: Sequence[RetrievalRow], search: SearchFn) -> dict[str, float]:
+async def evaluate(
+    rows: Sequence[RetrievalRow], search: SearchFn, *, needs: bool = False
+) -> dict[str, float]:
     """Mean of each metric over the rows, searching one query at a time."""
-    scores = [score_query(await search(row.query), row.relevant) for row in rows]
-    return {metric: statistics.fmean(s[metric] for s in scores) for metric in METRICS}
+    if not rows:
+        msg = "Retrieval requires at least one labeled query"
+        raise ValueError(msg)
+    scores = [score_query(await search(row.query), row.relevant, needs=needs) for row in rows]
+    return {metric: statistics.fmean(s[metric] for s in scores) for metric in scores[0]}
 
 
 def format_table(results: Mapping[str, Mapping[str, float]]) -> str:
+    metrics = list(next(iter(results.values())))
     lines = [
-        "| mode | " + " | ".join(METRICS) + " |",
-        "|---" * (len(METRICS) + 1) + "|",
+        "| mode | " + " | ".join(metrics) + " |",
+        "|---" * (len(metrics) + 1) + "|",
     ]
     lines += [
-        f"| {mode} | " + " | ".join(f"{values[m]:.3f}" for m in METRICS) + " |"
+        f"| {mode} | " + " | ".join(f"{values[m]:.3f}" for m in metrics) + " |"
         for mode, values in results.items()
     ]
     return "\n".join(lines)

@@ -20,7 +20,6 @@ from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
 from shopassist.ingestion.pipeline import IngestDeps, ingest
 from shopassist.ingestion.seed_inventory import seed_inventory
-from shopassist.llm.gateway import LLMGateway
 from shopassist.main import create_app
 from shopassist.retrieval.embedder import FakeEmbedder
 from shopassist.retrieval.sparse import FakeSparseEncoder
@@ -54,12 +53,10 @@ async def start_live_api(
             coordinator: Script, workers: Script
         ) -> tuple[httpx.AsyncClient, ScriptedChatModel]:
             worker_model = ScriptedChatModel(replies=workers)
-            gateway = LLMGateway(
-                {
-                    "router-fast": ScriptedChatModel(replies=coordinator),
-                    "agent-default": worker_model,
-                }
-            )
+            gateway = {
+                "router-fast": ScriptedChatModel(replies=coordinator),
+                "agent-default": worker_model,
+            }
             app = create_app(settings, gateway=gateway)
             await stack.enter_async_context(app.router.lifespan_context(app))
             client = await stack.enter_async_context(
@@ -256,31 +253,29 @@ def test_ui_round_trips_real_api_schemas_sse_reload_feedback_and_error_recovery(
     async def record(trace_id: UUID, score: int | None, comment: str | None) -> None:
         feedback.append((trace_id, score, comment))
 
-    gateway = LLMGateway(
-        {
-            "router-fast": ScriptedChatModel(
-                replies=[
-                    delegate_reply("qna", "Find the PD-65 charger and reviews"),
-                    AIMessage(f"Buyers like {CHARGER} at $39.99."),
-                    delegate_reply("cart", f"Add 2 of {CHARGER}"),
-                    AIMessage("Added 2 chargers."),
-                ]
-            ),
-            "agent-default": ScriptedChatModel(
-                replies=[
-                    tool_call_reply(
-                        tool_call("search_products", "s1", query="PD-65"),
-                        tool_call("search_reviews", "r1", query="charging", asins=[CHARGER]),
-                    ),
-                    report_reply("done", "Kestrel PD-65 ($39.99)", [CHARGER]),
-                    tool_call_reply(
-                        tool_call("add_to_cart", "a1", items=[{"asin": CHARGER, "quantity": 2}])
-                    ),
-                    report_reply("done", "Cart: 2 × Kestrel PD-65", [CHARGER]),
-                ]
-            ),
-        }
-    )
+    gateway = {
+        "router-fast": ScriptedChatModel(
+            replies=[
+                delegate_reply("qna", "Find the PD-65 charger and reviews"),
+                AIMessage(f"Buyers like {CHARGER} at $39.99."),
+                delegate_reply("cart", f"Add 2 of {CHARGER}"),
+                AIMessage("Added 2 chargers."),
+            ]
+        ),
+        "agent-default": ScriptedChatModel(
+            replies=[
+                tool_call_reply(
+                    tool_call("search_products", "s1", query="PD-65"),
+                    tool_call("search_reviews", "r1", query="charging", asins=[CHARGER]),
+                ),
+                report_reply("done", "Kestrel PD-65 ($39.99)", [CHARGER]),
+                tool_call_reply(
+                    tool_call("add_to_cart", "a1", items=[{"asin": CHARGER, "quantity": 2}])
+                ),
+                report_reply("done", "Cart: 2 × Kestrel PD-65", [CHARGER]),
+            ]
+        ),
+    }
     app = create_app(settings, gateway=gateway)
     try:
         with TestClient(app) as client:

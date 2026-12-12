@@ -4,7 +4,8 @@ import pytest
 import structlog
 
 from evals import cli
-from evals.cli import generate_seed, main
+from evals.cli import main
+from evals.datasets import generate_seed
 from shopassist.config import LLMSettings, MissingAPIKeyError, Settings
 
 
@@ -35,7 +36,7 @@ async def test_generate_seed_requires_openai_key_even_offline() -> None:
 
 @pytest.mark.parametrize(
     "suite",
-    ["routing", "tool_calls", "generation", "routing_benchmark", "turns", "trajectories"],
+    ["routing", "tool_calls", "generation", "turns", "trajectories"],
 )
 def test_model_only_run_is_skipped_offline_and_cannot_pass(
     suite: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

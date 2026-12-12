@@ -4,13 +4,12 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from evals.cli import DATASET_FILES
+from evals.datasets import DATASET_FILES, load_rows
 from evals.evaluators.generation import (
     SLICES,
     GenerationRow,
     RowResult,
     format_report,
-    load_rows,
     metrics,
     run_row,
     scores,
@@ -20,7 +19,6 @@ from evals.judge import Claim
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import build_graph, checkpoint_serializer
 from shopassist.config import AgentSettings
-from shopassist.llm.gateway import LLMGateway
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -53,7 +51,7 @@ async def test_run_row_asks_a_follow_up_on_shown_products_and_has_the_judge_grad
     )
     search = tool_call_reply(tool_call("search_products", "s1", query="Voltix battery"))
     workers = ScriptedChatModel(replies=[search, report_reply("done", "30h", [EARBUDS.asin])])
-    gateway = LLMGateway({"router-fast": coordinator, "agent-default": workers})
+    gateway = {"router-fast": coordinator, "agent-default": workers}
     graph = build_graph(gateway, AgentSettings(), InMemorySaver(serde=checkpoint_serializer()))
     claims_checked: list[tuple[str, Sequence[str], str]] = []
     rubrics_checked: list[tuple[str, str, str]] = []
@@ -70,7 +68,7 @@ async def test_run_row_asks_a_follow_up_on_shown_products_and_has_the_judge_grad
         rubrics_checked.append((conversation, reply, rubric))
         return True
 
-    result = await run_row(graph, new_context, check_claims, check_rubric, ROW)
+    result = await run_row(graph, new_context(), check_claims, check_rubric, ROW)
 
     assert result.answer == "About 30 hours."
     assert result.shown == "1. Voltix Buds Pro ($49.99)"
@@ -126,7 +124,7 @@ def test_verdict_records_list_every_judge_verdict_with_what_a_person_needs_to_ch
 
 
 def test_dataset_rows_load_and_cover_every_slice() -> None:
-    rows = load_rows(DATASET_FILES["generation"])
+    rows = load_rows(GenerationRow, DATASET_FILES["generation"])
 
     assert len(rows) >= 30
     assert {row.slice for row in rows} == set(SLICES)

@@ -3,15 +3,12 @@
 Docstrings and field descriptions are prompts.
 """
 
-import re
-from collections.abc import Collection, Sequence
-
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from shopassist.agents.context import RequestContext
-from shopassist.agents.tools.registry import ToolArtifact
+from shopassist.agents.tools.registry import ToolArtifact, read_result
 from shopassist.domain.models import Product, ReviewSnippet
 
 SNIPPET_CHARS = 200
@@ -22,7 +19,6 @@ DETAIL_CHARS = 2000
 # Ends a listing that was cut, so the model doesn't take a detail past the cut for a missing one.
 CUT_MARK = " … (listing cut here)"
 REVIEW_CUT_MARK = " … (review cut here)"
-_ENTRY_START = re.compile(r"\n(?=\[)")  # each product or review line begins with `[asin]`
 
 
 class SearchProductsArgs(BaseModel):
@@ -63,8 +59,7 @@ async def search_products(
     products = await RequestContext.from_config(config).catalog.search_products(
         query, top_k, max_price
     )
-    text = "\n".join(format_product(p) for p in products) or "No products found."
-    return text, {"asins": [p.asin for p in products]}
+    return read_result([(p.asin, format_product(p)) for p in products], empty="No products found.")
 
 
 @tool(args_schema=SearchReviewsArgs, response_format="content_and_artifact")
@@ -78,8 +73,7 @@ async def search_reviews(
     Example: search_reviews(query="battery life", asins=["B0EXAMPLE1"])
     """
     reviews = await RequestContext.from_config(config).catalog.search_reviews(query, asins, top_k)
-    text = "\n".join(format_review(r) for r in reviews) or "No matching reviews."
-    return text, {"asins": list(dict.fromkeys(r.asin for r in reviews))}
+    return read_result([(r.asin, format_review(r)) for r in reviews], empty="No matching reviews.")
 
 
 @tool(args_schema=ProductDetailsArgs, response_format="content_and_artifact")
@@ -94,11 +88,14 @@ async def get_product_details(asins: list[str], config: RunnableConfig) -> tuple
     Example: get_product_details(asins=["B0EXAMPLE1"])
     """
     products = await RequestContext.from_config(config).catalog.get_many(asins)
-    lines = [
-        format_details(products[asin]) if asin in products else f"[{asin}] not in the catalog"
+    entries = [
+        (
+            asin,
+            format_details(products[asin]) if asin in products else f"[{asin}] not in the catalog",
+        )
         for asin in asins
     ]
-    return "\n".join(lines), {"asins": [asin for asin in asins if asin in products]}
+    return read_result(entries, known=products)
 
 
 def format_details(product: Product) -> str:
@@ -130,18 +127,6 @@ def format_review(review: ReviewSnippet) -> str:
     if len(text) > REVIEW_CHARS:
         text = text[:REVIEW_CHARS] + REVIEW_CUT_MARK
     return f"[{review.asin}] ★{review.rating:g}{title}: {text}"
-
-
-def entries_about(outputs: Sequence[str], asins: Collection[str]) -> list[str]:
-    """The products and reviews in search tool outputs that are about `asins`, each once.
-
-    Reads what `format_product`, `format_details` and `format_review` write: an entry starts
-    with `[asin]`, and a product's indented description or listing line belongs to it.
-    """
-    entries = (entry for output in outputs for entry in _ENTRY_START.split(output))
-    return list(
-        dict.fromkeys(e for e in entries if e.startswith("[") and e[1 : e.find("]")] in asins)
-    )
 
 
 def _header(product: Product) -> str:
