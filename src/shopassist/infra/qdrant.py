@@ -44,35 +44,30 @@ def versioned_collection(alias: str, version: int) -> str:
     return f"{alias}_v{version}"
 
 
-async def ensure_collection(
+async def create_collection(
     client: AsyncQdrantClient,
     name: str,
     dense_size: int,
     indexes: Mapping[str, models.PayloadSchemaType],
 ) -> None:
-    """Create the collection with hybrid vectors if it's missing, then ensure its payload indexes.
-
-    Dense vectors are int8-quantized in RAM (about 4x smaller) with the originals kept on disk
-    for rescoring. Indexes are ensured on every call (creating one is idempotent), so a run that
-    failed between creating the collection and its indexes is repaired by re-running it.
-    """
-    if not await client.collection_exists(name):
-        await client.create_collection(
-            name,
-            vectors_config={
-                DENSE_VECTOR: models.VectorParams(
-                    size=dense_size, distance=models.Distance.COSINE, on_disk=True
-                )
-            },
-            sparse_vectors_config={
-                SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
-            },
-            quantization_config=models.ScalarQuantization(
-                scalar=models.ScalarQuantizationConfig(
-                    type=models.ScalarType.INT8, quantile=0.99, always_ram=True
-                )
-            ),
-        )
+    """Create a fresh index. A partial build must never be promoted by an alias switch."""
+    await client.create_collection(
+        name,
+        vectors_config={
+            DENSE_VECTOR: models.VectorParams(
+                size=dense_size, distance=models.Distance.COSINE, on_disk=True
+            )
+        },
+        sparse_vectors_config={
+            SPARSE_VECTOR: models.SparseVectorParams(modifier=models.Modifier.IDF)
+        },
+        quantization_config=models.ScalarQuantization(
+            scalar=models.ScalarQuantizationConfig(
+                type=models.ScalarType.INT8, quantile=0.99, always_ram=True
+            )
+        ),
+        metadata={"ingest_complete": False},
+    )
     for field_name, schema in indexes.items():
         await client.create_payload_index(name, field_name, field_schema=schema, wait=True)
 
@@ -90,11 +85,6 @@ def build_point(
         },
         payload=payload,
     )
-
-
-async def alias_target(client: AsyncQdrantClient, alias: str) -> str | None:
-    aliases = (await client.get_aliases()).aliases
-    return next((a.collection_name for a in aliases if a.alias_name == alias), None)
 
 
 async def set_aliases(client: AsyncQdrantClient, targets: Mapping[str, str]) -> None:

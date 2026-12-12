@@ -1,13 +1,13 @@
 """Read and validate the products and reviews JSONL files.
 
-Bad rows are counted by reason in the result's `rejected` and skipped; they never stop a run.
+Rows that fail validation are counted by reason in `rejected` and skipped.
 A reason is `<pydantic error type>:<field>`, for example `missing:title`.
 """
 
 import hashlib
 import json
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -28,8 +28,8 @@ from shopassist.domain.models import Product
 PRODUCT_TEXT_LIMIT = 8000
 REVIEW_TEXT_LIMIT = 2000
 _CENT = Decimal("0.01")
-# numeric(10,2) holds at most 99,999,999.99; anything larger would abort the whole upsert.
-_MAX_PRICE = 100_000_000
+# This is the first price that rounds beyond numeric(10,2).
+_PRICE_OVERFLOW = 99_999_999.995
 
 _NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -48,9 +48,9 @@ class ProductRow(BaseModel):
     features: list[str] = []
     description: list[str] = []
     # A cent is the smallest price numeric(10,2) can hold; null means "not purchasable".
-    price: float | None = Field(default=None, ge=0.01, lt=_MAX_PRICE)
+    price: float | None = Field(default=None, ge=0.01, lt=_PRICE_OVERFLOW)
     average_rating: float | None = Field(default=None, ge=0, le=5)  # numeric(3,2)
-    rating_number: int | None = Field(default=None, ge=0)
+    rating_number: int | None = Field(default=None, ge=0, le=2**31 - 1)
     images: list[_Image] = []
     main_category: str | None = None
 
@@ -100,15 +100,6 @@ class ProductSet:
     read: int = 0
     matched_asins: set[str] = field(default_factory=set)  # ASINs in include_asins found in file
     rejected: Counter[str] = field(default_factory=Counter)
-
-
-def product_hash(
-    title: str, features: Sequence[str], description: str | None, price: Decimal | None
-) -> str:
-    """`content_hash` for a product: changes whenever its searchable text or price does."""
-    return _sha256(
-        title, "; ".join(features), description or "", "" if price is None else str(price)
-    )
 
 
 def review_id(parent_asin: str, user_id: str, timestamp: int) -> str:
@@ -195,19 +186,16 @@ def _reason(exc: ValidationError) -> str:
 
 def _to_product(row: ProductRow) -> Product:
     price = None if row.price is None else Decimal(str(row.price)).quantize(_CENT)
-    description = "\n".join(row.description) or None
-    features = tuple(row.features)
     return Product(
         asin=row.parent_asin,
         title=row.title,
-        features=features,
-        description=description,
+        features=tuple(row.features),
+        description="\n".join(row.description) or None,
         category=row.main_category,
         price=price,
         image_url=next((image.large for image in row.images if image.large), None),
         avg_rating=row.average_rating,
         rating_count=row.rating_number,
-        content_hash=product_hash(row.title, features, description, price),
     )
 
 
@@ -221,8 +209,3 @@ def _to_review(row: ReviewRow) -> Review:
         helpful_vote=row.helpful_vote,
         timestamp=row.timestamp,
     )
-
-
-def _sha256(*parts: str) -> str:
-    # A separator that never appears in the text keeps ("ab", "c") and ("a", "bc") apart.
-    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()

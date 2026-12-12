@@ -99,7 +99,7 @@ flowchart LR
 - **Filters pushed inside `Prefetch`:** Filtering `price <= max_price` inside each prefetch stage means budget queries still return matches even when the unfiltered top 20 are all above the price cap.
 - **Review search:** `search_reviews` runs the same two prefetches, filtered to the given ASINs, and returns the fused order. It skips the Postgres fetch and the rerank, because the reviews are already scoped to a few products.
 - **Where product details come from:** Qdrant stores int8-quantized dense vectors (originals kept on disk for rescoring, ~4× less RAM) and minimal filter payloads. Titles, prices, images, and descriptions are hydrated in one Postgres query.
-- **Reindexing:** `shopassist ingest --version N` validates rows with strict Pydantic schemas (rejecting bad types, `price <= 0`, NaN/Infinity; keeping unpriced items searchable but non-purchasable and unstocked), caps reviews at 200 per product (most helpful first), and writes to versioned collections (`products_v{N}`, `reviews_v{N}`). After retrieval evals pass against `v{N}`, `shopassist alias --version N` atomically moves both aliases in a single request.
+- **Reindexing** builds fresh Qdrant collections for the same catalog. Only the two search aliases switch together. Postgres has one shared catalog, so switching back changes search results but cannot restore product metadata. See [the rebuild procedure](#rebuilding-the-index).
 
 ## Safety, concurrency, and reliability
 
@@ -198,21 +198,42 @@ LLM cost was $0.0007 a turn with no fallbacks in 127 calls (the coordinator was 
 ### Local setup notes
 
 - **Health checks:** `curl localhost:8000/health/live` and `curl localhost:8000/health/ready`.
-- **Offline by default:** `compose.yaml` sets `LLM__FAKE=true` so the full UI, auth, threads, and SSE work without API keys (replies return a fixed notice).
 - **Direct API calls:** `make token USER=alice` prints a bearer JWT for `curl`.
 - **Port overrides:** Set `API_HOST_PORT`, `UI_HOST_PORT`, `POSTGRES_HOST_PORT`, or `QDRANT_HOST_PORT` (e.g., `API_HOST_PORT=8010 make dev`).
 - **Audit:** `make audit` runs `pip-audit` across all locked packages; on macOS, `onnxruntime` wheels need macOS 14 or later.
 
+### Offline fixtures
+
+With no `.env`, run `make dev`, then `make seed` once in another terminal. This loads 30 synthetic products and offline vectors. The fake model returns a fixed notice. Restart with `make dev` without reseeding.
+
 ### Ingesting the Amazon Electronics catalog
 
-Supply Amazon Reviews 2023 Electronics files at `data/products.jsonl` and `data/reviews.jsonl` (git-ignored and docker-ignored):
+1. Stop the fixture stack with `make down` **before** switching environments. This preserves its volumes.
+2. For a new setup, copy `.env.example` to `.env` and supply the OpenAI, Anthropic and Cohere keys. Check that `LLM__FAKE=false` and `COMPOSE_PROJECT_NAME=shopassist-live`. The project name gives the live stack separate Postgres and Qdrant volumes. If you already have a live stack, keep its project name to retain its data.
+3. Put the Amazon Reviews 2023 Electronics subset in `data/products.jsonl` and `data/reviews.jsonl`. Use UTF-8 JSONL, one object per line, joined by `parent_asin`. Only products with valid reviews enter the index. The loader groups reviews in memory before keeping up to 200 per product, ranked by helpful votes then recency. The measured subset had 1,000 products and 122,840 reviews.
+4. Run these commands in the live project. Use `make seed` only on the offline stack.
 
 ```bash
+docker compose up -d --wait postgres qdrant
 make migrate
-uv run shopassist ingest --version 1     # needs OPENAI_API_KEY unless LLM__FAKE=true
-uv run shopassist seed-inventory         # deterministic stock across wh-east, wh-central, wh-west
-uv run shopassist alias --version 2      # atomic alias swap after evaluating a new index version
+make ingest VERSION=1
+uv run shopassist seed-inventory
+make dev
 ```
+
+The first successful build creates both aliases. To return to fixtures, run `make down` in the live project, move the live `.env` aside securely, then run `make dev`.
+
+### Rebuilding the index
+
+Use a fresh version for each attempt. For an existing version 1, build version 2, evaluate it and promote it only if the evaluation passes.
+
+```bash
+make ingest VERSION=2 &&
+uv run python -m evals.cli run --suite-filter retrieval --collection-version 2 &&
+uv run shopassist alias --version 2
+```
+
+A rebuild rejects changes to the reviewed product IDs, embedded text or prices. Use separate volumes for a different catalog. Metadata such as ratings updates in Postgres after indexing succeeds. The standalone `ingest --catalog-only` command writes every valid product directly to Postgres, including products without reviews. Use it only for a standalone catalog or metadata updates that leave the index consistent.
 
 ### Running evaluations
 

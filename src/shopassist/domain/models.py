@@ -20,7 +20,6 @@ class Product:
     image_url: str | None
     avg_rating: float | None
     rating_count: int | None
-    content_hash: str
 
 
 @dataclass(frozen=True, slots=True)

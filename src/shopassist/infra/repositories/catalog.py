@@ -11,20 +11,23 @@ from shopassist.domain.models import Product
 from shopassist.infra.db import Pool
 
 _UPSERT = """
-INSERT INTO catalog.products (asin, title, features, description, category, price, image_url,
-                              avg_rating, rating_count, content_hash)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+INSERT INTO catalog.products AS p (asin, title, features, description, category, price,
+                                   image_url, avg_rating, rating_count)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (asin) DO UPDATE SET
   title = EXCLUDED.title, features = EXCLUDED.features, description = EXCLUDED.description,
   category = EXCLUDED.category, price = EXCLUDED.price, image_url = EXCLUDED.image_url,
   avg_rating = EXCLUDED.avg_rating, rating_count = EXCLUDED.rating_count,
-  content_hash = EXCLUDED.content_hash, updated_at = now()
-WHERE catalog.products.content_hash <> EXCLUDED.content_hash
+  updated_at = now()
+WHERE (p.title, p.features, p.description, p.category, p.price, p.image_url,
+       p.avg_rating, p.rating_count)
+  IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.features, EXCLUDED.description, EXCLUDED.category,
+                    EXCLUDED.price, EXCLUDED.image_url, EXCLUDED.avg_rating, EXCLUDED.rating_count)
 """
 
 _SELECT_MANY = """
 SELECT asin, title, features, description, category, price, image_url,
-       avg_rating::float8 AS avg_rating, rating_count, content_hash
+       avg_rating::float8 AS avg_rating, rating_count
 FROM catalog.products WHERE asin = ANY(%s)
 """
 
@@ -34,10 +37,7 @@ class CatalogRepository:
         self._pool = pool
 
     async def upsert_many(self, products: Sequence[Product]) -> int:
-        """Insert new products and update changed ones; returns the number of rows written.
-
-        Rows whose `content_hash` is unchanged are left alone.
-        """
+        """Return the number of products inserted or changed, including metadata updates."""
         if not products:
             return 0
         params = [
@@ -51,7 +51,6 @@ class CatalogRepository:
                 p.image_url,
                 p.avg_rating,
                 p.rating_count,
-                p.content_hash,
             )
             for p in products
         ]
@@ -88,7 +87,6 @@ def _to_product(row: dict[str, Any]) -> Product:
         image_url=row["image_url"],
         avg_rating=row["avg_rating"],
         rating_count=row["rating_count"],
-        content_hash=row["content_hash"],
     )
 
 

@@ -29,7 +29,6 @@ def make_product(asin: str, title: str, price: str | None = "99.00") -> Product:
         image_url=None,
         avg_rating=4.5,
         rating_count=120,
-        content_hash="hash",
     )
 
 

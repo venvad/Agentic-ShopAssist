@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from qdrant_client import AsyncQdrantClient, models
@@ -9,8 +10,8 @@ from shopassist.infra.db import Pool
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.ingestion.pipeline import (
     CatalogCounts,
-    CollectionNotFoundError,
     IngestDeps,
+    IngestionError,
     IngestReport,
     ReviewCounts,
     ingest,
@@ -69,16 +70,13 @@ async def test_first_run_loads_the_review_based_product_set(
     assert await deps.catalog.get_many(["B0FIX00031", "B0FIX00032"]) == {}
 
 
-async def test_rerunning_version_creates_no_duplicate_points(
-    deps: IngestDeps, settings: Settings
-) -> None:
+async def test_existing_version_is_never_modified(deps: IngestDeps, settings: Settings) -> None:
     await _run(deps, settings, 1)
 
-    report = await _run(deps, settings, 1)
+    with pytest.raises(IngestionError, match="already exists"):
+        await _run(deps, settings, 1)
 
-    assert report.points == {"products_v1": 30, "reviews_v1": 153}
-    assert report.catalog == CatalogCounts(written=0, unchanged=30)
-    assert report.aliases_created == []
+    assert (await deps.qdrant.count("reviews", exact=True)).count == 153
 
 
 async def test_new_version_populates_new_collections_in_full(
@@ -89,6 +87,8 @@ async def test_new_version_populates_new_collections_in_full(
     report = await _run(deps, settings, 2)
 
     assert report.points == {"products_v2": 30, "reviews_v2": 153}
+    assert report.catalog == CatalogCounts(written=0, unchanged=30)
+    assert report.aliases_created == []
     # Existing aliases stay on v1 until `shopassist alias` moves them.
     aliases = {a.alias_name: a.collection_name for a in (await qdrant.get_aliases()).aliases}
     assert aliases == {"products": "products_v1", "reviews": "reviews_v1"}
@@ -110,7 +110,7 @@ async def test_alias_switch_moves_both_aliases(
 async def test_alias_switch_to_missing_version_fails(
     settings: Settings, qdrant: AsyncQdrantClient
 ) -> None:
-    with pytest.raises(CollectionNotFoundError, match="products_v7"):
+    with pytest.raises(IngestionError, match="products_v7"):
         await switch_aliases(qdrant, settings.qdrant, 7)
 
 
@@ -170,12 +170,56 @@ async def test_catalog_only_upserts_every_valid_product(pool: Pool) -> None:
     assert sum(report.rejected["products"].values()) == 5
 
 
-async def test_rerun_restores_missing_payload_index(
-    deps: IngestDeps, settings: Settings, qdrant: AsyncQdrantClient
+async def test_failed_review_index_cannot_be_promoted(
+    deps: IngestDeps, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _run(deps, settings, 1)
-    await qdrant.delete_payload_index("products_v1", "price", wait=True)
+    upsert = deps.qdrant.upsert
 
+    async def fail_on_reviews(collection: str, **kwargs: Any) -> None:
+        if collection == "reviews_v2":
+            msg = "failed writing reviews"
+            raise RuntimeError(msg)
+        await upsert(collection, **kwargs)
+
+    monkeypatch.setattr(deps.qdrant, "upsert", fail_on_reviews)
+    with pytest.raises(RuntimeError, match="failed writing reviews"):
+        await _run(deps, settings, 2)
+    with pytest.raises(IngestionError, match="incomplete"):
+        await switch_aliases(deps.qdrant, settings.qdrant, 2)
+    aliases = {a.alias_name: a.collection_name for a in (await deps.qdrant.get_aliases()).aliases}
+    assert aliases == {"products": "products_v1", "reviews": "reviews_v1"}
+
+
+async def test_failed_embedding_cannot_publish_a_catalog_or_aliases(
+    deps: IngestDeps, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deps.embedder, "embed", AsyncMock(side_effect=RuntimeError("unavailable")))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        await _run(deps, settings, 1)
+    assert await deps.catalog.list_asins() == []
+    assert not (await deps.qdrant.get_aliases()).aliases
+
+
+async def test_reindex_cannot_change_the_live_price_before_switching(
+    deps: IngestDeps, settings: Settings, tmp_path: Path
+) -> None:
     await _run(deps, settings, 1)
+    changed = tmp_path / "changed.jsonl"
+    changed.write_text(PRODUCTS.read_text().replace("129.99", "149.99", 1))
+    with pytest.raises(IngestionError, match="catalog"):
+        await ingest(deps, 2, changed, REVIEWS, qdrant_settings=settings.qdrant, review_cap=8)
+    [original] = (await deps.catalog.get_many(["B0FIX00001"])).values()
+    assert str(original.price) == "129.99"
+    assert not await deps.qdrant.collection_exists("products_v2")
 
-    assert set((await qdrant.get_collection("products_v1")).payload_schema) == {"asin", "price"}
+
+async def test_no_matching_products_leaves_both_stores_empty(
+    deps: IngestDeps, settings: Settings, tmp_path: Path
+) -> None:
+    products = tmp_path / "products.jsonl"
+    products.write_text('{"parent_asin":"unrelated","title":"Unreviewed"}\n')
+    with pytest.raises(IngestionError, match="No valid products"):
+        await ingest(deps, 1, products, REVIEWS, qdrant_settings=settings.qdrant, review_cap=8)
+    assert not (await deps.qdrant.get_collections()).collections
+    assert not await deps.catalog.list_asins()

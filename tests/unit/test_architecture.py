@@ -101,7 +101,7 @@ def _env_example_names() -> set[str]:
 
 
 def test_env_example_matches_settings() -> None:
-    assert _env_example_names() == _settings_env_names(Settings)
+    assert _env_example_names() == _settings_env_names(Settings) | {"COMPOSE_PROJECT_NAME"}
 
 
 def test_no_tool_lets_the_model_pass_an_identity() -> None:

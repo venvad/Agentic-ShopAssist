@@ -23,8 +23,8 @@ from shopassist.infra import db, qdrant
 from shopassist.infra.repositories.catalog import CatalogRepository
 from shopassist.infra.repositories.inventory import InventoryRepository
 from shopassist.ingestion.pipeline import (
-    CollectionNotFoundError,
     IngestDeps,
+    IngestionError,
     ingest,
     ingest_catalog,
     switch_aliases,
@@ -46,7 +46,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(settings.log.level, settings.app_version)
     try:
         report = asyncio.run(_run(args, settings))
-    except (CollectionNotFoundError, FileNotFoundError, MissingAPIKeyError) as exc:
+    except (IngestionError, FileNotFoundError, MissingAPIKeyError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
     # One line after the JSON log lines, so `tail -1 | jq` reads it.
@@ -60,7 +60,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     ingest_cmd = commands.add_parser("ingest", help="load products and reviews")
     ingest_cmd.add_argument(
-        "--version", type=_parse_positive_int, help="index version N for products_vN/reviews_vN"
+        "--version",
+        type=_parse_positive_int,
+        help="unused index version N for products_vN/reviews_vN",
     )
     ingest_cmd.add_argument("--products", type=Path, help="defaults to DATA__PRODUCTS_PATH")
     ingest_cmd.add_argument("--reviews", type=Path, help="defaults to DATA__REVIEWS_PATH")

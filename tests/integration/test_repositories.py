@@ -19,7 +19,6 @@ def _product(asin: str, price: Decimal | None = Decimal("10.00"), title: str = "
         image_url="https://example.com/a.jpg",
         avg_rating=4.5,
         rating_count=10,
-        content_hash=f"hash-{title}-{price}",
     )
 
 
@@ -31,11 +30,24 @@ async def test_upsert_inserts_then_skips_unchanged_rows(pool: Pool) -> None:
     assert await catalog.upsert_many(products) == 0
 
 
+async def test_metadata_changes_reach_the_catalog_without_a_price_or_text_change(
+    pool: Pool,
+) -> None:
+    catalog = CatalogRepository(pool)
+    original = _product("B0TEST0001")
+    await catalog.upsert_many([original])
+    updated = replace(original, rating_count=11, avg_rating=4.75, image_url=None, category="Audio")
+
+    await catalog.upsert_many([updated])
+
+    assert (await catalog.get_many([updated.asin]))[updated.asin] == updated
+
+
 async def test_upsert_updates_rows_whose_content_changed(pool: Pool) -> None:
     catalog = CatalogRepository(pool)
     original = _product("B0TEST0001")
     await catalog.upsert_many([original])
-    changed = replace(original, title="Widget 2", content_hash="new-hash")
+    changed = replace(original, title="Widget 2")
 
     assert await catalog.upsert_many([changed, _product("B0TEST0002")]) == 2
     assert (await catalog.get_many(["B0TEST0001"]))["B0TEST0001"].title == "Widget 2"

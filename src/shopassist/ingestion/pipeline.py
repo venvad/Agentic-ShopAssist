@@ -33,8 +33,8 @@ USD_PER_MILLION_TOKENS = 0.02
 CHARS_PER_TOKEN = 4
 
 
-class CollectionNotFoundError(LookupError):
-    """An alias switch named a version whose collections haven't been ingested."""
+class IngestionError(ValueError):
+    """The input or requested version is unsafe to publish."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +48,7 @@ class IngestDeps:
 @dataclass(frozen=True, slots=True)
 class CatalogCounts:
     written: int
-    unchanged: int  # content_hash matched, so the row was left alone
+    unchanged: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,13 +101,19 @@ async def ingest(
     qdrant_settings: QdrantSettings,
     review_cap: int,
 ) -> IngestReport:
-    """Load the product set named by the reviews file into the catalog and `*_v{version}`.
-
-    Points are upserted by deterministic ID, so re-running a version never adds duplicates.
-    Aliases are created pointing at this version only if they don't exist yet; moving them is
-    `switch_aliases`, run after the retrieval eval passes.
-    """
+    """Build a new index for the reviewed catalog. Only the first build creates aliases."""
     started = time.monotonic()
+    products_alias = qdrant_settings.products_alias
+    reviews_alias = qdrant_settings.reviews_alias
+    targets = {
+        alias: qdrant.versioned_collection(alias, version)
+        for alias in (products_alias, reviews_alias)
+    }
+    for collection in targets.values():
+        if await deps.qdrant.collection_exists(collection):
+            msg = f"{collection} already exists. Choose an unused --version."
+            raise IngestionError(msg)
+
     review_set = await asyncio.to_thread(load_reviews, reviews_path, review_cap)
     product_set = await asyncio.to_thread(load_products, products_path, review_set.by_product)
     if not_found := review_set.by_product.keys() - product_set.matched_asins:
@@ -115,16 +121,23 @@ async def ingest(
     products = list(product_set.products.values())
     reviews = [r for p in products for r in review_set.by_product[p.asin]]
 
-    catalog_written = await deps.catalog.upsert_many(products)
+    if not products or not reviews:
+        msg = "No valid products with reviews. Check the input files."
+        raise IngestionError(msg)
+    # A candidate index shares the live Postgres catalog, including its price filters.
+    stored = await deps.catalog.get_many(await deps.catalog.list_asins())
+    if stored and (
+        stored.keys() != product_set.products.keys()
+        or any(
+            (stored[p.asin].price, product_text(stored[p.asin])) != (p.price, product_text(p))
+            for p in products
+        )
+    ):
+        msg = "The indexed products differ from the current catalog. Use a separate dataset."
+        raise IngestionError(msg)
 
     product_docs = [_product_doc(p) for p in products]
     review_docs = [_review_doc(r) for r in reviews]
-    products_alias = qdrant_settings.products_alias
-    reviews_alias = qdrant_settings.reviews_alias
-    targets = {
-        products_alias: qdrant.versioned_collection(products_alias, version),
-        reviews_alias: qdrant.versioned_collection(reviews_alias, version),
-    }
     points = {
         targets[products_alias]: await _index_collection(
             deps, targets[products_alias], product_docs, qdrant.PRODUCT_INDEXES
@@ -133,7 +146,14 @@ async def ingest(
             deps, targets[reviews_alias], review_docs, qdrant.REVIEW_INDEXES
         ),
     }
-    aliases_created = await _create_missing_aliases(deps.qdrant, targets)
+    catalog_written = await deps.catalog.upsert_many(products)
+    for collection in targets.values():
+        await deps.qdrant.update_collection(collection, metadata={"ingest_complete": True})
+    existing = {a.alias_name for a in (await deps.qdrant.get_aliases()).aliases}
+    aliases_created = []
+    if not existing.intersection(targets):
+        await qdrant.set_aliases(deps.qdrant, targets)
+        aliases_created = list(targets)
 
     embedded_chars = sum(len(doc.text) for doc in (*product_docs, *review_docs))
     return IngestReport(
@@ -181,18 +201,20 @@ async def ingest_catalog(catalog: CatalogRepository, products_path: Path) -> Cat
 async def switch_aliases(
     client: AsyncQdrantClient, qdrant_settings: QdrantSettings, version: int
 ) -> dict[str, str]:
-    """Point both aliases at `*_v{version}` in one atomic request.
-
-    Raises `CollectionNotFoundError` if either collection is missing; nothing changes then.
-    """
+    """Move both Qdrant aliases together after verifying that the build finished."""
     targets = {
         alias: qdrant.versioned_collection(alias, version)
         for alias in (qdrant_settings.products_alias, qdrant_settings.reviews_alias)
     }
-    missing = [c for c in targets.values() if not await client.collection_exists(c)]
-    if missing:
-        msg = f"collections not found: {', '.join(missing)}; run `shopassist ingest` first"
-        raise CollectionNotFoundError(msg)
+    for collection in targets.values():
+        if not await client.collection_exists(collection):
+            msg = f"{collection} not found. Run `shopassist ingest` first."
+            raise IngestionError(msg)
+        # Versions built before the completion marker remain available for rollback.
+        metadata = (await client.get_collection(collection)).config.metadata or {}
+        if metadata.get("ingest_complete") is False:
+            msg = f"{collection} is incomplete. Ingest a fresh version."
+            raise IngestionError(msg)
     await qdrant.set_aliases(client, targets)
     return targets
 
@@ -203,8 +225,8 @@ async def _index_collection(
     docs: Sequence[_IndexDocument],
     indexes: Mapping[str, models.PayloadSchemaType],
 ) -> int:
-    """Embed and upsert `docs` into `collection`, creating it if needed; returns its point count."""
-    await qdrant.ensure_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
+    """Embed into a new collection and verify every point was indexed."""
+    await qdrant.create_collection(deps.qdrant, collection, EMBEDDING_DIM, indexes)
     for number, batch in enumerate(batched(docs, EMBED_BATCH_SIZE, strict=False), start=1):
         texts = [doc.text for doc in batch]
         dense, sparse = await asyncio.gather(
@@ -216,21 +238,11 @@ async def _index_collection(
         ]
         await deps.qdrant.upsert(collection, points=points, wait=True)
         log.info("ingest.batch_indexed", collection=collection, batch=number, points=len(points))
-    return (await deps.qdrant.count(collection, exact=True)).count
-
-
-async def _create_missing_aliases(
-    client: AsyncQdrantClient, targets: Mapping[str, str]
-) -> list[str]:
-    """Point aliases that don't exist yet at their collections; existing ones aren't moved."""
-    missing = {
-        alias: collection
-        for alias, collection in targets.items()
-        if await qdrant.alias_target(client, alias) is None
-    }
-    if missing:
-        await qdrant.set_aliases(client, missing)
-    return list(missing)
+    count = (await deps.qdrant.count(collection, exact=True)).count
+    if count != len(docs):
+        msg = f"{collection} contains {count} of {len(docs)} expected points."
+        raise IngestionError(msg)
+    return count
 
 
 def _product_doc(product: Product) -> _IndexDocument:

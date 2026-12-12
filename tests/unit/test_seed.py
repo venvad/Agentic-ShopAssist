@@ -16,7 +16,6 @@ def _product(asin: str, title: str, features: tuple[str, ...] = ()) -> Product:
         image_url=None,
         avg_rating=None,
         rating_count=None,
-        content_hash="h",
     )
 
 
