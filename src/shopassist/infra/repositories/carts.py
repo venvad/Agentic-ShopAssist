@@ -61,12 +61,17 @@ class CartRepository:
     async def add(
         self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
     ) -> None:
+        # Sorted by ASIN to match InventoryRepository._LOCK_CART_ITEMS and avoid AB-BA deadlocks.
+        ordered = sorted(items, key=lambda item: item.asin)
         try:
             async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
                 await cur.execute(_CREATE_CART, (user_id,))
                 await cur.executemany(
                     _ADD_ITEM,
-                    [(item.asin, item.quantity, unit_prices[item.asin], user_id) for item in items],
+                    [
+                        (item.asin, item.quantity, unit_prices[item.asin], user_id)
+                        for item in ordered
+                    ],
                 )
         except psycopg.errors.CheckViolation as exc:
             msg = "cart item quantity must be between 1 and 20"

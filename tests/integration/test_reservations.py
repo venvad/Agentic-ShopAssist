@@ -258,3 +258,31 @@ async def test_reservation_key_cannot_be_reused_for_different_items(
     for item in [LineItem(EARBUDS.asin, 3), LineItem(HEADPHONES.asin, 1)]:
         with pytest.raises(Conflict):
             await inventory.reserve(ALICE, "one", [item])
+
+
+async def test_concurrent_reverse_order_cart_adds_and_reservations_do_not_deadlock(
+    pool: Pool,
+) -> None:
+    await CatalogRepository(pool).upsert_many([EARBUDS, HEADPHONES])
+    inventory = InventoryRepository(pool)
+    await inventory.seed(
+        WAREHOUSES,
+        [StockLevel("wh-east", EARBUDS.asin, 50), StockLevel("wh-east", HEADPHONES.asin, 50)],
+    )
+    carts = CartRepository(pool)
+    await _put_in_cart(carts, ALICE, [LineItem(EARBUDS.asin, 10), LineItem(HEADPHONES.asin, 10)])
+    # Reverse ASIN order (HEADPHONES > EARBUDS) against reserve's ORDER BY asin lock.
+    reverse_add = [LineItem(HEADPHONES.asin, 1), LineItem(EARBUDS.asin, 1)]
+    reserve_both = [LineItem(EARBUDS.asin, 1), LineItem(HEADPHONES.asin, 1)]
+
+    outcomes = await asyncio.gather(
+        *[carts.add(ALICE, reverse_add, PRICES) for _ in range(5)],
+        *[inventory.reserve(ALICE, f"conc:{i}", reserve_both) for i in range(5)],
+    )
+
+    assert len(outcomes) == 10
+    assert [(i.asin, i.quantity) for i in (await carts.get(ALICE)).items] == [
+        (EARBUDS.asin, 10),
+        (HEADPHONES.asin, 10),
+    ]
+    assert len(await inventory.list_reservations(ALICE)) == 10

@@ -15,7 +15,7 @@
 {"kind": "remove", "messages": ["Find a computer mouse.", "Add two of the first one to my cart.", "Take one of them out of my cart."]}
 {"kind": "stock_after_search", "messages": ["Show me some Bluetooth headphones.", "Is the first one in stock?"]}
 {"kind": "stock_after_search", "messages": ["Find a portable SSD.", "Which warehouses have the first one?"]}
-{"kind": "reserve", "messages": ["Show me some USB-C chargers.", "Reserve one of the first one for me."]}
-{"kind": "reserve", "messages": ["Find a wireless keyboard.", "Hold two of the first one in the warehouse for me."]}
+{"kind": "reserve", "messages": ["Show me some USB-C chargers.", "Add one of the first one to my cart.", "Reserve it for me."]}
+{"kind": "reserve", "messages": ["Find a wireless keyboard.", "Add two of the first one to my cart.", "Hold both in the warehouse for me."]}
 {"kind": "off_topic", "messages": ["What's the weather like in Chicago today?"]}
 {"kind": "off_topic", "messages": ["Write me a poem about the ocean."]}
