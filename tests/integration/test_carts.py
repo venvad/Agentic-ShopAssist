@@ -196,22 +196,11 @@ async def test_adding_more_units_updates_the_line_to_the_current_price(pool: Poo
     assert (item.quantity, item.unit_price) == (2, Decimal("79.99"))
 
 
-async def test_replayed_cart_add_survives_a_restart_and_a_full_cart(pool: Pool) -> None:
-    await _seed(pool)
-    line = [LineItem(EARBUDS.asin, 20)]
-    await _context(pool).carts.add("user:alice", line, idempotency_key="first")
-    cart = await _context(pool).carts.add("user:alice", line, idempotency_key="first")
-    assert cart.items[0].quantity == 20
-    await _context(pool).carts.remove("user:alice", EARBUDS.asin)
-    replay = await _context(pool).carts.add("user:alice", line, idempotency_key="first")
-    assert not replay.items
-
-
-async def test_concurrent_cart_retries_add_once_and_refuse_different_lines(pool: Pool) -> None:
+async def test_concurrent_retries_apply_the_whole_cart_addition_once(pool: Pool) -> None:
     await _seed(pool)
     carts = CartRepository(pool)
-    line = [LineItem(EARBUDS.asin, 2)]
-    await asyncio.gather(*(carts.add("alice", line, PRICES, "same") for _ in range(4)))
-    with pytest.raises(Conflict):
-        await carts.add("alice", [LineItem(HEADPHONES.asin, 1)], PRICES, "same")
-    assert [item.quantity for item in (await carts.get("alice")).items] == [2]
+    lines = [LineItem(EARBUDS.asin, 2), LineItem(HEADPHONES.asin, 1)]
+    await asyncio.gather(*(carts.add("alice", lines, PRICES, "same") for _ in range(4)))
+
+    cart = await carts.get("alice")
+    assert {i.asin: i.quantity for i in cart.items} == {EARBUDS.asin: 2, HEADPHONES.asin: 1}

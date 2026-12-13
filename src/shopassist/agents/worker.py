@@ -63,8 +63,6 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
     async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         # Only rejections or validation errors from this step sit after the latest AIMessage.
         ai_index, latest = _latest_ai_message(state.scratchpad)
-        # The checkpointed reply survives retries even when providers reuse call IDs later.
-        config = patch_config(config, configurable={"worker_message_id": latest.id})
         answered = {
             m.tool_call_id for m in state.scratchpad[ai_index + 1 :] if isinstance(m, ToolMessage)
         }
@@ -81,7 +79,7 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
             async with asyncio.TaskGroup() as group:
                 reads = [
                     group.create_task(
-                        _observe(tools, call, config, refuse=call["id"] in over_limit)
+                        _observe(tools, call, config, latest.id, refuse=call["id"] in over_limit)
                     )
                     for call in calls
                 ]
@@ -94,7 +92,7 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
             # Each coroutine is created as it runs: one made ahead is never awaited if an
             # earlier call is cancelled.
             observations = [
-                await _observe(tools, call, config, refuse=call["id"] in over_limit)
+                await _observe(tools, call, config, latest.id, refuse=call["id"] in over_limit)
                 for call in calls
             ]
         found = [asin for message in observations for asin in message.artifact["asins"]]
@@ -158,7 +156,12 @@ def _over_limit(
 
 
 async def _observe(
-    tools: Mapping[str, ToolDef], call: ToolCall, config: RunnableConfig, *, refuse: bool
+    tools: Mapping[str, ToolDef],
+    call: ToolCall,
+    config: RunnableConfig,
+    message_id: str | None,
+    *,
+    refuse: bool,
 ) -> ToolMessage:
     """Run the call, or refuse it because its tool is past its `max_calls`."""
     if refuse:
@@ -169,6 +172,10 @@ async def _observe(
             f"{call['name']} can be called at most {limit} times per task. "
             "Report with WorkerResult using what you found, or say that nothing fits.",
         )
+    if call["name"] == "add_to_cart":
+        # The checkpointed reply ID separates reused call IDs across approvals.
+        key = f"{config['configurable']['thread_id']}:{message_id}:{call['id']}"
+        config = patch_config(config, configurable={"cart_addition_key": key})
     return await run_tool(tools, call, config)
 
 

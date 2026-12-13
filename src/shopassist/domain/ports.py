@@ -52,10 +52,6 @@ class CartStore(Protocol):
         """The user's active cart; empty if they have none."""
         ...
 
-    async def was_added(self, user_id: str, key: str, requested: Mapping[str, int]) -> bool:
-        """True for a completed addition. A different order with the same key is a conflict."""
-        ...
-
     async def add(
         self,
         user_id: str,

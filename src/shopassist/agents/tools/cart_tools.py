@@ -5,7 +5,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from shopassist.agents.context import RequestContext
-from shopassist.agents.tools.registry import ItemArgs, ItemsCall, ToolArtifact
+from shopassist.agents.tools.registry import ItemArgs, ItemsArgs, ToolArtifact
 from shopassist.domain.models import Cart, LineItem
 
 
@@ -29,10 +29,8 @@ async def get_cart(config: RunnableConfig) -> tuple[str, ToolArtifact]:
     return _format_cart(await context.carts.get(context.user_id))
 
 
-@tool(args_schema=ItemsCall, response_format="content_and_artifact")
-async def add_to_cart(
-    items: list[ItemArgs], tool_call_id: str, config: RunnableConfig
-) -> tuple[str, ToolArtifact]:
+@tool(args_schema=ItemsArgs, response_format="content_and_artifact")
+async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[str, ToolArtifact]:
     """Add products to the shopper's cart. The shopper is asked to approve this first.
 
     Adding a product that is already in the cart increases its quantity. It fails with
@@ -41,9 +39,8 @@ async def add_to_cart(
     Example: add_to_cart(items=[{"asin": "B0EXAMPLE1", "quantity": 2}])
     """
     context = RequestContext.from_config(config)
-    message_id = config["configurable"].get("worker_message_id", "")
-    key = f"{context.thread_id}:{message_id}:{tool_call_id}"
     lines = [LineItem(item.asin, item.quantity) for item in items]
+    key = config["configurable"].get("cart_addition_key")
     return _format_cart(await context.carts.add(context.user_id, lines, idempotency_key=key))
 
 

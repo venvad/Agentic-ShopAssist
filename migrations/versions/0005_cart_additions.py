@@ -11,7 +11,6 @@ def upgrade() -> None:
         CREATE TABLE commerce.cart_additions (
             cart_id uuid REFERENCES commerce.carts(id) ON DELETE CASCADE,
             idempotency_key text NOT NULL,
-            quantities jsonb NOT NULL,
             PRIMARY KEY (cart_id, idempotency_key))
     """)
 

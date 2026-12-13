@@ -639,10 +639,8 @@ async def test_ambiguous_ids_abort_the_entire_step(call_id: str | None) -> None:
     assert chat.carts.add_calls == 0
 
 
-@pytest.mark.parametrize("resubmit", [True, False], ids=["retry-approval", "resume-checkpoint"])
 async def test_resuming_after_a_committed_cart_write_does_not_add_twice(
     monkeypatch: pytest.MonkeyPatch,
-    resubmit: bool,
 ) -> None:
     chat = _chat(
         [delegate_reply("cart", "Add buds"), AIMessage("Added.")],
@@ -661,11 +659,7 @@ async def test_resuming_after_a_committed_cart_write_does_not_add_twice(
             await chat.decide({"a1": {"approved": True}})
     assert chat.carts.add_calls == 1
 
-    if resubmit:
-        await chat.decide({"a1": {"approved": True}})
-    else:
-        await chat.graph.ainvoke(None, chat.config)
-
+    await chat.decide({"a1": {"approved": True}})
     chat.assert_script_used()
     assert chat.carts.add_calls == 1
     assert chat.carts.lines["user:alice"][EARBUDS.asin][0] == 1

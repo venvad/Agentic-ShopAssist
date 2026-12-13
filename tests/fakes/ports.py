@@ -64,19 +64,12 @@ class FakeCartStore:
     def __init__(self, products: list[Product]) -> None:
         self.titles = {p.asin: p.title for p in products}
         self.lines: dict[str, dict[str, tuple[int, Decimal]]] = {}  # user -> asin -> (qty, price)
-        self.additions: dict[tuple[str, str], dict[str, int]] = {}
+        self.additions: set[tuple[str, str]] = set()
         self.add_calls = 0
 
     async def get(self, user_id: str) -> Cart:
         lines = self.lines.get(user_id, {})
         return Cart(tuple(CartItem(a, self.titles[a], q, p) for a, (q, p) in lines.items()))
-
-    async def was_added(self, user_id: str, key: str, requested: Mapping[str, int]) -> bool:
-        existing = self.additions.get((user_id, key))
-        if existing is not None and existing != requested:
-            msg = "this cart key belongs to another order"
-            raise Conflict(msg)
-        return existing is not None
 
     async def add(
         self,
@@ -86,9 +79,9 @@ class FakeCartStore:
         idempotency_key: str | None = None,
     ) -> None:
         if idempotency_key is not None:
-            if await self.was_added(user_id, idempotency_key, quantities(items)):
+            if (user_id, idempotency_key) in self.additions:
                 return
-            self.additions[user_id, idempotency_key] = quantities(items)
+            self.additions.add((user_id, idempotency_key))
         self.add_calls += 1
         lines = self.lines.setdefault(user_id, {})
         for item in items:

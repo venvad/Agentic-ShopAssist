@@ -2,11 +2,11 @@
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from typing import Annotated, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 from langchain_core.messages import ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, InjectedToolCallId
+from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from shopassist.domain.errors import Conflict, InsufficientStock, NotFound, NotPurchasable
@@ -44,11 +44,6 @@ class ItemsArgs(BaseModel):
     def merge_duplicates(cls, items: list[ItemArgs]) -> list[ItemArgs]:
         totals = quantities(LineItem(i.asin, i.quantity) for i in items)
         return [ItemArgs(asin=asin, quantity=qty) for asin, qty in totals.items()]
-
-
-class ItemsCall(ItemsArgs):
-    # LangChain injects this from the call envelope, outside the model's arguments.
-    tool_call_id: Annotated[str, InjectedToolCallId]
 
 
 @dataclass(frozen=True, slots=True)

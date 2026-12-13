@@ -26,17 +26,12 @@ class CartService:
         Raises:
             NotFound: an ASIN isn't in the catalog.
             NotPurchasable: a product has no price.
-            Conflict: a line would exceed 20 units or a key was reused for different items.
+            Conflict: a product would exceed 20 units in the cart.
             InsufficientStock: the cart would hold more units than all warehouses have available.
         """
         requested = quantities(items)
-        in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
-        # A retry may see a full cart because its first attempt already committed.
-        if idempotency_key is not None and await self._carts.was_added(
-            user_id, idempotency_key, requested
-        ):
-            return await self._carts.get(user_id)
         products = await self._catalog.get_many(list(requested))
+        in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
         # The shopper's own reservations are units they hold, so they don't block their cart.
         stock = await self._inventory.get_availability(list(requested), excluding_user=user_id)
         for asin, quantity in requested.items():
