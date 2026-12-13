@@ -61,6 +61,30 @@ async def test_approving_finishes_the_turn_and_adds_to_the_cart(make_api: MakeAp
     assert cart["total"] == "49.99"
 
 
+async def test_approving_a_reservation_returns_it_in_stream_and_cart_route(
+    make_api: MakeApi,
+) -> None:
+    reserve = tool_call_reply(
+        tool_call("reserve_items", "a1", items=[{"asin": EARBUDS.asin, "quantity": 2}])
+    )
+    api = await make_api(
+        coordinator=[delegate_reply("cart", f"Reserve 2 of {EARBUDS.asin}"), AIMessage("Held.")],
+        workers=[reserve, report_reply("done", "Reserved 2 Voltix Buds Pro.", [EARBUDS.asin])],
+    )
+    thread_id = await api.new_thread()
+    paused = events(await api.send(thread_id, "Reserve 2 Voltix Buds Pro"))[-1]
+
+    stream = events(await api.decide(thread_id, paused["interrupt_id"], APPROVE))
+
+    streamed = stream[-1]["cart"]["reservations"]
+    assert [(r["asin"], r["title"], r["quantity"]) for r in streamed] == [
+        (EARBUDS.asin, "Voltix Buds Pro", 2)
+    ]
+    cart = (await api.client.get("/v1/cart", headers=api.headers())).json()
+    assert cart["items"] == []
+    assert cart["reservations"] == streamed
+
+
 async def test_a_second_approval_is_409_stale_and_holds_no_lease(make_api: MakeApi) -> None:
     api, thread_id, request = await _paused_turn(make_api)
     await api.decide(thread_id, request["interrupt_id"], APPROVE)
