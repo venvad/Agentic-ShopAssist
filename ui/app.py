@@ -140,9 +140,9 @@ def open_thread(thread_id: str | None) -> None:
         try:
             history, pending = thread_state(thread_id)
         except APIError as exc:
-            if exc.status != httpx.codes.NOT_FOUND:
+            if exc.status not in {httpx.codes.NOT_FOUND, httpx.codes.UNPROCESSABLE_ENTITY}:
                 raise
-            thread_id = None  # gone, or someone else's: start afresh
+            thread_id = None  # invalid, gone, or someone else's: start afresh
     if not thread_id:
         thread_id = call("POST", "/v1/threads").json()["thread_id"]
     st.session_state.thread_id = thread_id

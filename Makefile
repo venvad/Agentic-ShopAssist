@@ -1,7 +1,7 @@
 .PHONY: dev down migrate seed ingest token evals-smoke evals-full lint format typecheck test test-integration audit images infra-lint check
 
 VERSION ?= 1
-USER ?= alice
+USER = alice
 FIXTURES := tests/fixtures
 
 dev:  ## Start Postgres, Qdrant, the API (:8000) and the UI (:8501); offline unless LLM__FAKE=false

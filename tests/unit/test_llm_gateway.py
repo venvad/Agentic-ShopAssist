@@ -171,3 +171,16 @@ async def test_bad_request_error_is_not_masked_as_llm_unavailable() -> None:
 
     with pytest.raises(openai.BadRequestError):
         await call_model(model, [HumanMessage("hi")])
+
+
+async def test_content_policy_violation_returns_content_filter_reply() -> None:
+    class ContentPolicyViolationError(openai.BadRequestError):
+        pass
+
+    response = httpx.Response(400, request=httpx.Request("POST", "https://llm.invalid"))
+    blocked = ContentPolicyViolationError("blocked by safety policy", response=response, body=None)
+    model = ScriptedChatModel(replies=[blocked])
+
+    reply = await call_model(model, [HumanMessage("unsafe")])
+
+    assert reply.response_metadata["finish_reason"] == "content_filter"

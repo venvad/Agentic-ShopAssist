@@ -41,7 +41,9 @@ async def call_model(model: ChatRunnable, messages: Sequence[BaseMessage]) -> AI
     """
     try:
         reply = await model.ainvoke(list(messages))
-    except openai.BadRequestError:
+    except openai.BadRequestError as exc:
+        if type(exc).__name__ == "ContentPolicyViolationError":
+            return AIMessage("", response_metadata={"finish_reason": "content_filter"})
         raise
     except openai.OpenAIError as exc:
         raise LLMUnavailableError(str(exc)) from exc
