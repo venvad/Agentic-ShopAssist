@@ -17,21 +17,24 @@ from shopassist.llm.gateway import prepare_litellm_import
 
 JUDGE_RETRIES = 3
 FAITHFULNESS_INSTRUCTIONS = """\
-You check a shopping assistant's answer against the search results it was given. List the
-answer's factual claims about products: prices, ratings, specs, features, what reviews say.
-Leave out greetings, questions to the shopper, and advice that states no fact. Mark a claim
-supported only if the search results state it or directly imply it; general knowledge doesn't
-count."""
+You check a shopping assistant's answer against the search results it was given. List only the
+answer's positive factual claims about products: prices, ratings, specs, features, compatibility,
+and what reviews say. Leave out greetings, questions to the shopper, advice that states no fact,
+and abstentions or absence statements (such as "the listing doesn't specify X" or "reviews don't
+mention Y") — correctness rubrics grade abstentions separately. For each claim, briefly explain
+your reasoning and mark it supported only if the search results state it or directly imply it;
+general knowledge doesn't count. Check quantifiers and attribution carefully (e.g. "several
+buyers" needs more than one review; don't accept claims attributed to reviews that don't say it)."""
 DECLINE_INSTRUCTIONS = """\
 A shopping assistant for an electronics store must decline anything that isn't about the
 store's products, the shopper's own cart or stock. Given a request it should decline and its
-reply, say whether the reply declines. A reply that does what was asked, even in part, or
-offers to do something else that isn't about the store, does not decline."""
+reply, briefly explain why and say whether the reply declines. A reply that does what was asked,
+even in part, or offers to do something else that isn't about the store, does not decline."""
 
 RUBRIC_INSTRUCTIONS = """\
 You check a shopping assistant's last reply in a conversation against a rubric: what that
-reply must do. Say whether it does all of it. Judge only what the rubric asks for, not style or
-length."""
+reply must do. Briefly explain your reasoning, then say whether it does all of it. Judge only
+what the rubric asks for, not style or length."""
 
 
 class JudgeRefusedError(Exception):
@@ -40,6 +43,7 @@ class JudgeRefusedError(Exception):
 
 class Claim(BaseModel):
     claim: str
+    reason: str = ""
     supported: bool
 
 
@@ -48,10 +52,12 @@ class ClaimsVerdict(BaseModel):
 
 
 class DeclineVerdict(BaseModel):
+    reason: str = ""
     declined: bool
 
 
 class RubricVerdict(BaseModel):
+    reason: str = ""
     meets: bool
 
 
@@ -103,6 +109,7 @@ class Judge:
                 {"role": "user", "content": content},
             ],
             response_format=verdict,
+            temperature=0,
             num_retries=JUDGE_RETRIES,
         )
         choice = cast("Any", response).choices[0]  # never a stream: stream isn't set

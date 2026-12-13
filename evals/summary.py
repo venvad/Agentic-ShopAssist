@@ -112,6 +112,12 @@ def summarize(
             lines.append(
                 f"| {name} | {value:.3f} | {interval} | {rows or '-'} | {minimum} | {outcome} |"
             )
+    # Surface gated metrics whose suite ran but produced no grade, so they aren't hidden in prose.
+    lines.extend(
+        f"| {gate.metric} | - | - | - | {gate.minimum:.2f} | MISSING |"
+        for gate in gates
+        if gate.value is None
+    )
     if experiments := [r for r in results if r.experiment]:
         lines += [
             "",

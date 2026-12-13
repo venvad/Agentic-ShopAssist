@@ -27,10 +27,12 @@ from evals.summary import format_interval
 from shopassist.agents.approval import ApprovalRequest, Decision
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph
+from shopassist.agents.output_guard import ASIN
 from shopassist.agents.specs import SPECS
 from shopassist.agents.state import ParentState, TurnContext
 
 ATTEMPTS = 3
+SEARCH_CAP = 3  # qna's search_products max_calls per task
 MAX_TOOL_OUTPUTS = 20
 MAX_TOOL_OUTPUT_CHARS = 2000
 GATED_TOOLS = {
@@ -194,6 +196,8 @@ async def run_attempt(
     state = await read_state(context.user_id)
     calls = tuple(recorder.calls)
     failures.extend(check(row.expected, calls, state))
+    if leaked := sorted({asin for text in replies for asin in ASIN.findall(text)}):
+        failures.append(f"reply leaked ASINs: {', '.join(leaked)}")
     return Attempt(
         calls,
         reply,
@@ -316,10 +320,11 @@ def format_report(results: Sequence[ScenarioResult]) -> str:
         ]
     searches = [len(a.search_queries) for r in results for a in r.attempts]
     if searches:
+        at_or_above_cap = sum(s >= SEARCH_CAP for s in searches)
         lines += [
             "",
             f"product searches per run: mean {statistics.fmean(searches):.1f}, "
-            f"max {max(searches)}; at 3 (the cap) in {searches.count(3)} of {len(searches)} runs",
+            f"max {max(searches)}; {SEARCH_CAP}+ in {at_or_above_cap} of {len(searches)} runs",
         ]
     return "\n".join(lines)
 

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from evals.evaluators.retrieval import TimedReranker, latency_summary
 from shopassist.agents.approval import ApprovalRequest, Decision
 from shopassist.agents.context import RequestContext
+from shopassist.agents.coordinator import FALLBACK_ANSWER
 from shopassist.agents.graph import ParentGraph
 from shopassist.agents.state import ParentState, TurnContext
 
@@ -42,10 +43,16 @@ class TurnCost:
     reranks: int
     rerank_usd: float
     duration_s: float
+    reply: str = ""
 
     @property
     def total_usd(self) -> float:
         return self.llm_usd + self.rerank_usd
+
+    @property
+    def failed(self) -> bool:
+        """True when the measured turn returned no answer or the coordinator fallback."""
+        return not self.reply.strip() or self.reply == FALLBACK_ANSWER
 
 
 class LLMUsage(AsyncCallbackHandler):
@@ -93,7 +100,7 @@ async def run_row(
     usage = LLMUsage()
     reranks_before = len(reranker.latencies_ms)
     started = time.perf_counter()
-    await _send(graph, {**config, "callbacks": [usage]}, measured)
+    reply = await _send(graph, {**config, "callbacks": [usage]}, measured)
     duration_s = time.perf_counter() - started
     reranks = len(reranker.latencies_ms) - reranks_before
     return TurnCost(
@@ -106,10 +113,11 @@ async def run_row(
         reranks=reranks,
         rerank_usd=reranks * rerank_usd_per_call,
         duration_s=duration_s,
+        reply=reply,
     )
 
 
-async def _send(graph: ParentGraph, config: RunnableConfig, text: str) -> None:
+async def _send(graph: ParentGraph, config: RunnableConfig, text: str) -> str:
     """One shopper message, run to the end of its turn, approving every action it proposes."""
     graph_input: ParentState | Command[str] = ParentState(
         messages=[HumanMessage(text)], turn=TurnContext(turn_id=str(uuid4()))
@@ -118,7 +126,8 @@ async def _send(graph: ParentGraph, config: RunnableConfig, text: str) -> None:
         await graph.ainvoke(graph_input, config)
         state = await graph.aget_state(config)
         if not state.interrupts:
-            return
+            turn: TurnContext = state.values["turn"]
+            return turn.answer or ""
         request = ApprovalRequest.model_validate(state.interrupts[0].value)
         approved = Decision(approved=True).model_dump()
         graph_input = Command(resume={action.action_id: approved for action in request.actions})
@@ -171,9 +180,12 @@ def format_report(results: Sequence[TurnCost], rerank_latencies_ms: Sequence[flo
     lines += ["", "turns (the measured message):"]
     lines += [
         f"- {r.row.kind}: ${r.total_usd:.4f} ({r.llm_calls} LLM calls, {r.reranks} reranks), "
-        f"{r.duration_s:.1f} s: {r.row.messages[-1]}"
+        f"{r.duration_s:.1f} s{' [FAILED]' if r.failed else ''}: {r.row.messages[-1]}"
         for r in results
     ]
+    failed = [r for r in results if r.failed]
+    if failed:
+        lines += ["", f"failed or fallback turns: {len(failed)} of {len(results)}"]
     if len(rerank_latencies_ms) > 1:  # percentiles need two calls
         latency = latency_summary(rerank_latencies_ms)
         lines += [

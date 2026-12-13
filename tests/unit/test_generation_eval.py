@@ -106,6 +106,14 @@ def test_scores_cover_only_what_applies_to_the_row() -> None:
     assert "unsupported claims:\n- Is it waterproof?\n  it is waterproof" in report
 
 
+def test_format_report_flags_leaked_raw_asins() -> None:
+    leaked = RowResult(ROW, "1. Voltix", "Check out B0EAR00001.", [], [SUPPORTED], True)
+
+    assert "replies that leaked raw ASINs:\n- How long does its battery last?\n  B0EAR00001" in (
+        format_report([leaked])
+    )
+
+
 def test_an_ungraded_rubric_is_left_out_of_correctness() -> None:
     ungraded = RowResult(ROW, "1. Voltix", "30 hours.", [], [SUPPORTED], None)
 
