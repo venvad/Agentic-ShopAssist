@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
-from shopassist.domain.errors import Conflict
+from shopassist.domain.errors import Conflict, NotInCart
 from shopassist.domain.inventory import RESERVATION_TTL, allocate
 from shopassist.domain.models import (
     Cart,
@@ -92,20 +92,19 @@ class FakeCartStore:
 
 
 class FakeInventoryStore:
-    """In-memory `InventoryStore`: active holds reduce availability, matching Postgres."""
+    """In-memory `InventoryStore`: reservations move items out of `carts` and deplete stock."""
 
-    def __init__(self, stock: dict[str, dict[str, int]]) -> None:
+    def __init__(
+        self, stock: dict[str, dict[str, int]], carts: FakeCartStore | None = None
+    ) -> None:
         self.stock = {asin: dict(warehouses) for asin, warehouses in stock.items() if warehouses}
+        self._carts = carts if carts is not None else FakeCartStore([])
         self.reservations: dict[str, tuple[str, list[Reservation]]] = {}  # key -> (user, rows)
 
-    async def get_availability(
-        self, asins: Sequence[str], excluding_user: str | None = None
-    ) -> dict[str, dict[str, int]]:
+    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
         now = datetime.now(UTC)
         available = {a: dict(self.stock[a]) for a in dict.fromkeys(asins) if a in self.stock}
-        for owner, rows in self.reservations.values():
-            if excluding_user is not None and owner == excluding_user:
-                continue
+        for _, rows in self.reservations.values():
             for row in rows:
                 if row.expires_at > now and row.warehouse_id in available.get(row.asin, {}):
                     available[row.asin][row.warehouse_id] -= row.quantity
@@ -130,18 +129,30 @@ class FakeInventoryStore:
         *,
         ttl: timedelta = RESERVATION_TTL,
     ) -> list[Reservation]:
+        requested = quantities(items)
         if idempotency_key in self.reservations:
             owner, rows = self.reservations[idempotency_key]
-            if owner != user_id or quantities(rows) != quantities(items):
+            if owner != user_id or quantities(rows) != requested:
                 msg = "this reservation key belongs to another user or order"
                 raise Conflict(msg)
             return rows
-        available = await self.get_availability([item.asin for item in items])
+        lines = self._carts.lines.get(user_id, {})
+        for asin, quantity in requested.items():
+            held_in_cart = lines[asin][0] if asin in lines else 0
+            if held_in_cart < quantity:
+                raise NotInCart(asin, quantity, held_in_cart)
+        available = await self.get_availability(list(requested))
         allocations = sorted(allocate(items, available), key=lambda a: (a.warehouse_id, a.asin))
         expires_at = datetime.now(UTC) + ttl
         rows = [
             Reservation(uuid4(), a.warehouse_id, a.asin, a.quantity, expires_at)
             for a in allocations
         ]
+        for asin, quantity in requested.items():
+            held_in_cart, price = lines[asin]
+            if held_in_cart > quantity:
+                lines[asin] = (held_in_cart - quantity, price)
+            else:
+                del lines[asin]
         self.reservations[idempotency_key] = (user_id, rows)
         return rows

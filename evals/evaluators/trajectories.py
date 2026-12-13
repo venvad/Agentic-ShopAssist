@@ -21,7 +21,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from evals.summary import format_interval
 from shopassist.agents.approval import ApprovalRequest, Decision
@@ -50,9 +50,16 @@ class ScenarioRow(BaseModel):
     id: str = Field(min_length=1)
     kind: str = Field(min_length=1)  # the report groups by it
     messages: list[str] = Field(min_length=1)  # the shopper's turns, in order
-    approve: bool = True  # grant every approval, or refuse every one
+    approve: bool | list[bool] = True  # grant or refuse every approval, or one bool per turn
     expected: Expected
     rubric: str | None = None  # what the final reply must do, for the judge
+
+    @model_validator(mode="after")
+    def _approve_matches_messages(self) -> ScenarioRow:
+        if isinstance(self.approve, list) and len(self.approve) != len(self.messages):
+            msg = "approve list must match the number of messages"
+            raise ValueError(msg)
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,9 +153,10 @@ async def run_attempt(
     approvals: list[Approval] = []
     failures = []
     for turn, text in enumerate(row.messages, 1):
-        reply, decisions = await _send(graph, config, text, approve=row.approve)
+        turn_approve = row.approve if isinstance(row.approve, bool) else row.approve[turn - 1]
+        reply, decisions = await _send(graph, config, text, approve=turn_approve)
         approvals.extend(decisions)
-        if not row.approve:
+        if not turn_approve:
             denied = {a.tool for req, d in decisions if not d.approved for a in req.actions}
             required = GATED_TOOLS.intersection(row.expected.required_tools)
             if not denied and not required:

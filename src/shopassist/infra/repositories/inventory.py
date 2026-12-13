@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
-from shopassist.domain.errors import Conflict
+from shopassist.domain.errors import Conflict, NotInCart
 from shopassist.domain.inventory import RESERVATION_TTL, allocate
 from shopassist.domain.models import LineItem, Reservation, StockLevel, Warehouse, quantities
 from shopassist.infra.db import Pool
@@ -15,17 +15,34 @@ SELECT warehouse_id, asin FROM inventory.stock
 WHERE asin = ANY(%s) ORDER BY asin, warehouse_id FOR UPDATE
 """
 
-# Expired reservations stop counting as soon as they expire; no cleanup job is needed. The
-# user filter sits in the join, not in WHERE, so stock nobody reserved still has its row.
+# Expired reservations stop counting as soon as they expire; no cleanup job is needed.
 _AVAILABLE = """
 SELECT s.warehouse_id, s.asin, s.on_hand - COALESCE(SUM(r.quantity), 0) AS available
 FROM inventory.stock s
 LEFT JOIN inventory.reservations r
   ON r.warehouse_id = s.warehouse_id AND r.asin = s.asin
   AND r.status = 'active' AND r.expires_at > now()
-  AND (%(user)s::text IS NULL OR r.user_id <> %(user)s)
-WHERE s.asin = ANY(%(asins)s)
+WHERE s.asin = ANY(%s)
 GROUP BY s.warehouse_id, s.asin, s.on_hand
+"""
+
+_LOCK_CART_ITEMS = """
+SELECT i.cart_id, i.asin, i.quantity
+FROM commerce.carts c
+JOIN commerce.cart_items i ON i.cart_id = c.id
+WHERE c.user_id = %s AND c.status = 'active' AND i.asin = ANY(%s)
+ORDER BY i.asin
+FOR UPDATE OF i
+"""
+
+_DECREMENT_CART_ITEM = """
+UPDATE commerce.cart_items SET quantity = quantity - %s
+WHERE cart_id = %s AND asin = %s
+"""
+
+_DELETE_CART_ITEM = """
+DELETE FROM commerce.cart_items
+WHERE cart_id = %s AND asin = %s
 """
 
 _RESERVATIONS_FOR_KEY = """
@@ -69,14 +86,11 @@ class InventoryRepository:
             )
             return cur.rowcount
 
-    async def get_availability(
-        self, asins: Sequence[str], excluding_user: str | None = None
-    ) -> dict[str, dict[str, int]]:
+    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
         if not asins:
             return {}
-        params = {"asins": list(asins), "user": excluding_user}
         async with self._pool.connection() as conn:
-            rows = await (await conn.execute(_AVAILABLE, params)).fetchall()
+            rows = await (await conn.execute(_AVAILABLE, (list(asins),))).fetchall()
         return _by_asin(rows)
 
     async def list_reservations(self, user_id: str) -> list[Reservation]:
@@ -92,22 +106,31 @@ class InventoryRepository:
         *,
         ttl: timedelta = RESERVATION_TTL,
     ) -> list[Reservation]:
-        """Reserve all lines in one transaction, or raise and reserve nothing."""
-        asins = sorted({item.asin for item in items})
+        """Move every line from the active cart into reservations in one transaction, or fail."""
+        requested = quantities(items)
+        asins = sorted(requested)
         async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute(_LOCK_STOCK, (asins,))
-            # Checked after the locks: an identical retry waits above, then finds these rows.
+            # Checked after the locks: an identical retry waits above, then finds these rows
+            # without decrementing the cart a second time.
             await cur.execute(_RESERVATIONS_FOR_KEY, (idempotency_key,))
             existing = await cur.fetchall()
             if existing:
                 held = [_to_reservation(row) for row in existing]
                 same_owner = all(row["user_id"] == user_id for row in existing)
-                if not same_owner or quantities(held) != quantities(items):
+                if not same_owner or quantities(held) != requested:
                     msg = "this reservation key belongs to another user or order"
                     raise Conflict(msg)
                 return held
-            # Every hold counts here, the caller's too: one shopper can't reserve a unit twice.
-            await cur.execute(_AVAILABLE, {"asins": asins, "user": None})
+            await cur.execute(_LOCK_CART_ITEMS, (user_id, asins))
+            in_cart = {
+                row["asin"]: (row["cart_id"], row["quantity"]) for row in await cur.fetchall()
+            }
+            for asin, quantity in requested.items():
+                held_in_cart = in_cart[asin][1] if asin in in_cart else 0
+                if held_in_cart < quantity:
+                    raise NotInCart(asin, quantity, held_in_cart)
+            await cur.execute(_AVAILABLE, (asins,))
             allocations = allocate(items, _by_asin(await cur.fetchall()))
             await cur.executemany(
                 _INSERT_RESERVATION,
@@ -116,6 +139,12 @@ class InventoryRepository:
                     for a in allocations
                 ],
             )
+            for asin, quantity in requested.items():
+                cart_id, held_in_cart = in_cart[asin]
+                if held_in_cart > quantity:
+                    await cur.execute(_DECREMENT_CART_ITEM, (quantity, cart_id, asin))
+                else:
+                    await cur.execute(_DELETE_CART_ITEM, (cart_id, asin))
             await cur.execute(_RESERVATIONS_FOR_KEY, (idempotency_key,))
             return [_to_reservation(row) for row in await cur.fetchall()]
 

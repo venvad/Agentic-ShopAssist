@@ -123,7 +123,9 @@ def test_every_gated_tool_runs_only_after_the_approval_gate() -> None:
         edges = build_worker(spec, model).get_graph().edges
         into_tools = {e.source for e in edges if e.target == "execute_tools"}
         assert into_tools == {"approval_gate"}, spec.name
-        assert ("worker_llm", "approval_gate") in {(e.source, e.target) for e in edges}
+        assert {("worker_llm", "preflight"), ("preflight", "approval_gate")} <= {
+            (e.source, e.target) for e in edges
+        }
 
 
 def test_every_gated_tool_takes_items_the_shopper_can_review() -> None:

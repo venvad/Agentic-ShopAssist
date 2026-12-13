@@ -1,8 +1,8 @@
 """The worker subgraph every agent runs, configured by its `AgentSpec`.
 
 START → worker_llm ─(WorkerResult alone, plain text or refusal)→ END
-             └─(tool calls)→ approval_gate → execute_tools ─→ worker_llm  (under max_steps)
-                                                           └→ force_result → END
+             └─(tool calls)→ preflight → approval_gate → execute_tools ─→ worker_llm (< max_steps)
+                                                                       └→ force_result → END
 """
 
 import asyncio
@@ -25,7 +25,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
-from shopassist.agents.approval import request_approval
+from shopassist.agents.approval import preflight_gated_calls, request_approval
 from shopassist.agents.specs import AgentSpec
 from shopassist.agents.state import WorkerResult, WorkerState
 from shopassist.agents.tools.registry import ToolDef, run_tool, tool_error
@@ -55,17 +55,17 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
             "result": _result_if_finished(reply, state.retrieved_asins),
         }
 
-    async def approval_gate(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
+    async def preflight(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         _, latest = _latest_ai_message(state.scratchpad)
-        return {"scratchpad": await request_approval(tools, latest.tool_calls, config)}
+        return {"scratchpad": await preflight_gated_calls(tools, latest.tool_calls, config)}
+
+    async def approval_gate(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
+        _, unanswered = _unanswered_calls(state.scratchpad)
+        return {"scratchpad": await request_approval(tools, unanswered, config)}
 
     async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         # Only rejections or validation errors from this step sit after the latest AIMessage.
-        ai_index, latest = _latest_ai_message(state.scratchpad)
-        answered = {
-            m.tool_call_id for m in state.scratchpad[ai_index + 1 :] if isinstance(m, ToolMessage)
-        }
-        unanswered = [call for call in latest.tool_calls if call["id"] not in answered]
+        ai_index, unanswered = _unanswered_calls(state.scratchpad)
         calls = [call for call in unanswered if call["name"] != WorkerResult.__name__]
         over_limit = _over_limit(tools, state.scratchpad[:ai_index], calls)
         write = get_stream_writer()
@@ -112,19 +112,18 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
             "result": result,
         }
 
-    def after_llm(state: WorkerState) -> str:
-        return END if state.result else "approval_gate"
-
     def after_tools(state: WorkerState) -> str:
         return "force_result" if state.steps >= spec.max_steps else "worker_llm"
 
     graph = StateGraph(WorkerState)
     graph.add_node("worker_llm", worker_llm)
+    graph.add_node("preflight", preflight)
     graph.add_node("approval_gate", approval_gate)
     graph.add_node("execute_tools", execute_tools)
     graph.add_node("force_result", force_result)
     graph.add_edge(START, "worker_llm")
-    graph.add_conditional_edges("worker_llm", after_llm, ["approval_gate", END])
+    graph.add_conditional_edges("worker_llm", _after_llm, ["preflight", END])
+    graph.add_edge("preflight", "approval_gate")
     graph.add_edge("approval_gate", "execute_tools")
     graph.add_conditional_edges("execute_tools", after_tools, ["worker_llm", "force_result"])
     graph.add_edge("force_result", END)
@@ -226,6 +225,16 @@ def _validate_report(report: ToolCall, retrieved: list[str]) -> WorkerResult:
     if result.references and not references and result.status == "done":
         references = retrieved[:FALLBACK_REFERENCES]
     return result.model_copy(update={"references": references})
+
+
+def _after_llm(state: WorkerState) -> str:
+    return END if state.result else "preflight"
+
+
+def _unanswered_calls(messages: list[AnyMessage]) -> tuple[int, list[ToolCall]]:
+    ai_index, latest = _latest_ai_message(messages)
+    answered = {m.tool_call_id for m in messages[ai_index + 1 :] if isinstance(m, ToolMessage)}
+    return ai_index, [call for call in latest.tool_calls if call["id"] not in answered]
 
 
 def _latest_ai_message(messages: list[AnyMessage]) -> tuple[int, AIMessage]:

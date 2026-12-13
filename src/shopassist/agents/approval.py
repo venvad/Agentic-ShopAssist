@@ -33,6 +33,45 @@ class Decision(BaseModel):
 _DECISIONS = TypeAdapter(dict[str, Decision])  # {action_id: decision}
 
 
+async def preflight_gated_calls(
+    tools: Mapping[str, ToolDef], calls: Sequence[ToolCall], config: RunnableConfig
+) -> list[ToolMessage]:
+    """Reject gated calls that can't run before the approval node checkpoints and interrupts.
+
+    Runs in its own checkpointed node before `approval_gate` so a concurrent cart change while
+    the shopper is deciding can't shrink `request.actions` on resume and break `read_decisions`.
+    """
+    invalid: list[ToolMessage] = []
+    reserves: list[tuple[ToolCall, ItemsArgs]] = []
+    for call in calls:
+        tool_def = tools.get(call["name"])
+        if tool_def is None or not tool_def.requires_approval:
+            continue
+        try:
+            args = ItemsArgs.model_validate(call["args"])
+        except ValidationError as exc:
+            invalid.append(tool_error(call, "invalid_arguments", describe_validation_error(exc)))
+            continue
+        if call["name"] == "reserve_items":
+            reserves.append((call, args))
+    if not reserves:
+        return invalid
+
+    context = RequestContext.from_config(config)
+    in_cart = {
+        item.asin: item.quantity for item in (await context.carts.get(context.user_id)).items
+    }
+    for call, args in reserves:
+        missing = [
+            f"{item.asin}: requested {item.quantity}, in cart {in_cart.get(item.asin, 0)}"
+            for item in args.items
+            if in_cart.get(item.asin, 0) < item.quantity
+        ]
+        if missing:
+            invalid.append(tool_error(call, "not_in_cart", "; ".join(missing)))
+    return invalid
+
+
 async def request_approval(
     tools: Mapping[str, ToolDef], calls: Sequence[ToolCall], config: RunnableConfig
 ) -> list[ToolMessage]:
@@ -43,7 +82,7 @@ async def request_approval(
     or with arguments that don't validate. Every other call is left to run.
 
     On resume LangGraph runs the calling node again from the top, so nothing before
-    `interrupt()` may change anything; reading the catalog twice is harmless.
+    `interrupt()` may depend on mutable cart state; reading the catalog twice is harmless.
     """
     invalid: list[ToolMessage] = []
     proposed: list[tuple[ToolCall, ItemsArgs]] = []
