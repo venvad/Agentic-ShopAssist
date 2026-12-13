@@ -48,9 +48,12 @@ test:  ## All offline tests with the coverage gate (integration tests need Docke
 test-integration:  ## Only the testcontainers tests (Postgres, Qdrant)
 	uv run pytest -m integration --no-cov
 
+# Unfixed upstream advisories in transitive orjson 3.13.0; remove once a patched release ships.
+AUDIT_IGNORE := --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+
 audit:  ## pip-audit every locked package (runtime and dev) against known vulnerabilities
 	uv export --frozen --all-groups --no-emit-project --format requirements-txt --quiet \
-		| uv run pip-audit --requirement /dev/stdin --disable-pip --strict --progress-spinner off
+		| uv run pip-audit --requirement /dev/stdin --disable-pip --strict --progress-spinner off $(AUDIT_IGNORE)
 
 images:  ## Build the API and UI images (scanned by Trivy in CI)
 	docker build --pull -f docker/api.Dockerfile -t shopassist-api:local .
