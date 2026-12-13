@@ -13,8 +13,8 @@ api ──► agents ──► services ──► domain ◄── infra / retri
                  composition root: src/shopassist/main.py
 ```
 
-- **`domain`** holds pure models, `DomainError` types, and `Protocol` ports (standard library + Pydantic only).
-- **`services`** hold business rules (search orchestration, cart stock checks, deterministic warehouse allocation) with no database or client imports.
+- **`domain`** holds pure models, `DomainError` types, deterministic warehouse allocation (`domain/inventory.py`), and `Protocol` ports (standard library + Pydantic only).
+- **`services`** hold business rules (search orchestration, cart stock checks, thread orchestration) with no database or client imports.
 - **`infra` & `retrieval`** implement the ports (raw SQL `psycopg` repositories, Qdrant client, embedders, Cohere reranker, LangSmith sink).
 - **`main.py`** is the only composition root: all clients, pools, and graphs are created once inside the FastAPI lifespan, with no import-time side effects or network calls.
 - **One PostgreSQL instance, two roles:** `migrator` owns DDL via Alembic; `app` runs DML and owns a dedicated `langgraph` schema where `AsyncPostgresSaver` stores checkpoints over the same 8-connection pool.
@@ -263,8 +263,8 @@ The AWS stack ([`infra/terraform/`](../infra/terraform/)) provisions a 2-AZ VPC,
 src/shopassist/
 ├── main.py                # FastAPI factory, lifespan wiring, composition root
 ├── config.py              # Single pydantic-settings source of truth
-├── domain/                # Pure models, DomainError hierarchy, Protocol ports
-├── services/              # Catalog, cart, inventory allocation, thread orchestration
+├── domain/                # Pure models, DomainError hierarchy, warehouse allocation, Protocol ports
+├── services/              # Catalog, cart and thread orchestration
 ├── agents/                # Coordinator, generic worker subgraph, approval gate, output guard, runner, prompts/
 ├── retrieval/             # OpenAI embedder, fastembed BM25, Qdrant hybrid search, Cohere reranker
 ├── llm/                   # LiteLLM gateway + router.yaml (primary/fallback models & circuit breaker)

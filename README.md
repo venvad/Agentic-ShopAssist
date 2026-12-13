@@ -2,6 +2,8 @@
 
 [![deploy](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml/badge.svg?branch=main)](https://github.com/venvad/Agentic-ShopAssist/actions/workflows/deploy.yaml)
 
+[Design](docs/design.md) · [Decisions](docs/decisions.md) · [Cost & Latency](docs/perf.md) · [AWS Ops](docs/ops.md) · [Backlog](docs/backlog.md)
+
 A shopping assistant over 1,000 Amazon Electronics products and 55,000+ indexed reviews, with generated stock in three warehouses (the dataset has no inventory). A coordinator agent routes each request to a product Q&A agent (which also checks stock) or to a cart agent (which also reserves stock). Product search is hybrid (dense + BM25) with reranking, and every cart addition or stock reservation waits for the shopper's approval.
 
 It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions. All tests run offline with no API keys.
@@ -78,7 +80,7 @@ make seed    # in another terminal: migrations, 30 synthetic products, warehouse
 
 Open http://localhost:8501 and sign in with any lowercase username (`a-z`, `0-9`, `_` or `-`, 3–32 chars), a password of 8 or more characters, and the access code `local-access`. The first sign-in registers the user.
 
-The stack runs offline by default with a fake model. For live agents, copy [`.env.example`](.env.example) to `.env` (which already sets `LLM__FAKE=false`), add the three API keys, and ingest the real catalog as described in [`docs/design.md`](docs/design.md#catalog-evaluations-and-deployment).
+The stack runs offline by default with a fake model. For live agents, copy [`.env.example`](.env.example) to `.env` (which already sets `LLM__FAKE=false`), add the three API keys, and ingest the real catalog as described in [`docs/design.md`](docs/design.md#catalog-evaluations-and-deployment). In live mode, try *"Compare wireless earbuds under $100"* followed by *"Add 2 of the first one to my cart"* to exercise hybrid search, follow-up ASIN context, and the approval gate.
 
 ## Docs
 
