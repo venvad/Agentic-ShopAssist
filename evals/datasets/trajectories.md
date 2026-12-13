@@ -18,5 +18,5 @@
 - **Checks** cover final state, requested tools, approval requests and decisions. All three runs must pass for the scenario to count toward pass^3. The judge scores the first run’s final reply separately.
 - **Contents:** only conversations, labels and product IDs; brand and model names appear the way a shopper would type them. No product or review text is copied.
 - **Outputs:** every `search_products` query the agent writes goes to `evals/out/search_queries.jsonl` (git-ignored), with its scenario and run, for a later retrieval set built from the agent's own queries (`docs/backlog.md`).
-- **Limits:** one shopper per run, so nothing tests two shoppers' holds on the same stock; no planted-review injection yet (it needs a write to the reviews collection and its cleanup); the rubric judge agreed with hand labels on the answer-quality rubrics (κ 0.911, `docs/decisions.md`) but hasn't been checked on these.
+- **Limits:** one shopper per run, so nothing tests two shoppers' holds on the same stock; no planted-review injection yet (it needs a write to the reviews collection and its cleanup); the rubric judge agreed with hand labels on the answer-quality rubrics (population-weighted κ ~0.73, `docs/decisions.md`) but hasn't been checked on these.
 - **Review status:** no row-by-row review yet; the `vague` labels and the `max_searches` limits need it most.

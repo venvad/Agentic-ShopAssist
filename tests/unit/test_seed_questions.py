@@ -131,3 +131,31 @@ def test_a_comparison_on_price_is_rejected() -> None:
         "it compares prices, which the shopper already sees"
     )
     assert problem(_q("Which of these two is louder?"), pair, DOC_FREQ) is None
+
+
+def test_cut_listings_are_truncated_for_comparisons_and_skipped_for_missing_spec() -> None:
+    long_tail = "hidden_ipx5_spec"
+    long_features = ("a" * 1100, "b" * 1100, f"Ends with {long_tail}")
+    long_product = Product(
+        asin="B0LONG0001",
+        title="Long Listing Earbuds",
+        features=long_features,
+        description=None,
+        category="All Electronics",
+        price=Decimal("29.99"),
+        image_url=None,
+        avg_rating=None,
+        rating_count=None,
+    )
+    peer = _product("B0PEER0001", "Short Listing Earbuds", "29.99")
+    products = {long_product.asin: long_product, peer.asin: peer}
+    leaves = dict.fromkeys(products, "Earbuds")
+
+    seeds = plan_seeds(products, {}, leaves, 10)
+
+    # A cut listing is never chosen for missing_spec, and its tail past DETAIL_CHARS never
+    # appears in fact or comparison prompts.
+    for seed in seeds:
+        assert long_tail not in seed.prompt
+        if seed.slice == "missing_spec":
+            assert long_product not in seed.products

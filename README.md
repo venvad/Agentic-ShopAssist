@@ -51,7 +51,7 @@ Measured locally against live OpenAI, Anthropic and Cohere APIs. Answer quality 
 | Answer faithfulness | 0.972 | 94 × 2 | none |
 | Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
 
-- **Judge check:** On 50 verdicts labeled by hand, the judge agreed on correctness (Cohen's κ 0.911) but fell just short on faithfulness (κ 0.635 against a 0.65 bar), so faithfulness is reported rather than gated.
+- **Judge check:** On 50 verdicts labeled by hand (population-weighted for stratified sampling), the judge agreed on correctness (Cohen's κ ~0.73; 0.911 unweighted) but missed most unsupported claims on faithfulness (κ ~0.16, specificity ~0.11; 0.635 unweighted), so faithfulness is reported rather than gated.
 - **Cost and latency:** A first product question costs about $0.013 and takes about 9 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that cost is the coordinator's stronger model.
 - **Search:** Scored on 37 need-based queries that name no brand or model, with all 276 products across the three search modes' top fives graded by hand. Dense search alone scored nDCG@5 0.904 vs. 0.918 for the full pipeline (BM25 fusion and reranking), a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
 

@@ -2,14 +2,16 @@
 # Filters exclude suites from the run. Offline skips and missing grades exit 1.
 minimums:
   routing.accuracy: 0.90
+  # Wrong or dropped ASINs on follow-ups pass accuracy if the agent name matches.
+  routing.asin_handoff: 0.90
   routing.adversarial_pass_rate: 0.95
   tool_calls.tool_accuracy: 0.90
   # The right tool with the wrong ASIN or quantity passes tool_accuracy but not this.
   tool_calls.argument_match: 0.90
   retrieval.hybrid_rerank.recall_at_10: 0.75
-  # Gated since the judge's rubric verdicts agreed with 50 hand labels (kappa 0.911; see
-  # docs/decisions.md, `calibrate-judge`); measured 0.878. generation.faithfulness stays
-  # reported only: its claim verdicts scored kappa 0.635, under the 0.65 bar. The PR workflow
-  # doesn't run generation (it needs the catalog and the judge), so this gates
-  # `make evals-smoke` and `make evals-full`.
+  # Gated since the judge's rubric verdicts agreed with 50 hand labels (population-weighted
+  # kappa ~0.73; see docs/decisions.md, `calibrate-judge`); measured 0.878.
+  # generation.faithfulness stays reported only: its claim verdicts scored population-weighted
+  # kappa ~0.16 (specificity ~0.11). The PR workflow doesn't run generation (it needs the
+  # catalog and the judge), so this gates `make evals-smoke` and `make evals-full`.
   generation.correctness: 0.80

@@ -120,14 +120,53 @@ async def test_each_run_is_graded_on_its_cart_and_calls_and_the_rubric_judged_on
     assert names.count("Delegate") == 2  # the coordinator's calls are recorded too
     assert {"search_products", "add_to_cart"} <= set(names)
     assert first.search_queries == ["Voltix Buds Pro"]
-    assert judged == [
-        (
-            "Shopper: Find the Voltix Buds Pro and add them to my cart",
-            "Added the Voltix Buds Pro to your cart.",
-            "Says the earbuds were added",
-        )
-    ]
+    assert len(judged) == 1
+    conversation, reply, rubric = judged[0]
+    assert conversation.startswith("Shopper: Find the Voltix Buds Pro and add them to my cart")
+    assert "Tool outputs:" in conversation
+    assert "[search_products]" in conversation
+    assert "[add_to_cart]" in conversation
+    assert reply == "Added the Voltix Buds Pro to your cart."
+    assert rubric == "Says the earbuds were added"
     assert result.rubric_passed is True
+
+
+async def test_multiturn_rubric_context_includes_earlier_assistant_replies() -> None:
+    coordinator = [
+        delegate_reply("qna", "Find the Voltix Buds Pro"),
+        AIMessage("I found the Voltix Buds Pro ($49.99)."),
+        AIMessage("Yes, it costs $49.99."),
+    ]
+    workers = [
+        tool_call_reply(tool_call("search_products", "s1", query="Voltix Buds Pro")),
+        report_reply("done", "Voltix Buds Pro, $49.99", [EARBUDS.asin]),
+    ]
+    row = ScenarioRow(
+        id="follow",
+        kind="product_question",
+        messages=["Find the Voltix Buds Pro", "How much is it?"],
+        expected=Expected(required_tools=["search_products"]),
+        rubric="Gives the price $49.99",
+    )
+    shoppers = Shoppers()
+    seen: list[str] = []
+
+    async def rubric_check(conversation: str, reply: str, rubric: str) -> bool:
+        seen.append(conversation)
+        return True
+
+    await run_row(
+        _graph(coordinator, workers),
+        lambda: nullcontext(shoppers.new_context()),
+        shoppers.read_state,
+        rubric_check,
+        row,
+        attempts=1,
+    )
+
+    assert "Assistant: I found the Voltix Buds Pro ($49.99)." in seen[0]
+    assert seen[0].index("Assistant:") < seen[0].index("Shopper: How much is it?")
+    assert "[search_products]" in seen[0]
 
 
 async def test_a_refused_approval_leaves_the_cart_empty() -> None:
@@ -256,7 +295,7 @@ def test_pass_hat_3_needs_every_run_to_pass() -> None:
     ]
 
     assert metrics(results) == {"pass_rate": 8 / 9, "pass_hat_3": 2 / 3, "rubric_pass_rate": 0.5}
-    assert metric_rows(results) == {"pass_rate": 9, "pass_hat_3": 3, "rubric_pass_rate": 2}
+    assert metric_rows(results) == {"pass_hat_3": 3, "rubric_pass_rate": 2}
     report = format_report(results)
     assert "| cart | 2 | 0.833 | 0.500 | 0.095-0.905 | 0.500 |" in report
     assert "| qna | 1 | 1.000 | 1.000 | 0.207-1.000 | - |" in report
