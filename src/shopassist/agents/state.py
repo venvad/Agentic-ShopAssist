@@ -6,9 +6,7 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
-from shopassist.agents.approval import ApprovalRequest
 from shopassist.agents.events import AgentName as AgentName
-from shopassist.agents.tools.registry import Approval
 
 PRODUCT_CONTEXT_SIZE = 20
 
@@ -58,8 +56,6 @@ class WorkerState(BaseModel):
     task: str
     # Not `messages`: a worker's messages must never merge into the parent's conversation.
     scratchpad: Annotated[list[AnyMessage], add_messages] = []
-    pending_approval: ApprovalRequest | None = None
-    approved: dict[str, Approval] = {}
     steps: int = 0
     tokens_used: int = 0
     retrieved_asins: list[str] = []  # every ASIN a tool returned in this run, first seen first

@@ -104,8 +104,8 @@ flowchart LR
 ## Safety, concurrency, and reliability
 
 - **Where the user ID comes from:** Tools take no user, thread, or cart ID arguments (verified by `test_architecture.py`). `user_id` comes only from the verified HS256 JWT and travels via LangGraph's `RunnableConfig`, never graph state. Foreign threads return `404`.
-- **Approvals** show catalog titles, prices and total units per product. Call IDs must be unique within a reply. A price change during the pause requires a new decision.
-- **Retries** use a key derived from the checkpointed request UUID and call ID. Cart additions record that key atomically with the write. Reservations serialize retries by key and reject a different owner or order.
+- **Approvals** show catalog titles, prices and total units per product (duplicate products in one call are merged before validation). Call IDs must be unique within a reply.
+- **Reservations** use `thread_id:tool_call_id` as an idempotency key and reject reusing a key for a different user or order. Cart additions read catalog prices directly and update existing cart lines to the current catalog price.
 - **Stock** is reserved for 30 minutes, all lines or none. Postgres locks rows in `(asin, warehouse_id)` order. Allocation starts with the warehouse holding the most available units. Cart checks exclude the shopper’s own holds.
 - **One active run per thread:** `app.threads` holds a fenced lease (`run_lease_until` + `run_lease_owner` UUID, 90 s TTL), renewed on each 15 s SSE heartbeat and released inside `anyio.CancelScope(shield=True)` so client disconnects cancel the graph cleanly without leaking leases or clearing a newer run's lease. Concurrent requests receive `409 thread_busy`.
 - **Rate limits and model fallback:** Per-user limits (20 turns/min, 300/day) use one atomic Postgres upsert bounded to 2 rows/user. Live LLM calls start on `gpt-6-sol` (coordinator) or `gpt-6-luna` (workers) with automatic fallback to `claude-sonnet-5-5` (coordinator) or `claude-haiku-5-5` (workers): straight away on a timeout, after two retries on other errors, and behind a 30 s circuit breaker.

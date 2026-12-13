@@ -6,8 +6,7 @@ from tests.conftest import DSNs, alembic_config
 
 TABLES = {
     "app.users", "app.threads", "app.rate_limits", "catalog.products", "commerce.carts",
-    "commerce.cart_additions", "commerce.cart_items",
-    "inventory.warehouses", "inventory.stock", "inventory.reservations",
+    "commerce.cart_items", "inventory.warehouses", "inventory.stock", "inventory.reservations",
 }  # fmt: skip
 
 

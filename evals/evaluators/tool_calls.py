@@ -17,8 +17,8 @@ from shopassist.agents.state import AgentName, WorkerResult, WorkerState
 from shopassist.agents.worker import WorkerGraph
 
 METRICS = ("tool_accuracy", "argument_match")
-SCHEMAS = {
-    tool.name: tool.tool.get_input_schema() for spec in SPECS.values() for tool in spec.tools
+SCHEMAS: dict[str, object] = {
+    tool.name: tool.tool.tool_call_schema for spec in SPECS.values() for tool in spec.tools
 }
 SCHEMAS["WorkerResult"] = WorkerResult
 # Arguments a call may pass without the row expecting them: free text, and how many results
@@ -61,7 +61,7 @@ async def first_tool_calls(worker: WorkerGraph, task: str) -> list[ToolCall]:
 
 def _valid_step(calls: Sequence[ToolCall], tool: str) -> bool:
     schema = SCHEMAS.get(tool)
-    if schema is None or not issubclass(schema, BaseModel):
+    if not isinstance(schema, type) or not issubclass(schema, BaseModel):
         return False
     if not calls or any(call["name"] != tool for call in calls):
         return False

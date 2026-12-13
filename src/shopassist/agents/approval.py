@@ -4,17 +4,15 @@ Every gated tool takes `ItemsArgs`, so a request can always say which products a
 """
 
 from collections.abc import Mapping, Sequence
-from uuid import UUID, uuid4, uuid5
 
 from langchain_core.messages import ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from shopassist.agents.context import RequestContext
 from shopassist.agents.events import ProposedAction
 from shopassist.agents.tools.registry import (
-    Approval,
     ItemsArgs,
     ToolDef,
     describe_validation_error,
@@ -25,8 +23,6 @@ from shopassist.domain.models import Product
 
 class ApprovalRequest(BaseModel):
     actions: list[ProposedAction]
-    # Persisted before the pause so even a replay of the resume uses the same keys.
-    request_id: UUID = Field(default_factory=uuid4)
 
 
 class Decision(BaseModel):
@@ -38,62 +34,55 @@ _DECISIONS = TypeAdapter(dict[str, Decision])  # {action_id: decision}
 
 
 async def request_approval(
-    tools: Mapping[str, ToolDef],
-    calls: Sequence[ToolCall],
-    config: RunnableConfig,
-    pending: ApprovalRequest | None,
-) -> dict[str, object]:
-    """Checkpoint the proposal before interrupting. A changed quote gets a new interrupt."""
-    observations: list[ToolMessage] = []
-    if pending:
-        decisions = read_decisions(interrupt(pending.model_dump(include={"actions"})), pending)
-        observations = [
-            ToolMessage(
-                content=f"User rejected this action. Comment: {decision.comment or 'none'}",
-                tool_call_id=action.action_id,
-                name=action.tool,
-            )
-            for action in pending.actions
-            if not (decision := decisions[action.action_id]).approved
-        ]
-        calls = [c for c in calls if c["id"] in decisions and decisions[c["id"]].approved]
+    tools: Mapping[str, ToolDef], calls: Sequence[ToolCall], config: RunnableConfig
+) -> list[ToolMessage]:
+    """Ask the shopper to approve the gated calls among `calls`, pausing the run with
+    `interrupt()` until they decide.
 
-    proposed: dict[str, tuple[str, ItemsArgs]] = {}
+    Returns an observation for every gated call that must not run: rejected by the shopper,
+    or with arguments that don't validate. Every other call is left to run.
+
+    On resume LangGraph runs the calling node again from the top, so nothing before
+    `interrupt()` may change anything; reading the catalog twice is harmless.
+    """
+    invalid: list[ToolMessage] = []
+    proposed: list[tuple[ToolCall, ItemsArgs]] = []
     for call in calls:
         tool_def = tools.get(call["name"])
         if tool_def is None or not tool_def.requires_approval:
             continue
         try:
-            proposed[call["id"] or ""] = (call["name"], ItemsArgs.model_validate(call["args"]))
+            proposed.append((call, ItemsArgs.model_validate(call["args"])))
         except ValidationError as exc:
-            observations.append(
-                tool_error(call, "invalid_arguments", describe_validation_error(exc))
-            )
+            # Never ask the shopper to approve a call that can't run.
+            invalid.append(tool_error(call, "invalid_arguments", describe_validation_error(exc)))
+    if not proposed:
+        return invalid
 
-    approved: dict[str, Approval] = {}
-    refresh = None
-    if proposed:
-        asins = [item.asin for _, args in proposed.values() for item in args.items]
-        products = await RequestContext.from_config(config).catalog.get_many(asins)
-        actions = [
+    asins = [item.asin for _, args in proposed for item in args.items]
+    products = await RequestContext.from_config(config).catalog.get_many(asins)
+    request = ApprovalRequest(
+        actions=[
             ProposedAction(
-                action_id=key,
-                tool=name,
+                action_id=call["id"] or "",
+                tool=call["name"],
                 args=args.model_dump(),
-                description=describe_action(tools[name], args, products),
+                description=describe_action(tools[call["name"]], args, products),
             )
-            for key, (name, args) in proposed.items()
+            for call, args in proposed
         ]
-        if not pending or actions != [a for a in pending.actions if a.action_id in proposed]:
-            refresh = ApprovalRequest(actions=actions)
-        else:
-            for key, (_, args) in proposed.items():
-                prices = {
-                    i.asin: products[i.asin].price if i.asin in products else None
-                    for i in args.items
-                }
-                approved[key] = (str(uuid5(pending.request_id, key)), prices)
-    return {"scratchpad": observations, "pending_approval": refresh, "approved": approved}
+    )
+    decisions = read_decisions(interrupt(request.model_dump()), request)
+    rejections = [
+        ToolMessage(
+            content=f"User rejected this action. Comment: {decision.comment or 'none'}",
+            tool_call_id=action.action_id,
+            name=action.tool,
+        )
+        for action in request.actions
+        if not (decision := decisions[action.action_id]).approved
+    ]
+    return [*invalid, *rejections]
 
 
 def describe_action(tool: ToolDef, args: ItemsArgs, products: Mapping[str, Product]) -> str:
