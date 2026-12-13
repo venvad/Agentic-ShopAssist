@@ -114,16 +114,19 @@ def chat() -> None:
                 feedback_controls(trace_id)
     pending: PendingApproval | None = st.session_state.pending
     if pending:
-        decisions = approval_form(pending)
-        if decisions is not None:
+        submitted = st.session_state.pop("submitted_approval", None)
+        if submitted is not None and submitted[0] == pending.interrupt_id:
             thread = st.session_state.thread_id
             try:
-                stream_turn(f"/v1/threads/{thread}/approvals/{pending.interrupt_id}", decisions)
+                stream_turn(f"/v1/threads/{thread}/approvals/{pending.interrupt_id}", submitted[1])
             except APIError:
                 # For example 409 approval_stale after another tab answered: sync with the server.
                 st.session_state.pending = pending_approval(thread)
                 raise
             st.rerun()
+        approval_form(pending)
+        # Keep chat_input mounted (disabled) so Streamlit stays in bottom-pinned chat mode.
+        st.chat_input("Approve or reject above to continue", disabled=True)
     elif text := st.chat_input("Ask about products, your cart or stock"):
         with st.chat_message("user"):
             st.markdown(escape_dollars(text))
@@ -218,8 +221,9 @@ def stream_events(path: str, body: dict[str, object]) -> Iterator[StreamEvent]:
                 yield EVENTS.validate_json(line.removeprefix("data: "))
 
 
-def approval_form(pending: PendingApproval) -> dict[str, object] | None:
-    """Ask for a decision on every proposed action; the request body once submitted."""
+@st.fragment
+def approval_form(pending: PendingApproval) -> None:
+    """Ask for a decision on every proposed action; rerun only this fragment while picking."""
     st.info("The assistant needs your approval to continue.")
     decisions = []
     for action in pending.actions:
@@ -241,8 +245,8 @@ def approval_form(pending: PendingApproval) -> dict[str, object] | None:
             }
         )
     if st.button("Send", disabled=len(decisions) != len(pending.actions)):
-        return {"decisions": decisions}
-    return None
+        st.session_state.submitted_approval = (pending.interrupt_id, {"decisions": decisions})
+        st.rerun(scope="app")
 
 
 def show_products(products: list[ProductCard]) -> None:
