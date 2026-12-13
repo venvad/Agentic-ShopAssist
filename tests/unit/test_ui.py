@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from shopassist.agents.events import TurnStarted
 from ui.app import (
@@ -128,3 +129,26 @@ def test_restore_starts_a_new_thread_on_malformed_thread_id(
 
     assert state["thread_id"] == "new-thread"
     assert params["thread"] == "new-thread"
+
+
+def test_show_cart_renders_active_reservations_below_cart() -> None:
+    def _render() -> None:
+        from datetime import UTC, datetime
+        from decimal import Decimal
+
+        from shopassist.agents.events import CartView, ReservationView
+        from ui.app import show_cart
+
+        hold = ReservationView(
+            asin="B0EAR00001",
+            title="Voltix Buds Pro",
+            quantity=2,
+            warehouse_id="wh-east",
+            expires_at=datetime(2026, 12, 13, 14, 15, tzinfo=UTC),
+        )
+        show_cart(CartView(items=[], total=Decimal(0), reservations=[hold]))
+
+    at = AppTest.from_function(_render).run()
+
+    assert [s.value for s in at.subheader] == ["Reserved"]
+    assert "2 × Voltix Buds Pro  \nwh-east · until 14:15 UTC" in [m.value for m in at.markdown]

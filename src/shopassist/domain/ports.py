@@ -75,6 +75,10 @@ class InventoryStore(Protocol):
         """
         ...
 
+    async def list_reservations(self, user_id: str) -> list[Reservation]:
+        """Unexpired active reservations held by `user_id`, soonest expiry first."""
+        ...
+
     async def reserve(
         self,
         user_id: str,

@@ -29,7 +29,7 @@ async def test_a_message_streams_from_turn_started_to_answer_completed(
     stream = events(response)
     assert [e["type"] for e in stream] == ["turn.started", "answer.completed"]
     assert stream[-1]["answer"] == "Hello! What are you shopping for?"
-    assert stream[-1]["cart"] == {"items": [], "total": "0"}
+    assert stream[-1]["cart"] == {"items": [], "total": "0", "reservations": []}
     assert await api.lease_owner(thread_id) is None  # released when the stream ended
 
 

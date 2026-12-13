@@ -26,6 +26,7 @@ from shopassist.agents.events import (
     Heartbeat,
     PendingApproval,
     ProductCard,
+    ReservationView,
     StepStatus,
     StreamEvent,
     ToolCalled,
@@ -268,16 +269,34 @@ class AgentRunner:
             if turn is None or turn.answer is None:
                 msg = "Graph ended without an answer or approval"
                 raise RuntimeError(msg)
-            products = await ctx.catalog.get_many(turn.references) if turn.references else {}
             cart = await ctx.carts.get(ctx.user_id)
+            holds = await ctx.inventory.list_reservations(ctx.user_id)
+            needed = list(dict.fromkeys([*turn.references, *(h.asin for h in holds)]))
+            catalog = await ctx.catalog.get_many(needed) if needed else {}
+            cart_view = CartView.model_validate(cart, from_attributes=True).model_copy(
+                update={
+                    "reservations": [
+                        ReservationView(
+                            asin=h.asin,
+                            title=catalog[h.asin].title if h.asin in catalog else h.asin,
+                            quantity=h.quantity,
+                            warehouse_id=h.warehouse_id,
+                            expires_at=h.expires_at,
+                        )
+                        for h in holds
+                    ]
+                }
+            )
             return AnswerCompleted(
                 seq=events.next_seq(),
                 turn_id=events.turn_id,
                 answer=turn.answer,
                 products=[
-                    ProductCard.model_validate(p, from_attributes=True) for p in products.values()
+                    ProductCard.model_validate(catalog[asin], from_attributes=True)
+                    for asin in turn.references
+                    if asin in catalog
                 ],
-                cart=CartView.model_validate(cart, from_attributes=True),
+                cart=cart_view,
             )
 
 

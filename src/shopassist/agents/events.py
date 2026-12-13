@@ -1,5 +1,6 @@
 """What a turn streams to the client. The UI validates against these models too."""
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -25,9 +26,18 @@ class CartLine(BaseModel):
     unit_price: Decimal
 
 
+class ReservationView(BaseModel):
+    asin: str
+    title: str
+    quantity: int
+    warehouse_id: str
+    expires_at: datetime
+
+
 class CartView(BaseModel):
     items: list[CartLine]
     total: Decimal
+    reservations: list[ReservationView] = []
 
 
 class ChatMessage(BaseModel):

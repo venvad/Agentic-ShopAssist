@@ -33,6 +33,12 @@ SELECT id, user_id, warehouse_id, asin, quantity, expires_at FROM inventory.rese
 WHERE idempotency_key = %s ORDER BY warehouse_id, asin
 """
 
+_ACTIVE_RESERVATIONS_FOR_USER = """
+SELECT id, user_id, warehouse_id, asin, quantity, expires_at FROM inventory.reservations
+WHERE user_id = %s AND status = 'active' AND expires_at > now()
+ORDER BY expires_at, asin, warehouse_id
+"""
+
 _INSERT_RESERVATION = """
 INSERT INTO inventory.reservations
   (user_id, warehouse_id, asin, quantity, idempotency_key, expires_at)
@@ -72,6 +78,11 @@ class InventoryRepository:
         async with self._pool.connection() as conn:
             rows = await (await conn.execute(_AVAILABLE, params)).fetchall()
         return _by_asin(rows)
+
+    async def list_reservations(self, user_id: str) -> list[Reservation]:
+        async with self._pool.connection() as conn:
+            rows = await (await conn.execute(_ACTIVE_RESERVATIONS_FOR_USER, (user_id,))).fetchall()
+        return [_to_reservation(row) for row in rows]
 
     async def reserve(
         self,

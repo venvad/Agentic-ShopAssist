@@ -9,6 +9,7 @@ Run with `streamlit run ui/app.py`; `UI__API_BASE_URL` says where the API is.
 
 import re
 from collections.abc import Iterator
+from datetime import UTC
 
 import httpx
 import streamlit as st
@@ -285,11 +286,18 @@ def show_cart(cart: CartView) -> None:
     st.header("Your cart")
     if not cart.items:
         st.caption("Empty")
-        return
-    for item in cart.items:
-        title = escape_dollars(item.title)
-        st.markdown(f"{item.quantity} × {title}  \n\\${item.unit_price:.2f} each")
-    st.markdown(f"**Total: \\${cart.total:.2f}**")
+    else:
+        for item in cart.items:
+            title = escape_dollars(item.title)
+            st.markdown(f"{item.quantity} × {title}  \n\\${item.unit_price:.2f} each")
+        st.markdown(f"**Total: \\${cart.total:.2f}**")
+    if cart.reservations:
+        st.divider()
+        st.subheader("Reserved")
+        for hold in cart.reservations:
+            title = escape_dollars(hold.title)
+            until = hold.expires_at.astimezone(UTC).strftime("%H:%M UTC")
+            st.markdown(f"{hold.quantity} × {title}  \n{hold.warehouse_id} · until {until}")
 
 
 def call(method: str, path: str, json: dict[str, object] | None = None) -> httpx.Response:

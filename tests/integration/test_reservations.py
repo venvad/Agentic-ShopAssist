@@ -181,6 +181,8 @@ async def test_fake_inventory_store_matches_postgres_repository_contract(
     assert await store.reserve(ALICE, "k1", [LineItem(EARBUDS.asin, 4)]) == held
     await store.reserve(ALICE, "expired", [LineItem(HEADPHONES.asin, 1)], ttl=timedelta(seconds=-1))
     assert await store.get_availability([HEADPHONES.asin]) == {HEADPHONES.asin: {"wh-east": 1}}
+    assert await store.list_reservations(ALICE) == held
+    assert len(await store.list_reservations("user:bob")) == 1
 
 
 async def test_reservation_key_cannot_be_reused_for_different_items(

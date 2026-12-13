@@ -111,6 +111,17 @@ class FakeInventoryStore:
                     available[row.asin][row.warehouse_id] -= row.quantity
         return available
 
+    async def list_reservations(self, user_id: str) -> list[Reservation]:
+        now = datetime.now(UTC)
+        held = [
+            row
+            for owner, rows in self.reservations.values()
+            if owner == user_id
+            for row in rows
+            if row.expires_at > now
+        ]
+        return sorted(held, key=lambda r: (r.expires_at, r.asin, r.warehouse_id))
+
     async def reserve(
         self,
         user_id: str,
