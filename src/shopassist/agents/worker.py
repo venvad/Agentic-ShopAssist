@@ -220,9 +220,10 @@ def _validate_report(report: ToolCall, retrieved: list[str]) -> WorkerResult:
         result = WorkerResult.model_validate(report["args"], strict=True, extra="forbid")
     except ValidationError:
         return WorkerResult(status="failed", summary="Invalid worker report.")
-    # A worker can cite only products a tool actually returned.
+    # A worker can cite only products a tool actually returned. Fall back to retrieved items
+    # only when every cited ASIN was invalid, not when the worker explicitly reported none.
     references = list(dict.fromkeys(asin for asin in result.references if asin in retrieved))
-    if not references and result.status == "done":
+    if result.references and not references and result.status == "done":
         references = retrieved[:FALLBACK_REFERENCES]
     return result.model_copy(update={"references": references})
 

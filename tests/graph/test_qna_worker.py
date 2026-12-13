@@ -68,6 +68,19 @@ async def test_done_without_valid_references_cites_the_retrieved_products() -> N
     assert state["result"].references == [EARBUDS.asin, HEADPHONES.asin]
 
 
+async def test_done_with_empty_references_does_not_attach_unrelated_products() -> None:
+    state, _ = await _run(
+        [
+            tool_call_reply(tool_call("search_products", "c1", query="webcam")),
+            report_reply("done", "No webcam matches.", []),
+        ]
+    )
+
+    assert state["result"] == WorkerResult(
+        status="done", summary="No webcam matches.", references=[]
+    )
+
+
 async def test_needs_user_input_keeps_no_fallback_references() -> None:
     state, _ = await _run([report_reply("needs_user_input", "Which budget?", [])])
 

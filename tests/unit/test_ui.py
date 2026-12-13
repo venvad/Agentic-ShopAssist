@@ -100,3 +100,31 @@ def test_restore_does_not_replace_a_thread_on_server_error(monkeypatch: pytest.M
         monkeypatch.setattr("ui.app.api", lambda: client)
         with pytest.raises(APIError, match="Try later"):
             open_thread("existing")
+
+
+def test_restore_starts_a_new_thread_on_malformed_thread_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ui.app._auth", lambda: {})
+    session: dict[str, object] = {}
+    params: dict[str, str] = {}
+
+    class _State(dict[str, object]):
+        def __setattr__(self, key: str, value: object) -> None:
+            self[key] = value
+
+    state = _State(session)
+    monkeypatch.setattr("ui.app.st.session_state", state)
+    monkeypatch.setattr("ui.app.st.query_params", params)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(422, json={"detail": "invalid thread id"})
+        return httpx.Response(201, json={"thread_id": "new-thread"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test") as client:
+        monkeypatch.setattr("ui.app.api", lambda: client)
+        open_thread("not-a-uuid")
+
+    assert state["thread_id"] == "new-thread"
+    assert params["thread"] == "new-thread"

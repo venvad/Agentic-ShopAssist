@@ -204,7 +204,28 @@ async def test_an_expired_run_does_not_clear_a_new_runs_lease(
     assert await api.lease_owner(thread_id) == run_b
 
 
-async def _post_then_disconnect(api: Api, thread_id: str, disconnected: asyncio.Event) -> None:
+async def test_a_disconnect_before_body_starts_still_releases_the_lease(make_api: MakeApi) -> None:
+    coordinator = SlowChatModel(replies=[AIMessage("Too late.")], delay_s=30)
+    api = await make_api(coordinator_model=coordinator)
+    thread_id = await api.new_thread()
+    disconnected = asyncio.Event()
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            disconnected.set()
+            await asyncio.Event().wait()  # disconnect arrives before Starlette enters body()
+
+    await asyncio.wait_for(_post_then_disconnect(api, thread_id, disconnected, send), timeout=10)
+
+    assert await api.lease_owner(thread_id) is None
+
+
+async def _post_then_disconnect(
+    api: Api,
+    thread_id: str,
+    disconnected: asyncio.Event,
+    custom_send: Any = None,
+) -> None:
     """Drive the ASGI app directly: send a message, then hang up mid-turn, at a heartbeat."""
     request = {
         "type": "http.request",
@@ -219,7 +240,7 @@ async def _post_then_disconnect(api: Api, thread_id: str, disconnected: asyncio.
         await disconnected.wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def default_send(message: dict[str, Any]) -> None:
         if message["type"] == "http.response.body" and b"heartbeat" in message["body"]:
             disconnected.set()
 
@@ -227,7 +248,7 @@ async def _post_then_disconnect(api: Api, thread_id: str, disconnected: asyncio.
     path = f"/v1/threads/{thread_id}/messages"
     scope = {
         "type": "http",
-        "asgi": {"version": "3.0"},
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
         "method": "POST",
         "scheme": "http",
@@ -240,4 +261,4 @@ async def _post_then_disconnect(api: Api, thread_id: str, disconnected: asyncio.
         "server": ("test", 80),
         "state": {},
     }
-    await api.app(scope, receive, send)
+    await api.app(scope, receive, custom_send or default_send)

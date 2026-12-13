@@ -36,7 +36,6 @@ GATED_TOOLS = {
 }
 # Each scenario makes the same decision for every action in a request.
 type Approval = tuple[ApprovalRequest, Decision]
-METRICS = ("pass_rate", "pass_hat_3", "rubric_pass_rate")
 
 
 class Expected(BaseModel):
