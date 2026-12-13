@@ -109,7 +109,6 @@ class Judge:
                 {"role": "user", "content": content},
             ],
             response_format=verdict,
-            temperature=0,
             num_retries=JUDGE_RETRIES,
         )
         choice = cast("Any", response).choices[0]  # never a stream: stream isn't set

@@ -68,11 +68,8 @@ async def test_verdicts_are_parsed_and_a_refusal_leaves_a_decline_ungraded(
     assert [c.supported for c in await judge.claims("Price?", ["$6"], "It costs $5.")] == [False]
     with pytest.raises(JudgeRefusedError):
         await judge.claims("Price?", ["$6"], "It costs $5.")
-    assert (sent[0]["model"], sent[0]["api_key"], sent[0]["temperature"]) == (
-        "anthropic/claude-opus-5-5",
-        "key",
-        0,
-    )
+    assert (sent[0]["model"], sent[0]["api_key"]) == ("anthropic/claude-opus-5-5", "key")
+    assert "temperature" not in sent[0]
     assert "[1] $6" in sent[2]["messages"][1]["content"]
 
 
