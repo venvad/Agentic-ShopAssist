@@ -115,51 +115,51 @@ async def test_unpriced_product_is_found_in_qdrant_but_unstocked_and_refused_in_
             f"/v1/threads/{thread_id}/messages", json={"text": "Hold and add it"}, headers=alice
         )
     )[-1]
+    assert [a["action_id"] for a in paused["actions"]] == ["a1"]
     assert "price unavailable" in paused["actions"][0]["description"]
     await client.post(
         f"/v1/threads/{thread_id}/approvals/{paused['interrupt_id']}",
-        json={
-            "decisions": [
-                {"action_id": "r1", "approved": True},
-                {"action_id": "a1", "approved": True},
-            ]
-        },
+        json={"decisions": [{"action_id": "a1", "approved": True}]},
         headers=alice,
     )
     reserve_obs, add_obs = workers.sent[4][-2:]
-    assert (
-        reserve_obs.content == f"ERROR[insufficient_stock]: {PROJECTOR}: requested 1, available 0"
-    )
+    assert reserve_obs.content == f"ERROR[not_in_cart]: {PROJECTOR}: requested 1, in cart 0"
     assert str(add_obs.content).startswith("ERROR[not_purchasable]: ")
 
 
-async def test_reservations_deplete_real_stock_for_others_while_holder_adds_after_early_report(
+async def test_reservations_move_cart_items_deplete_stock_and_gate_early_report(
     start_live_api: StartApp,
 ) -> None:
     early_add = tool_call_reply(
-        tool_call("add_to_cart", "a-alice", items=[{"asin": HDMI_CABLE, "quantity": 2}]),
+        tool_call("add_to_cart", "a-alice-2", items=[{"asin": HDMI_CABLE, "quantity": 2}]),
         tool_call(
             "WorkerResult", "early", status="done", summary="Added.", references=[HDMI_CABLE]
         ),
     )
     client, workers = await start_live_api(
         [
-            delegate_reply("cart", f"Reserve 20 of {HDMI_CABLE}"),
-            AIMessage("Reserved all 20 cables."),
-            delegate_reply("cart", f"Add 1 of {HDMI_CABLE}"),
-            AIMessage("Out of stock."),
+            delegate_reply("cart", f"Add 18 of {HDMI_CABLE}"),
+            AIMessage("Added 18 cables."),
+            delegate_reply("cart", f"Reserve 18 of {HDMI_CABLE}"),
+            AIMessage("Reserved 18 cables."),
+            delegate_reply("cart", f"Add 3 of {HDMI_CABLE}"),
+            AIMessage("Not enough stock."),
             delegate_reply("cart", f"Add 2 of {HDMI_CABLE}"),
             AIMessage("Added 2 cables."),
         ],
         [
             tool_call_reply(
-                tool_call("reserve_items", "res-20", items=[{"asin": HDMI_CABLE, "quantity": 20}])
+                tool_call("add_to_cart", "a-alice-1", items=[{"asin": HDMI_CABLE, "quantity": 18}])
             ),
-            report_reply("done", "Reserved 20 cables.", [HDMI_CABLE]),
+            report_reply("done", "Added 18 cables.", [HDMI_CABLE]),
             tool_call_reply(
-                tool_call("add_to_cart", "a-bob", items=[{"asin": HDMI_CABLE, "quantity": 1}])
+                tool_call("reserve_items", "res-18", items=[{"asin": HDMI_CABLE, "quantity": 18}])
             ),
-            report_reply("failed", "Out of stock.", []),
+            report_reply("done", "Reserved 18 cables.", [HDMI_CABLE]),
+            tool_call_reply(
+                tool_call("add_to_cart", "a-bob", items=[{"asin": HDMI_CABLE, "quantity": 3}])
+            ),
+            report_reply("failed", "Only 2 left.", []),
             early_add,
             report_reply("done", "Added 2 cables.", [HDMI_CABLE]),
         ],
@@ -167,20 +167,34 @@ async def test_reservations_deplete_real_stock_for_others_while_holder_adds_afte
     alice, alice_thread = await _auth_and_thread(client, "alice")
     bob, bob_thread = await _auth_and_thread(client, "bob")
 
+    add_pause = events(
+        await client.post(
+            f"/v1/threads/{alice_thread}/messages", json={"text": "Add 18 cables"}, headers=alice
+        )
+    )[-1]
+    await client.post(
+        f"/v1/threads/{alice_thread}/approvals/{add_pause['interrupt_id']}",
+        json={"decisions": [{"action_id": "a-alice-1", "approved": True}]},
+        headers=alice,
+    )
+
     hold = events(
         await client.post(
-            f"/v1/threads/{alice_thread}/messages", json={"text": "Hold 20 cables"}, headers=alice
+            f"/v1/threads/{alice_thread}/messages", json={"text": "Hold 18 cables"}, headers=alice
         )
     )[-1]
     await client.post(
         f"/v1/threads/{alice_thread}/approvals/{hold['interrupt_id']}",
-        json={"decisions": [{"action_id": "res-20", "approved": True}]},
+        json={"decisions": [{"action_id": "res-18", "approved": True}]},
         headers=alice,
     )
+    alice_cart = (await client.get("/v1/cart", headers=alice)).json()
+    assert alice_cart["items"] == []
+    assert sum(r["quantity"] for r in alice_cart["reservations"]) == 18
 
     bob_pause = events(
         await client.post(
-            f"/v1/threads/{bob_thread}/messages", json={"text": "Add 1 cable"}, headers=bob
+            f"/v1/threads/{bob_thread}/messages", json={"text": "Add 3 cables"}, headers=bob
         )
     )[-1]
     await client.post(
@@ -188,13 +202,13 @@ async def test_reservations_deplete_real_stock_for_others_while_holder_adds_afte
         json={"decisions": [{"action_id": "a-bob", "approved": True}]},
         headers=bob,
     )
-    assert workers.sent[3][-1].content == (
-        f"ERROR[insufficient_stock]: {HDMI_CABLE}: requested 1, available 0"
+    assert workers.sent[5][-1].content == (
+        f"ERROR[insufficient_stock]: {HDMI_CABLE}: requested 3, available 2"
     )
     assert (await client.get("/v1/cart", headers=bob)).json()["items"] == []
 
-    # Worker sent add_to_cart + WorkerResult together: approval still gates the write, and Alice's
-    # own hold is excluded from her cart availability check.
+    # Worker sent add_to_cart + WorkerResult together: approval still gates the write before
+    # Alice takes the remaining 2 unreserved cables.
     alice_pause = events(
         await client.post(
             f"/v1/threads/{alice_thread}/messages", json={"text": "Add 2 cables"}, headers=alice
@@ -203,7 +217,7 @@ async def test_reservations_deplete_real_stock_for_others_while_holder_adds_afte
     assert (await client.get("/v1/cart", headers=alice)).json()["items"] == []
     done = await client.post(
         f"/v1/threads/{alice_thread}/approvals/{alice_pause['interrupt_id']}",
-        json={"decisions": [{"action_id": "a-alice", "approved": True}]},
+        json={"decisions": [{"action_id": "a-alice-2", "approved": True}]},
         headers=alice,
     )
     assert events(done)[-1]["cart"]["total"] == "29.98"

@@ -29,6 +29,16 @@ class InsufficientStock(DomainError):  # noqa: N818
         self.available = available
 
 
+class NotInCart(DomainError):  # noqa: N818
+    code = "not_in_cart"
+
+    def __init__(self, asin: str, requested: int, in_cart: int) -> None:
+        super().__init__(f"{asin}: requested {requested}, in cart {in_cart}")
+        self.asin = asin
+        self.requested = requested
+        self.in_cart = in_cart
+
+
 class LLMUnavailableError(DomainError):
     """Every model deployment failed, fallbacks included."""
 

@@ -45,9 +45,11 @@ async def check_availability(asins: list[str], config: RunnableConfig) -> tuple[
 async def reserve_items(
     items: list[ItemArgs], tool_call_id: str, config: RunnableConfig
 ) -> tuple[str, ToolArtifact]:
-    """Reserve units for the shopper for 30 minutes. The shopper is asked to approve this first.
+    """Move units from the shopper's cart into a 30-minute stock reservation. The shopper is asked
+    to approve this first.
 
-    Every product is reserved, or none is. Stock may come from several warehouses.
+    Items must already be in the cart in at least the requested quantity; otherwise it fails with
+    not_in_cart. Every product is reserved, or none is. Stock may come from several warehouses.
 
     Example: reserve_items(items=[{"asin": "B0EXAMPLE1", "quantity": 2}])
     """

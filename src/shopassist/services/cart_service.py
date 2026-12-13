@@ -30,8 +30,9 @@ class CartService:
         requested = quantities(items)
         products = await self._catalog.get_many(list(requested))
         in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
-        # The shopper's own reservations are units they hold, so they don't block their cart.
-        stock = await self._inventory.get_availability(list(requested), excluding_user=user_id)
+        # Reserved units have already moved out of the cart, so every active hold reduces what
+        # can still be added.
+        stock = await self._inventory.get_availability(list(requested))
         for asin, quantity in requested.items():
             product = products.get(asin)
             if product is None:

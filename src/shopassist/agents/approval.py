@@ -59,8 +59,29 @@ async def request_approval(
     if not proposed:
         return invalid
 
+    context = RequestContext.from_config(config)
+    if any(call["name"] == "reserve_items" for call, _ in proposed):
+        in_cart = {
+            item.asin: item.quantity for item in (await context.carts.get(context.user_id)).items
+        }
+        ready: list[tuple[ToolCall, ItemsArgs]] = []
+        for call, args in proposed:
+            if call["name"] == "reserve_items":
+                missing = [
+                    f"{item.asin}: requested {item.quantity}, in cart {in_cart.get(item.asin, 0)}"
+                    for item in args.items
+                    if in_cart.get(item.asin, 0) < item.quantity
+                ]
+                if missing:
+                    invalid.append(tool_error(call, "not_in_cart", "; ".join(missing)))
+                    continue
+            ready.append((call, args))
+        proposed = ready
+        if not proposed:
+            return invalid
+
     asins = [item.asin for _, args in proposed for item in args.items]
-    products = await RequestContext.from_config(config).catalog.get_many(asins)
+    products = await context.catalog.get_many(asins)
     request = ApprovalRequest(
         actions=[
             ProposedAction(

@@ -61,27 +61,45 @@ async def test_approving_finishes_the_turn_and_adds_to_the_cart(make_api: MakeAp
     assert cart["total"] == "49.99"
 
 
-async def test_approving_a_reservation_returns_it_in_stream_and_cart_route(
+async def test_approving_a_reservation_moves_items_out_of_cart_in_stream_and_cart_route(
     make_api: MakeApi,
 ) -> None:
+    add = tool_call_reply(
+        tool_call("add_to_cart", "a1", items=[{"asin": EARBUDS.asin, "quantity": 3}])
+    )
     reserve = tool_call_reply(
-        tool_call("reserve_items", "a1", items=[{"asin": EARBUDS.asin, "quantity": 2}])
+        tool_call("reserve_items", "r1", items=[{"asin": EARBUDS.asin, "quantity": 2}])
     )
     api = await make_api(
-        coordinator=[delegate_reply("cart", f"Reserve 2 of {EARBUDS.asin}"), AIMessage("Held.")],
-        workers=[reserve, report_reply("done", "Reserved 2 Voltix Buds Pro.", [EARBUDS.asin])],
+        coordinator=[
+            delegate_reply("cart", f"Add 3 of {EARBUDS.asin}"),
+            AIMessage("Added 3."),
+            delegate_reply("cart", f"Reserve 2 of {EARBUDS.asin}"),
+            AIMessage("Held 2."),
+        ],
+        workers=[
+            add,
+            report_reply("done", "Added 3 Voltix Buds Pro.", [EARBUDS.asin]),
+            reserve,
+            report_reply("done", "Reserved 2 Voltix Buds Pro.", [EARBUDS.asin]),
+        ],
     )
     thread_id = await api.new_thread()
-    paused = events(await api.send(thread_id, "Reserve 2 Voltix Buds Pro"))[-1]
+    add_paused = events(await api.send(thread_id, "Add 3 Voltix Buds Pro"))[-1]
+    await api.decide(thread_id, add_paused["interrupt_id"], APPROVE)
 
-    stream = events(await api.decide(thread_id, paused["interrupt_id"], APPROVE))
+    paused = events(await api.send(thread_id, "Reserve 2 Voltix Buds Pro"))[-1]
+    stream = events(
+        await api.decide(thread_id, paused["interrupt_id"], [{"action_id": "r1", "approved": True}])
+    )
 
     streamed = stream[-1]["cart"]["reservations"]
+    assert [(i["asin"], i["quantity"]) for i in stream[-1]["cart"]["items"]] == [(EARBUDS.asin, 1)]
     assert [(r["asin"], r["title"], r["quantity"]) for r in streamed] == [
         (EARBUDS.asin, "Voltix Buds Pro", 2)
     ]
     cart = (await api.client.get("/v1/cart", headers=api.headers())).json()
-    assert cart["items"] == []
+    assert [(i["asin"], i["quantity"]) for i in cart["items"]] == [(EARBUDS.asin, 1)]
     assert cart["reservations"] == streamed
 
 

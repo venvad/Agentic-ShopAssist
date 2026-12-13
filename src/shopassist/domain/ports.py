@@ -66,12 +66,10 @@ class CartStore(Protocol):
 
 
 class InventoryStore(Protocol):
-    async def get_availability(
-        self, asins: Sequence[str], excluding_user: str | None = None
-    ) -> dict[str, dict[str, int]]:
+    async def get_availability(self, asins: Sequence[str]) -> dict[str, dict[str, int]]:
         """Units available per warehouse for each stocked ASIN; unstocked ASINs are omitted.
 
-        Active reservations count as taken, except those of `excluding_user` when given.
+        Active reservations count as taken.
         """
         ...
 
@@ -87,7 +85,11 @@ class InventoryStore(Protocol):
         *,
         ttl: timedelta = RESERVATION_TTL,
     ) -> list[Reservation]:
-        """Reserve every line or nothing; a repeated key returns the original reservations."""
+        """Move `items` from the shopper's active cart into stock reservations, all or nothing.
+
+        Raises `NotInCart` if the cart holds fewer units than requested, or `InsufficientStock`
+        if warehouses can't fill every line. A repeated key returns the original reservations.
+        """
         ...
 
 

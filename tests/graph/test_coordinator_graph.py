@@ -55,6 +55,7 @@ class Chat:
     coordinator: ScriptedChatModel
     workers: ScriptedChatModel  # every worker shares the agent-default model group
     carts: FakeCartStore
+    inventory: FakeInventoryStore
     catalog: FakeCatalog
     config: Any  # the run config for this chat's thread
 
@@ -91,10 +92,15 @@ def _chat(
     graph = build_graph(gateway, settings or AgentSettings(), checkpointer)
     catalog = FakeCatalog([EARBUDS, HEADPHONES])
     carts = carts or FakeCartStore([EARBUDS, HEADPHONES])
+    inventory = inventory or FakeInventoryStore(
+        {EARBUDS.asin: {"wh-east": 100}, HEADPHONES.asin: {"wh-east": 100}}, carts
+    )
     context = fake_context(
         FakeIndex([EARBUDS.asin, HEADPHONES.asin]), catalog, carts=carts, inventory=inventory
     )
-    return Chat(graph, coordinator_model, worker_model, carts, catalog, context.to_config())
+    return Chat(
+        graph, coordinator_model, worker_model, carts, inventory, catalog, context.to_config()
+    )
 
 
 def _search(call_id: str = "s1") -> AIMessage:
@@ -293,7 +299,6 @@ async def test_approval_resume_runs_add_once_without_repeating_earlier_steps() -
 
 
 async def test_cart_reserves_stock_only_after_the_shopper_approves() -> None:
-    inventory = FakeInventoryStore({EARBUDS.asin: {"wh-east": 5}})
     items = [{"asin": EARBUDS.asin, "quantity": 2}]
     chat = _chat(
         coordinator=[
@@ -304,22 +309,54 @@ async def test_cart_reserves_stock_only_after_the_shopper_approves() -> None:
             tool_call_reply(tool_call("reserve_items", "r1", items=items)),
             report_reply("done", "Reserved 2 Voltix Buds Pro at wh-east.", [EARBUDS.asin]),
         ],
-        inventory=inventory,
     )
+    await chat.carts.add(
+        "user:alice", [LineItem(EARBUDS.asin, 2)], {EARBUDS.asin: Decimal("49.99")}
+    )
+    chat.carts.add_calls = 0
 
     await chat.send("Hold two Voltix Buds Pro for me")
 
     action = (await chat.interrupt_value())["actions"][0]
     assert (action["tool"], action["args"]) == ("reserve_items", {"items": items})
-    assert inventory.reservations == {}
+    assert chat.inventory.reservations == {}
+    assert [(i.asin, i.quantity) for i in (await chat.carts.get("user:alice")).items] == [
+        (EARBUDS.asin, 2)
+    ]
 
     state = await chat.decide({"r1": {"approved": True}})
 
     chat.assert_script_used()
-    [(_, held)] = inventory.reservations.values()
+    [(_, held)] = chat.inventory.reservations.values()
     assert [(r.asin, r.quantity, r.warehouse_id) for r in held] == [(EARBUDS.asin, 2, "wh-east")]
+    assert (await chat.carts.get("user:alice")).items == ()
     assert chat.carts.add_calls == 0
     assert state["turn"].answer == "Reserved 2 Voltix Buds Pro."
+
+
+async def test_reserving_item_not_in_cart_skips_approval_and_reports_not_in_cart() -> None:
+    items = [{"asin": EARBUDS.asin, "quantity": 1}]
+    chat = _chat(
+        coordinator=[
+            delegate_reply("cart", f"Reserve 1 of {EARBUDS.asin}"),
+            AIMessage("Add the Voltix Buds Pro to your cart first, then I can reserve it."),
+        ],
+        workers=[
+            tool_call_reply(tool_call("reserve_items", "r1", items=items)),
+            report_reply("needs_user_input", "Voltix Buds Pro must be in your cart first.", []),
+        ],
+    )
+
+    state = await chat.send("Reserve the Voltix Buds Pro")
+
+    chat.assert_script_used()
+    assert chat.workers.sent[1][-1].content == (
+        f"ERROR[not_in_cart]: {EARBUDS.asin}: requested 1, in cart 0"
+    )
+    assert chat.inventory.reservations == {}
+    assert (
+        state["turn"].answer == "Add the Voltix Buds Pro to your cart first, then I can reserve it."
+    )
 
 
 async def test_rejection_comment_reaches_the_worker_and_nothing_runs() -> None:

@@ -70,6 +70,18 @@ async def test_invalid_gated_call_is_answered_with_an_error_instead_of_asking() 
     ]
 
 
+async def test_reserve_not_in_cart_is_answered_with_an_error_instead_of_asking() -> None:
+    # interrupt() outside a graph would raise, so returning shows the shopper was never asked.
+    config = fake_context(FakeIndex([]), FakeCatalog([EARBUDS])).to_config()
+    calls = [tool_call("reserve_items", "r1", items=[{"asin": EARBUDS.asin, "quantity": 2}])]
+
+    observations = await request_approval(CART_TOOLS, calls, config)
+
+    assert [(m.tool_call_id, m.content) for m in observations] == [
+        ("r1", f"ERROR[not_in_cart]: {EARBUDS.asin}: requested 2, in cart 0")
+    ]
+
+
 def test_repeated_products_have_one_quantity_limit_and_one_approval_line() -> None:
     args = _items((EARBUDS.asin, 9), (EARBUDS.asin, 11))
     assert (

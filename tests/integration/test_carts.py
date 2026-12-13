@@ -1,7 +1,6 @@
 """The cart repository and cart tools against real Postgres."""
 
 from decimal import Decimal
-from typing import Any
 
 import pytest
 
@@ -124,51 +123,59 @@ async def test_unpriced_product_cannot_be_added(pool: Pool) -> None:
     assert (await CartRepository(pool).get("user:alice")).items == ()
 
 
-async def test_stock_held_by_others_limits_what_can_be_added(pool: Pool) -> None:
+async def test_stock_held_by_reservations_limits_what_can_be_added(pool: Pool) -> None:
     await _seed(pool)
-    held = [LineItem(HEADPHONES.asin, 49)]
-    await InventoryRepository(pool).reserve("user:bob", "bob-1", held)
-    add = tool_call("add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": 2}])
+    carts = CartRepository(pool)
+    inventory = InventoryRepository(pool)
+    # Seed 49 units held across shoppers (cart max is 20 per line).
+    for i, qty in enumerate((20, 20, 9)):
+        user = f"user:holder-{i}"
+        await carts.add(user, [LineItem(HEADPHONES.asin, qty)], PRICES)
+        await inventory.reserve(user, f"hold-{i}", [LineItem(HEADPHONES.asin, qty)])
 
+    add = tool_call("add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": 2}])
     message = await run_tool(CART_TOOLS, add, _context(pool).to_config())
 
     assert (
         message.content == f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 2, available 1"
     )
-    assert (await CartRepository(pool).get("user:alice")).items == ()
+    assert (await carts.get("user:alice")).items == ()
 
 
-async def test_a_shoppers_own_reservation_does_not_block_their_cart(pool: Pool) -> None:
+async def test_a_shoppers_own_reservation_reduces_remaining_stock_for_new_cart_adds(
+    pool: Pool,
+) -> None:
     await _seed(pool)
-    held = [LineItem(HEADPHONES.asin, 50)]  # every unit in stock
-    await InventoryRepository(pool).reserve("user:alice", "alice-1", held)
-
-    def add(quantity: int) -> dict[str, Any]:
-        return tool_call(
-            "add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": quantity}]
-        )
-
-    alices = await run_tool(CART_TOOLS, add(2), _context(pool).to_config())
-    bobs = await run_tool(CART_TOOLS, add(1), _context(pool, "user:bob").to_config())
-
-    assert alices.content.startswith(f"[{HEADPHONES.asin}] Voltix Over-Ear 700 × 2")
-    assert bobs.content == f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 1, available 0"
-
-
-async def test_availability_can_leave_out_one_users_reservations(pool: Pool) -> None:
-    await _seed(pool)
-    reserve = InventoryRepository(pool).reserve
-    await reserve("user:bob", "bob-1", [LineItem(HEADPHONES.asin, 10)])
-    await reserve("user:alice", "alice-1", [LineItem(HEADPHONES.asin, 5)])
+    carts = CartRepository(pool)
     inventory = InventoryRepository(pool)
-    asins = [EARBUDS.asin, HEADPHONES.asin]
+    for i, qty in enumerate((20, 20, 10)):
+        await carts.add("user:alice", [LineItem(HEADPHONES.asin, qty)], PRICES)
+        await inventory.reserve("user:alice", f"alice-{i}", [LineItem(HEADPHONES.asin, qty)])
 
-    everyone = await inventory.get_availability(asins)
-    for_alice = await inventory.get_availability(asins, excluding_user="user:alice")
+    add = tool_call("add_to_cart", "a1", items=[{"asin": HEADPHONES.asin, "quantity": 1}])
+    alices = await run_tool(CART_TOOLS, add, _context(pool).to_config())
+    bobs = await run_tool(CART_TOOLS, add, _context(pool, "user:bob").to_config())
 
-    assert everyone == {EARBUDS.asin: {"wh-east": 50}, HEADPHONES.asin: {"wh-east": 35}}
-    # Earbuds have no reservations at all and must still be listed (the filter is in the join).
-    assert for_alice == {EARBUDS.asin: {"wh-east": 50}, HEADPHONES.asin: {"wh-east": 40}}
+    expected = f"ERROR[insufficient_stock]: {HEADPHONES.asin}: requested 1, available 0"
+    assert alices.content == expected
+    assert bobs.content == expected
+
+
+async def test_availability_counts_all_active_reservations_and_keeps_unreserved_products(
+    pool: Pool,
+) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    inventory = InventoryRepository(pool)
+    await carts.add("user:bob", [LineItem(HEADPHONES.asin, 10)], PRICES)
+    await inventory.reserve("user:bob", "bob-1", [LineItem(HEADPHONES.asin, 10)])
+    await carts.add("user:alice", [LineItem(HEADPHONES.asin, 5)], PRICES)
+    await inventory.reserve("user:alice", "alice-1", [LineItem(HEADPHONES.asin, 5)])
+
+    assert await inventory.get_availability([EARBUDS.asin, HEADPHONES.asin]) == {
+        EARBUDS.asin: {"wh-east": 50},
+        HEADPHONES.asin: {"wh-east": 35},
+    }
 
 
 async def test_repository_turns_quantity_check_violation_into_conflict(pool: Pool) -> None:

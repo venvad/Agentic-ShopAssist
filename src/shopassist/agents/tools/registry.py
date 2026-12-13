@@ -9,7 +9,13 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from shopassist.domain.errors import Conflict, InsufficientStock, NotFound, NotPurchasable
+from shopassist.domain.errors import (
+    Conflict,
+    InsufficientStock,
+    NotFound,
+    NotInCart,
+    NotPurchasable,
+)
 from shopassist.domain.models import LineItem, quantities
 
 
@@ -84,7 +90,7 @@ async def run_tool(
         message: ToolMessage = await tool_def.tool.ainvoke(call, config)
     except ValidationError as exc:
         return tool_error(call, "invalid_arguments", describe_validation_error(exc))
-    except (Conflict, InsufficientStock, NotFound, NotPurchasable) as exc:
+    except (Conflict, InsufficientStock, NotFound, NotInCart, NotPurchasable) as exc:
         return tool_error(call, exc.code, str(exc))
     return message
 

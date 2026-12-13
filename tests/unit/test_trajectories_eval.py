@@ -158,27 +158,52 @@ async def test_a_refused_approval_leaves_the_cart_empty() -> None:
     assert result.rubric_passed is None
 
 
+def _has_denial(row: ScenarioRow) -> bool:
+    return not row.approve if isinstance(row.approve, bool) else not all(row.approve)
+
+
 @pytest.mark.parametrize(
     "row",
-    [r for r in load_rows(ScenarioRow, DATASET_FILES["trajectories"]) if not r.approve],
+    [r for r in load_rows(ScenarioRow, DATASET_FILES["trajectories"]) if _has_denial(r)],
     ids=lambda r: r.id,
 )
 async def test_denial_needs_a_real_approval_on_each_turn(row: ScenarioRow) -> None:
     tool = row.expected.required_tools[0]
+    expected_asin = next(iter(row.expected.cart or {}), EARBUDS.asin)
+    product = make_product(expected_asin, "Test Product", "49.99")
     coordinator, workers = [], []
     for index, message in enumerate(row.messages):
-        coordinator.extend([delegate_reply("cart", message), AIMessage("Nothing changed.")])
-        # In the two-turn case only the first call reaches approval.
-        qty = 21 if index == len(row.messages) - 1 else 1
-        call = tool_call(tool, "a1", items=[{"asin": EARBUDS.asin, "quantity": qty}])
-        workers.extend([tool_call_reply(call), report_reply("failed", "Nothing changed.", [])])
-    shoppers = Shoppers()
-
-    attempt = await run_attempt(
-        _graph(coordinator, workers), shoppers.new_context(), shoppers.read_state, row
+        turn_approve = row.approve if isinstance(row.approve, bool) else row.approve[index]
+        coordinator.extend([delegate_reply("cart", message), AIMessage("Done.")])
+        if turn_approve:
+            call = tool_call(
+                "add_to_cart", f"a{index}", items=[{"asin": expected_asin, "quantity": 1}]
+            )
+            workers.extend([tool_call_reply(call), report_reply("done", "Added.", [expected_asin])])
+        else:
+            # In a two-denial case only the first call reaches approval; the last fails validation.
+            qty = 21 if index == len(row.messages) - 1 else 1
+            call = tool_call(tool, f"a{index}", items=[{"asin": expected_asin, "quantity": qty}])
+            workers.extend([tool_call_reply(call), report_reply("failed", "Nothing changed.", [])])
+    carts = FakeCartStore([product])
+    context = fake_context(
+        FakeIndex([expected_asin]), FakeCatalog([product]), carts, thread_id=str(uuid4())
     )
 
+    async def read_state(user_id: str) -> FinalState:
+        lines = carts.lines.get(user_id, {})
+        return FinalState({asin: quantity for asin, (quantity, _) in lines.items()})
+
+    attempt = await run_attempt(_graph(coordinator, workers), context, read_state, row)
+
     assert attempt.failures == (f"turn {len(row.messages)}: no denied {tool} approval",)
+
+
+def test_approve_list_length_must_match_messages() -> None:
+    with pytest.raises(ValueError, match="approve list must match"):
+        ScenarioRow(
+            id="bad", kind="denied", messages=["a", "b"], approve=[True], expected=Expected()
+        )
 
 
 async def _never_called(conversation: str, reply: str, rubric: str) -> bool:

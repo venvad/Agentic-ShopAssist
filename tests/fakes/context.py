@@ -17,12 +17,15 @@ def fake_context(
     reranker: Reranker | None = None,
 ) -> RequestContext:
     products = list(catalog.products.values())
+    cart_store = carts or FakeCartStore(products)
     # Unless a test brings its own stock, every product is plentiful, so carts never run short.
-    stock = inventory or FakeInventoryStore({p.asin: {"wh-east": 100} for p in products})
+    stock = inventory or FakeInventoryStore(
+        {p.asin: {"wh-east": 100} for p in products}, cart_store
+    )
     return RequestContext(
         user_id="user:alice",
         thread_id=thread_id,
         catalog=CatalogService(index, catalog, reranker or NoopReranker()),
-        carts=CartService(carts or FakeCartStore(products), catalog, stock),
+        carts=CartService(cart_store, catalog, stock),
         inventory=stock,
     )
