@@ -2,7 +2,6 @@
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import NotRequired, TypedDict
 
 from langchain_core.messages import ToolCall, ToolMessage
@@ -47,10 +46,6 @@ class ItemsArgs(BaseModel):
         return [ItemArgs(asin=asin, quantity=qty) for asin, qty in totals.items()]
 
 
-# Checkpointed before execution so retries use the same key and prices.
-type Approval = tuple[str, dict[str, Decimal | None]]
-
-
 @dataclass(frozen=True, slots=True)
 class ToolDef:
     """A shopper-facing approval label makes the tool subject to the approval gate."""
@@ -79,23 +74,12 @@ class ToolDef:
 
 
 async def run_tool(
-    tools: Mapping[str, ToolDef],
-    call: ToolCall,
-    config: RunnableConfig,
-    *,
-    approval: Approval | None = None,
+    tools: Mapping[str, ToolDef], call: ToolCall, config: RunnableConfig
 ) -> ToolMessage:
     """Return recoverable errors to the model. Unexpected failures end the stream."""
     tool_def = tools.get(call["name"])
     if tool_def is None:
         return tool_error(call, "unknown_tool", f"there is no tool named {call['name']!r}")
-    if tool_def.requires_approval:
-        if approval is None:
-            return tool_error(call, "approval_required", "This action needs approval.")
-        config = {
-            **config,
-            "configurable": {**config.get("configurable", {}), "approval": approval},
-        }
     try:
         message: ToolMessage = await tool_def.tool.ainvoke(call, config)
     except ValidationError as exc:

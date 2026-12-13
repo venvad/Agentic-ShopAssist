@@ -60,10 +60,9 @@ async def test_invalid_gated_call_is_answered_with_an_error_instead_of_asking() 
         tool_call("get_cart", "g1"),
     ]
 
-    result = await request_approval(CART_TOOLS, calls, config, None)
-    assert result["pending_approval"] is None
+    observations = await request_approval(CART_TOOLS, calls, config)
 
-    assert [(m.tool_call_id, m.content) for m in result["scratchpad"]] == [
+    assert [(m.tool_call_id, m.content) for m in observations] == [
         (
             "a1",
             "ERROR[invalid_arguments]: items.0.quantity: Input should be less than or equal to 20",

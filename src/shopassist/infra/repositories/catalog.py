@@ -1,12 +1,8 @@
 """`catalog.products`: product details for display, carts and inventory."""
 
-from collections.abc import Mapping, Sequence
-from decimal import Decimal
+from collections.abc import Sequence
 from typing import Any
 
-from psycopg import AsyncCursor
-
-from shopassist.domain.errors import Conflict
 from shopassist.domain.models import Product
 from shopassist.infra.db import Pool
 
@@ -88,17 +84,3 @@ def _to_product(row: dict[str, Any]) -> Product:
         avg_rating=row["avg_rating"],
         rating_count=row["rating_count"],
     )
-
-
-async def verify_prices(
-    cur: AsyncCursor[dict[str, Any]], prices: Mapping[str, Decimal | None]
-) -> None:
-    """Keep the quoted catalog rows stable until the write commits."""
-    await cur.execute(
-        "SELECT asin, price FROM catalog.products WHERE asin = ANY(%s) ORDER BY asin FOR SHARE",
-        (list(prices),),
-    )
-    current = {row["asin"]: row["price"] for row in await cur.fetchall()}
-    if any(current.get(asin) != price for asin, price in prices.items()):
-        msg = "Prices changed. Request fresh approval."
-        raise Conflict(msg)

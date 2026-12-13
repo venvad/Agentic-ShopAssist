@@ -182,7 +182,7 @@ def check(expected: Expected, calls: Sequence[ToolCall], state: FinalState) -> t
 async def _send(
     graph: ParentGraph, config: RunnableConfig, text: str, *, approve: bool
 ) -> tuple[str, list[Approval]]:
-    """Record decisions at the actual interrupts, including any replacement quotes."""
+    """Run one shopper message to completion, recording every approval interrupt and decision."""
     decisions: list[Approval] = []
     graph_input: ParentState | Command[str] = ParentState(
         messages=[HumanMessage(text)], turn=TurnContext(turn_id=str(uuid4()))

@@ -28,7 +28,7 @@ from pydantic import ValidationError
 from shopassist.agents.approval import request_approval
 from shopassist.agents.specs import AgentSpec
 from shopassist.agents.state import WorkerResult, WorkerState
-from shopassist.agents.tools.registry import Approval, ToolDef, run_tool, tool_error
+from shopassist.agents.tools.registry import ToolDef, run_tool, tool_error
 from shopassist.llm.gateway import ChatRunnable, call_model
 
 FALLBACK_REFERENCES = 5  # how many retrieved ASINs to cite when the model cites none
@@ -57,7 +57,7 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
 
     async def approval_gate(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         _, latest = _latest_ai_message(state.scratchpad)
-        return await request_approval(tools, latest.tool_calls, config, state.pending_approval)
+        return {"scratchpad": await request_approval(tools, latest.tool_calls, config)}
 
     async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         # Only rejections or validation errors from this step sit after the latest AIMessage.
@@ -91,13 +91,7 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
             # Each coroutine is created as it runs: one made ahead is never awaited if an
             # earlier call is cancelled.
             observations = [
-                await _observe(
-                    tools,
-                    call,
-                    config,
-                    refuse=call["id"] in over_limit,
-                    approval=state.approved.get(call["id"] or ""),
-                )
+                await _observe(tools, call, config, refuse=call["id"] in over_limit)
                 for call in calls
             ]
         found = [asin for message in observations for asin in message.artifact["asins"]]
@@ -131,11 +125,7 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
     graph.add_node("force_result", force_result)
     graph.add_edge(START, "worker_llm")
     graph.add_conditional_edges("worker_llm", after_llm, ["approval_gate", END])
-    graph.add_conditional_edges(
-        "approval_gate",
-        lambda state: "approval_gate" if state.pending_approval else "execute_tools",
-        ["approval_gate", "execute_tools"],
-    )
+    graph.add_edge("approval_gate", "execute_tools")
     graph.add_conditional_edges("execute_tools", after_tools, ["worker_llm", "force_result"])
     graph.add_edge("force_result", END)
     # checkpointer=None: the worker uses the parent graph's checkpointer, so an approval
@@ -165,12 +155,7 @@ def _over_limit(
 
 
 async def _observe(
-    tools: Mapping[str, ToolDef],
-    call: ToolCall,
-    config: RunnableConfig,
-    *,
-    refuse: bool,
-    approval: Approval | None = None,
+    tools: Mapping[str, ToolDef], call: ToolCall, config: RunnableConfig, *, refuse: bool
 ) -> ToolMessage:
     """Run the call, or refuse it because its tool is past its `max_calls`."""
     if refuse:
@@ -181,7 +166,7 @@ async def _observe(
             f"{call['name']} can be called at most {limit} times per task. "
             "Report with WorkerResult using what you found, or say that nothing fits.",
         )
-    return await run_tool(tools, call, config, approval=approval)
+    return await run_tool(tools, call, config)
 
 
 async def _invoke_model(

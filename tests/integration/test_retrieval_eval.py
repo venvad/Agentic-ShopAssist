@@ -56,7 +56,7 @@ async def test_failed_evaluation_removes_only_its_own_writes(
 
         async def fail_attempt() -> None:
             async with _shopper(pool, deps) as shopper:
-                await deps.carts.add(shopper.user_id, items, idempotency_key="added")
+                await deps.carts.add(shopper.user_id, items)
                 await deps.inventory.reserve(shopper.user_id, "held", items)
                 raise RuntimeError
 
