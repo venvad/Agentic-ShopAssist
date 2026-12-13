@@ -399,12 +399,16 @@ class _SlowEarbudsCart(FakeCartStore):
     """Adding the earbuds takes longer than adding anything else, as one write may."""
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        idempotency_key: str | None = None,
     ) -> None:
         if items[0].asin == EARBUDS.asin:
             for _ in range(3):
                 await asyncio.sleep(0)
-        await super().add(user_id, items, unit_prices)
+        await super().add(user_id, items, unit_prices, idempotency_key)
 
 
 async def test_cart_changes_in_one_step_run_in_order_so_each_result_shows_the_earlier_ones() -> (
@@ -435,7 +439,11 @@ class _CancelledCart(FakeCartStore):
     """The first add is cancelled, as when the shopper disconnects or the turn times out."""
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        idempotency_key: str | None = None,
     ) -> None:
         raise asyncio.CancelledError
 
@@ -629,3 +637,48 @@ async def test_ambiguous_ids_abort_the_entire_step(call_id: str | None) -> None:
     assert not (await chat.graph.aget_state(chat.config)).interrupts
     assert state["turn"].worker_results[0].result.status == "failed"
     assert chat.carts.add_calls == 0
+
+
+@pytest.mark.parametrize("resubmit", [True, False], ids=["retry-approval", "resume-checkpoint"])
+async def test_resuming_after_a_committed_cart_write_does_not_add_twice(
+    monkeypatch: pytest.MonkeyPatch,
+    resubmit: bool,
+) -> None:
+    chat = _chat(
+        [delegate_reply("cart", "Add buds"), AIMessage("Added.")],
+        [_add("a1", EARBUDS.asin), report_reply("done", "Added.", [])],
+    )
+    await chat.send("Add buds")
+    add = chat.carts.add
+
+    async def disconnect_after_commit(*args: Any, **kwargs: Any) -> None:
+        await add(*args, **kwargs)
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chat.carts, "add", disconnect_after_commit)
+        with pytest.raises(NodeCancelledError):
+            await chat.decide({"a1": {"approved": True}})
+    assert chat.carts.add_calls == 1
+
+    if resubmit:
+        await chat.decide({"a1": {"approved": True}})
+    else:
+        await chat.graph.ainvoke(None, chat.config)
+
+    chat.assert_script_used()
+    assert chat.carts.add_calls == 1
+    assert chat.carts.lines["user:alice"][EARBUDS.asin][0] == 1
+
+
+async def test_separate_approvals_can_add_the_same_item_with_the_same_call_id() -> None:
+    chat = _chat(
+        [delegate_reply("cart", "Add buds"), AIMessage("Added twice.")],
+        [_add("a1", EARBUDS.asin), _add("a1", EARBUDS.asin), report_reply("done", "Done.", [])],
+    )
+    await chat.send("Add buds")
+    await chat.decide({"a1": {"approved": True}})
+    assert (await chat.interrupt_value())["actions"][0]["action_id"] == "a1"
+    await chat.decide({"a1": {"approved": True}})
+
+    assert chat.carts.lines["user:alice"][EARBUDS.asin][0] == 2

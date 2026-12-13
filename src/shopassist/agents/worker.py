@@ -20,6 +20,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables.config import patch_config
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -62,6 +63,8 @@ def build_worker(spec: AgentSpec, model: BaseChatModel) -> WorkerGraph:
     async def execute_tools(state: WorkerState, config: RunnableConfig) -> dict[str, object]:
         # Only rejections or validation errors from this step sit after the latest AIMessage.
         ai_index, latest = _latest_ai_message(state.scratchpad)
+        # The checkpointed reply survives retries even when providers reuse call IDs later.
+        config = patch_config(config, configurable={"worker_message_id": latest.id})
         answered = {
             m.tool_call_id for m in state.scratchpad[ai_index + 1 :] if isinstance(m, ToolMessage)
         }

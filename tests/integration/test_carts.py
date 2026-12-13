@@ -1,5 +1,6 @@
 """The cart repository and cart tools against real Postgres."""
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 
@@ -177,7 +178,11 @@ async def test_repository_turns_quantity_check_violation_into_conflict(pool: Poo
     await carts.add("user:alice", [LineItem(EARBUDS.asin, 15)], PRICES)
 
     with pytest.raises(Conflict):
-        await carts.add("user:alice", [LineItem(EARBUDS.asin, 6)], PRICES)
+        await carts.add("user:alice", [LineItem(EARBUDS.asin, 6)], PRICES, "retry")
+
+    await carts.remove("user:alice", EARBUDS.asin, None)
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 6)], PRICES, "retry")
+    assert (await carts.get("user:alice")).items[0].quantity == 6
 
 
 async def test_adding_more_units_updates_the_line_to_the_current_price(pool: Pool) -> None:
@@ -189,3 +194,24 @@ async def test_adding_more_units_updates_the_line_to_the_current_price(pool: Poo
     await carts.add("user:alice", line, {EARBUDS.asin: Decimal("79.99")})
     [item] = (await carts.get("user:alice")).items
     assert (item.quantity, item.unit_price) == (2, Decimal("79.99"))
+
+
+async def test_replayed_cart_add_survives_a_restart_and_a_full_cart(pool: Pool) -> None:
+    await _seed(pool)
+    line = [LineItem(EARBUDS.asin, 20)]
+    await _context(pool).carts.add("user:alice", line, idempotency_key="first")
+    cart = await _context(pool).carts.add("user:alice", line, idempotency_key="first")
+    assert cart.items[0].quantity == 20
+    await _context(pool).carts.remove("user:alice", EARBUDS.asin)
+    replay = await _context(pool).carts.add("user:alice", line, idempotency_key="first")
+    assert not replay.items
+
+
+async def test_concurrent_cart_retries_add_once_and_refuse_different_lines(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    line = [LineItem(EARBUDS.asin, 2)]
+    await asyncio.gather(*(carts.add("alice", line, PRICES, "same") for _ in range(4)))
+    with pytest.raises(Conflict):
+        await carts.add("alice", [LineItem(HEADPHONES.asin, 1)], PRICES, "same")
+    assert [item.quantity for item in (await carts.get("alice")).items] == [2]

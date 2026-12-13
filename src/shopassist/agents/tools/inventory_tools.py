@@ -1,14 +1,13 @@
 """Stock and reservation tools. Docstrings and field descriptions are prompts."""
 
 from datetime import UTC
-from typing import Annotated
 
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import InjectedToolCallId, tool
+from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from shopassist.agents.context import RequestContext
-from shopassist.agents.tools.registry import ItemArgs, ItemsArgs, ToolArtifact, read_result
+from shopassist.agents.tools.registry import ItemArgs, ItemsCall, ToolArtifact, read_result
 from shopassist.domain.models import LineItem
 
 
@@ -16,11 +15,6 @@ class CheckAvailabilityArgs(BaseModel):
     asins: list[str] = Field(
         min_length=1, max_length=10, description="ASINs of the products to check."
     )
-
-
-class ReserveItemsArgs(ItemsArgs):
-    # Filled in by LangChain from the model's tool call; the model never sees it.
-    tool_call_id: Annotated[str, InjectedToolCallId]
 
 
 @tool(args_schema=CheckAvailabilityArgs, response_format="content_and_artifact")
@@ -41,7 +35,7 @@ async def check_availability(asins: list[str], config: RunnableConfig) -> tuple[
     return read_result(entries, known=stock)
 
 
-@tool(args_schema=ReserveItemsArgs, response_format="content_and_artifact")
+@tool(args_schema=ItemsCall, response_format="content_and_artifact")
 async def reserve_items(
     items: list[ItemArgs], tool_call_id: str, config: RunnableConfig
 ) -> tuple[str, ToolArtifact]:

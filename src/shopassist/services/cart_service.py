@@ -18,18 +18,25 @@ class CartService:
     async def get(self, user_id: str) -> Cart:
         return await self._carts.get(user_id)
 
-    async def add(self, user_id: str, items: Sequence[LineItem]) -> Cart:
+    async def add(
+        self, user_id: str, items: Sequence[LineItem], *, idempotency_key: str | None = None
+    ) -> Cart:
         """Add products at their catalog price; a product already in the cart adds to its quantity.
 
         Raises:
             NotFound: an ASIN isn't in the catalog.
             NotPurchasable: a product has no price.
-            Conflict: a product would exceed 20 units in the cart.
+            Conflict: a line would exceed 20 units or a key was reused for different items.
             InsufficientStock: the cart would hold more units than all warehouses have available.
         """
         requested = quantities(items)
-        products = await self._catalog.get_many(list(requested))
         in_cart = {item.asin: item.quantity for item in (await self._carts.get(user_id)).items}
+        # A retry may see a full cart because its first attempt already committed.
+        if idempotency_key is not None and await self._carts.was_added(
+            user_id, idempotency_key, requested
+        ):
+            return await self._carts.get(user_id)
+        products = await self._catalog.get_many(list(requested))
         # The shopper's own reservations are units they hold, so they don't block their cart.
         stock = await self._inventory.get_availability(list(requested), excluding_user=user_id)
         for asin, quantity in requested.items():
@@ -52,7 +59,7 @@ class CartService:
             asin: product.price for asin, product in products.items() if product.price is not None
         }
         lines = [LineItem(asin, quantity) for asin, quantity in requested.items()]
-        await self._carts.add(user_id, lines, prices)
+        await self._carts.add(user_id, lines, prices, idempotency_key)
         return await self._carts.get(user_id)
 
     async def remove(self, user_id: str, asin: str, quantity: int | None = None) -> Cart:
