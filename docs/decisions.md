@@ -112,10 +112,11 @@ Non-obvious architectural choices, grouped by area. Reversed choices live in git
   - A wrong "the listing doesn't say" counts as a supported claim, so only correctness catches it.
   - The mixed_reviews rise from 0.320 to 0.880 was a rubric fix, not a better agent: the rubrics named the writer's example complaints and were rewritten to name only the aspect.
   - With every slice at 0.875 or above, the set separates little until harder rows are added.
-- **The judge is checked against hand labels before it gates anything.** `calibrate-judge --sample N` writes a seeded sample of the last run's verdicts, weighted toward the judge's no's and with the verdict removed, for a person to label; `calibrate-judge` then reports agreement and Cohen's κ per kind.
-  - Result (2026-12-09, 50 verdicts, one labeler): rubric verdicts agreed on 24 of 25 (κ 0.911), above the 0.65 bar, so `generation.correctness` (≥ 0.80) is gated. Claim verdicts agreed on 21 of 25 (κ 0.635), just under the bar, so `generation.faithfulness` is reported only, and its 0.977 is probably somewhat high.
-  - The sample over-represents the judge's no's, so these aren't population rates.
-  - A second labeling pass changed 5 of 50 labels, as many as the disagreements with the judge, so settling the claim κ needs more labeled claims.
+- **The judge is checked against hand labels before it gates anything.** `calibrate-judge --sample N` writes a seeded sample of the last run's verdicts, oversampling the judge's rarer no's and removing the judge's verdict, and stores each kind's population counts (`yes`/`no`) in `judge_key.jsonl`. `calibrate-judge` then computes Horvitz–Thompson inverse-probability-weighted agreement, recall, specificity and Cohen's κ so oversampling no's does not distort population metrics.
+  - Result (2026-12-09, 50 verdicts, one labeler): unweighted sample agreement was 24/25 on rubric verdicts (κ 0.911) and 21/25 on claim verdicts (κ 0.635), but those numbers overstated agreement because `judge=False` was oversampled ~14× on claims (~2% in the population vs. 28% in the sample). Population-weighted against the run's verdict distribution (~86/94 rubric yes, ~296/303 claim yes):
+    - Rubric verdicts: κ ~0.73 (specificity ~0.61, precision 0.941), above the 0.65 bar, so `generation.correctness` (≥ 0.80) stays gated.
+    - Claim verdicts: κ ~0.16 (specificity ~0.11, precision 0.833), because 3 of 18 `judge=True` claims were unsupported across ~98% of the population; implied true faithfulness is ~0.82 rather than 0.977, and the judge catches roughly 1 in 10 unsupported claims. `generation.faithfulness` stays reported only until the claim judge is redesigned and recalibrated.
+  - A second labeling pass changed 5 of 50 labels, as many as the disagreements with the judge, so recalibrating after prompt changes needs a larger sample.
   - The gate applies to local runs (`make evals-smoke`, `make evals-full`), not the PR workflow.
   - The labels stay in git-ignored `evals/out/` because they quote review text.
 - **Observability boundaries:**

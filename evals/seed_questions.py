@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from evals.evaluators.generation import GenerationRow, Slice
 from evals.seed import CONCURRENCY, LEAK_REWRITES, leak, words
+from shopassist.agents.tools.catalog_tools import CUT_MARK, format_details
 from shopassist.domain.models import Product
 from shopassist.ingestion.loaders import Review
 
@@ -146,6 +147,12 @@ def plan_seeds(
     return ordered
 
 
+def _visible_features(product: Product) -> list[str]:
+    """Feature bullets that fit before `get_product_details` truncates the listing."""
+    details = format_details(product)
+    return [f for f in product.features if " ".join(f.split()) in details]
+
+
 def _seed(
     name: Slice,
     product: Product,
@@ -155,17 +162,27 @@ def _seed(
     used: Collection[str],
 ) -> Seed | None:
     """`product`'s seed for slice `name`, or None if it doesn't suit that slice."""
-    if name == "fact" and len(product.features) >= MIN_FEATURES:
-        detail = random.Random(product.asin).choice(product.features)  # noqa: S311 - sampling
+    if (
+        name == "fact"
+        and len(product.features) >= MIN_FEATURES
+        and (visible := _visible_features(product))
+    ):
+        detail = random.Random(product.asin).choice(visible)  # noqa: S311 - sampling
         return Seed(name, (product,), _task(f"Kind of product: {kind}\nOne detail: {detail}", name))
     if name == "comparison" and (other := _neighbour(product, by_leaf.get(kind, []), used)):
+        # Show the writer only what `get_product_details` shows the agent (truncated at
+        # DETAIL_CHARS), so rubrics never demand specs past the truncation cutoff.
         listing = "\n\n".join(
-            f"Product {i}:\n{_listing(p)}" for i, p in enumerate((product, other), 1)
+            f"Product {i}:\n{format_details(p)}" for i, p in enumerate((product, other), 1)
         )
         return Seed(name, (product, other), _task(listing, name))
-    if name == "missing_spec" and len(product.features) >= MIN_FEATURES:
+    if (
+        name == "missing_spec"
+        and len(product.features) >= MIN_FEATURES
+        and CUT_MARK not in (details := format_details(product))
+    ):
         known = " ".join([_listing(product), *(f"{r.title} {r.text}" for r in reviews)])
-        listing = f"Kind of product: {kind}\n{_listing(product)}"
+        listing = f"Kind of product: {kind}\n{details}"
         return Seed(name, (product,), _task(listing, name), known.lower())
     if name == "mixed_reviews" and (excerpts := _mixed_excerpts(reviews)):
         return Seed(name, (product,), _task(f"Kind of product: {kind}\n\n{excerpts}", name))

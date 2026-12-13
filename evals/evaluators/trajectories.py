@@ -13,11 +13,11 @@ import statistics
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from langchain_core.callbacks import AsyncCallbackHandler
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
@@ -31,6 +31,8 @@ from shopassist.agents.specs import SPECS
 from shopassist.agents.state import ParentState, TurnContext
 
 ATTEMPTS = 3
+MAX_TOOL_OUTPUTS = 20
+MAX_TOOL_OUTPUT_CHARS = 2000
 GATED_TOOLS = {
     tool.name for spec in SPECS.values() for tool in spec.tools if tool.requires_approval
 }
@@ -76,6 +78,8 @@ class Attempt:
     reserved: dict[str, int]
     failures: tuple[str, ...]  # the checks it failed; empty when it passed
     approvals: tuple[Approval, ...] = ()
+    replies: tuple[str, ...] = ()  # the assistant's reply to each turn, in order
+    tool_outputs: tuple[str, ...] = ()  # tool results observed during the attempt, for the judge
 
     @property
     def passed(self) -> bool:
@@ -124,6 +128,20 @@ class ToolCallRecorder(AsyncCallbackHandler):
                 self.calls += [ToolCall(c["name"], c["args"]) for c in message.tool_calls]
 
 
+def _rubric_context(messages: Sequence[str], attempt: Attempt) -> str:
+    """Full conversation up to the final shopper turn, plus tool results the reply drew on."""
+    turns: list[str] = []
+    for i, text in enumerate(messages):
+        turns.append(f"Shopper: {text}")
+        if i < len(messages) - 1 and i < len(attempt.replies) and attempt.replies[i]:
+            turns.append(f"Assistant: {attempt.replies[i]}")
+    conversation = "\n".join(turns)
+    if not attempt.tool_outputs:
+        return conversation
+    outputs = "\n".join(attempt.tool_outputs)
+    return f"{conversation}\n\nTool outputs:\n{outputs}"
+
+
 async def run_row(
     graph: ParentGraph,
     new_context: Callable[[], AbstractAsyncContextManager[RequestContext]],
@@ -137,10 +155,15 @@ async def run_row(
     for _ in range(attempts):
         async with new_context() as context:
             results.append(await run_attempt(graph, context, read_state, row))
-    rubric_passed = None
+    rubric_passed: bool | None = None
     if row.rubric is not None:
-        conversation = "\n".join(f"Shopper: {text}" for text in row.messages)
-        rubric_passed = await rubric_check(conversation, results[0].reply, row.rubric)
+        first = results[0]
+        if first.reply:
+            rubric_passed = await rubric_check(
+                _rubric_context(row.messages, first), first.reply, row.rubric
+            )
+        else:
+            rubric_passed = False
     return ScenarioResult(row, tuple(results), rubric_passed)
 
 
@@ -150,11 +173,15 @@ async def run_attempt(
     recorder = ToolCallRecorder()
     config: RunnableConfig = {**context.to_config(), "callbacks": [recorder]}
     reply = ""
+    replies: list[str] = []
+    tool_outputs: list[str] = []
     approvals: list[Approval] = []
     failures = []
     for turn, text in enumerate(row.messages, 1):
         turn_approve = row.approve if isinstance(row.approve, bool) else row.approve[turn - 1]
-        reply, decisions = await _send(graph, config, text, approve=turn_approve)
+        reply, decisions, outputs = await _send(graph, config, text, approve=turn_approve)
+        replies.append(reply)
+        tool_outputs.extend(outputs)
         approvals.extend(decisions)
         if not turn_approve:
             denied = {a.tool for req, d in decisions if not d.approved for a in req.actions}
@@ -167,7 +194,16 @@ async def run_attempt(
     state = await read_state(context.user_id)
     calls = tuple(recorder.calls)
     failures.extend(check(row.expected, calls, state))
-    return Attempt(calls, reply, state.cart, state.reserved, tuple(failures), tuple(approvals))
+    return Attempt(
+        calls,
+        reply,
+        state.cart,
+        state.reserved,
+        tuple(failures),
+        tuple(approvals),
+        tuple(replies),
+        tuple(tool_outputs[:MAX_TOOL_OUTPUTS]),
+    )
 
 
 def check(expected: Expected, calls: Sequence[ToolCall], state: FinalState) -> tuple[str, ...]:
@@ -188,18 +224,28 @@ def check(expected: Expected, calls: Sequence[ToolCall], state: FinalState) -> t
 
 async def _send(
     graph: ParentGraph, config: RunnableConfig, text: str, *, approve: bool
-) -> tuple[str, list[Approval]]:
-    """Run one shopper message to completion, recording every approval interrupt and decision."""
+) -> tuple[str, list[Approval], list[str]]:
+    """Run one shopper message to completion, recording approval interrupts and tool outputs."""
     decisions: list[Approval] = []
+    outputs: list[str] = []
     graph_input: ParentState | Command[str] = ParentState(
         messages=[HumanMessage(text)], turn=TurnContext(turn_id=str(uuid4()))
     )
     while True:
-        await graph.ainvoke(graph_input, config)
+        async for chunk in graph.astream(
+            graph_input, config, stream_mode="updates", subgraphs=True
+        ):
+            namespace, updates = cast("tuple[tuple[str, ...], dict[str, Any]]", chunk)
+            if namespace and "execute_tools" in updates:
+                outputs.extend(
+                    f"[{m.name}] {m.text[:MAX_TOOL_OUTPUT_CHARS]}"
+                    for m in updates["execute_tools"]["scratchpad"]
+                    if isinstance(m, ToolMessage) and m.name != "WorkerResult"
+                )
         state = await graph.aget_state(config)
         if not state.interrupts:
             turn: TurnContext = state.values["turn"]
-            return turn.answer or "", decisions
+            return turn.answer or "", decisions, outputs
         request = ApprovalRequest.model_validate(state.interrupts[0].value)
         decision = Decision(approved=approve)
         decisions.append((request, decision))
@@ -230,8 +276,10 @@ def metrics(results: Sequence[ScenarioResult]) -> dict[str, float]:
 
 
 def metric_rows(results: Sequence[ScenarioResult]) -> dict[str, int]:
+    """Independent rows for Wilson intervals; attempts of one scenario aren't independent, so
+    `pass_rate` has no interval.
+    """
     return {
-        "pass_rate": sum(len(r.attempts) for r in results),
         "pass_hat_3": len(results),
         "rubric_pass_rate": sum(r.rubric_passed is not None for r in results),
     }
