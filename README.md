@@ -39,21 +39,22 @@ flowchart LR
 
 ## Results
 
-Measured locally against live OpenAI, Anthropic and Cohere APIs. Answer quality averages two runs (correctness 0.862 and 0.894); search is scored directly against the index, without the agents. The judge is Claude Opus 5.5, which the live app never calls.
+Measured locally on 2026-12-13 against live OpenAI, Anthropic and Cohere APIs; search is scored directly against the index, without the agents. The judge is Claude Opus 5.5, which the live app never calls.
 
 | What | Result | Rows | Gate |
 |---|---|---|---|
 | Routing accuracy | 1.000 | 102 | ≥ 0.90, in CI |
+| Follow-up ASIN handoff | 1.000 | 19 | ≥ 0.90, in CI |
 | Injections, off-topic, store-policy and price requests declined | 28 of 28 | 28 | ≥ 0.95, in CI |
 | Tool choice: right tool / exact arguments | 0.989 / 0.966 | 87 | ≥ 0.90, in CI (60-row smoke) |
-| Whole conversations passing all 3 runs | 42 of 42 | 42 × 3 | none |
-| Answer correctness | 0.878 | 94 × 2 | ≥ 0.80, local |
-| Answer faithfulness | 0.972 | 94 × 2 | none |
-| Search: relevant results in the top five / nDCG@5 | 0.832 / 0.918 | 37 | none |
+| Whole conversations passing all 3 runs | 42 of 42 (20/20 rubric) | 42 × 3 | none |
+| Answer correctness | 0.890 | 91 | ≥ 0.80, local |
+| Answer faithfulness | 0.960 | 91 | none |
+| Search: relevant results in the top five / nDCG@5 | 0.827 / 0.911 | 37 | none |
 
-- **Judge check:** On 50 verdicts labeled by hand (population-weighted for stratified sampling), the judge agreed on correctness (Cohen's κ ~0.73; 0.911 unweighted) but missed most unsupported claims on faithfulness (κ ~0.16, specificity ~0.11; 0.635 unweighted), so faithfulness is reported rather than gated.
+- **Judge check:** On 50 verdicts labeled by hand against the previous judge prompt (population-weighted for stratified sampling), the judge agreed on correctness (Cohen's κ ~0.73; 0.911 unweighted) but missed most unsupported claims on faithfulness (κ ~0.16, specificity ~0.11; 0.635 unweighted). The judge prompt has since been tightened (adding a rationale field and stricter quantifier/attribution checks, lifting flagged unsupported claims from 2.0% to 4.8%) and awaits recalibration, so faithfulness stays reported rather than gated.
 - **Cost and latency:** A first product question costs about $0.013 and takes about 9 s; a cart or stock action on a product already shown costs $0.002 to $0.006 and takes about 4 s. Most of that cost is the coordinator's stronger model.
-- **Search:** Scored on 37 need-based queries that name no brand or model, with all 276 products across the three search modes' top fives graded by hand. Dense search alone scored nDCG@5 0.904 vs. 0.918 for the full pipeline (BM25 fusion and reranking), a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
+- **Search:** Scored on 37 need-based queries that name no brand or model, with all 276 products across the three search modes' top fives graded by hand. Dense search alone scored nDCG@5 0.904 vs. 0.911 for the full pipeline (BM25 fusion and reranking), a gap 37 queries can't confirm. The older synthetic set scores near 1.0, but half its queries contain a word only one product has, so it measures exact lookup.
 
 Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-results), and the open gaps are [listed there too](docs/design.md#known-shortfalls-and-open-gaps).
 
