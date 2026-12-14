@@ -300,7 +300,7 @@ def test_pass_hat_3_needs_every_run_to_pass() -> None:
     assert "| cart | 2 | 0.833 | 0.500 | 0.095-0.905 | 0.500 |" in report
     assert "| qna | 1 | 1.000 | 1.000 | 0.207-1.000 | - |" in report
     assert "- b: message b\n  run 2: called add_to_cart" in report
-    assert "at 3 (the cap) in 1 of 9 runs" in report
+    assert "3+ in 1 of 9 runs" in report
     assert search_query_records(results) == [
         {"scenario": "c", "attempt": 1, "query": q} for q in ("x", "y", "z")
     ]

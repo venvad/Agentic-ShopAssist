@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 import structlog
+from pydantic import SecretStr
 
 from evals import cli
 from evals.cli import main
@@ -52,3 +53,15 @@ def test_model_only_run_is_skipped_offline_and_cannot_pass(
     assert "**SKIPPED**" in out
     assert "**passed**" not in out
     assert out.endswith(f"## {suite}\n\nskipped: it evaluates real models (LLM__FAKE=true)\n")
+
+
+def test_experiment_metadata_records_app_models_and_collection_version() -> None:
+    settings = Settings(_env_file=None, langsmith_api_key=SecretStr("ls-key"))
+
+    experiment = cli._experiment(settings, "generation", "full", collection_version=2)
+
+    assert experiment is not None
+    assert experiment.metadata["collection_version"] == 2
+    app_models = experiment.metadata["app_models"]
+    assert isinstance(app_models, dict)
+    assert {"router-fast", "agent-default"} <= app_models.keys()

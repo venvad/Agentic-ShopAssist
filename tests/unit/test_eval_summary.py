@@ -48,6 +48,15 @@ def test_summary_shows_the_verdict_each_metric_its_experiment_and_the_reports() 
     assert summary.endswith("## generation\n\ngeneration report\n")
 
 
+def test_summary_table_shows_missing_gated_metrics() -> None:
+    results = [SuiteResult("generation", {"generation.faithfulness": 0.9}, "report")]
+    summary, success = summarize("smoke", results, {"generation.correctness": 0.8})
+
+    assert not success
+    assert "**UNGRADED**: generation.correctness" in summary
+    assert "| generation.correctness | - | - | - | 0.80 | MISSING |" in summary
+
+
 def test_wilson_interval_matches_the_intervals_quoted_in_decisions() -> None:
     assert wilson_interval(58 / 60, 60) == pytest.approx((0.886, 0.991), abs=5e-4)
     assert wilson_interval(14 / 15, 15) == pytest.approx((0.702, 0.988), abs=5e-4)

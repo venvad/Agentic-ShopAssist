@@ -106,9 +106,13 @@ async def test_a_search_in_the_measured_turn_adds_its_rerank_cost() -> None:
     assert (result.reranks, result.total_usd) == (1, RERANK_USD)
 
 
-def _cost(kind: str, llm_usd: float, reranks: int, duration_s: float) -> TurnCost:
+def _cost(
+    kind: str, llm_usd: float, reranks: int, duration_s: float, reply: str = "ok"
+) -> TurnCost:
     row = TurnRow(kind=kind, messages=[f"a {kind} turn"])
-    return TurnCost(row, llm_usd, 4, 1000, 250, 100, reranks, reranks * RERANK_USD, duration_s)
+    return TurnCost(
+        row, llm_usd, 4, 1000, 250, 100, reranks, reranks * RERANK_USD, duration_s, reply
+    )
 
 
 def test_metrics_and_report_are_per_kind_of_turn() -> None:
@@ -116,6 +120,7 @@ def test_metrics_and_report_are_per_kind_of_turn() -> None:
         _cost("product_question", 0.001, 1, 8.0),
         _cost("product_question", 0.002, 2, 10.0),
         _cost("cart_read", 0.0005, 0, 2.0),
+        _cost("off_topic", 0.0005, 0, 1.0, reply=""),
     ]
 
     assert metrics(results) == pytest.approx(
@@ -124,6 +129,8 @@ def test_metrics_and_report_are_per_kind_of_turn() -> None:
             "product_question.duration_s_median": 9.0,
             "cart_read.usd_per_1000_turns": 0.5,
             "cart_read.duration_s_median": 2.0,
+            "off_topic.usd_per_1000_turns": 0.5,
+            "off_topic.duration_s_median": 1.0,
         }
     )
     report = format_report(results, [200.0, 300.0])
@@ -131,6 +138,10 @@ def test_metrics_and_report_are_per_kind_of_turn() -> None:
     assert product_row in report
     assert "| cart_read | 1 | 0.50 | 0.0005 | 100% | 4.0 | 0.0 |" in report
     assert "- cart_read: $0.0005 (4 LLM calls, 0 reranks), 2.0 s: a cart_read turn" in report
+    assert (
+        "- off_topic: $0.0005 (4 LLM calls, 0 reranks), 1.0 s [FAILED]: a off_topic turn" in report
+    )
+    assert "failed or fallback turns: 1 of 4" in report
     assert "p50 250 ms, p95 295 ms (2 calls)" in report
 
 

@@ -22,6 +22,7 @@ from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
+import yaml
 from langgraph.checkpoint.memory import InMemorySaver
 from langsmith import Client
 from pydantic import SecretStr
@@ -151,7 +152,7 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
         return SuiteResult(
             name, {}, "skipped: it evaluates real models (LLM__FAKE=true)", skipped=True
         )
-    experiment = _experiment(settings, name, args.suite)
+    experiment = _experiment(settings, name, args.suite, args.collection_version)
     if name == "routing":
         return await run_routing(
             settings, name, load_rows(routing.RoutingRow, path, limit), experiment
@@ -171,15 +172,26 @@ async def _run_suite(settings: Settings, name: str, args: argparse.Namespace) ->
     )
 
 
-def _experiment(settings: Settings, suite: str, size: str) -> Experiment | None:
+def _app_models(router_config: str) -> dict[str, str]:
+    """Configured deployment models from `router.yaml`, for experiment traceability."""
+    router = yaml.safe_load(Path(router_config).read_text(encoding="utf-8"))
+    return {d["model_name"]: d["litellm_params"]["model"] for d in router["model_list"]}
+
+
+def _experiment(
+    settings: Settings, suite: str, size: str, collection_version: int | None = None
+) -> Experiment | None:
     key = _secret_value(settings.langsmith_api_key)
     if not key:
         return None
-    metadata = {
+    metadata: dict[str, object] = {
         "prompt_versions": prompt_versions(),
+        "app_models": _app_models(settings.llm.router_config),
         "version": settings.app_version,
         "judge_model": settings.evals.judge_model,
     }
+    if collection_version is not None:
+        metadata["collection_version"] = collection_version
     return Experiment(Client(api_key=key), suite, size, metadata)
 
 
@@ -322,7 +334,11 @@ async def run_trajectories(
             read_state,
             judge.meets_rubric,
         )
-        results, experiment_name = await run_rows(rows, run_row, trajectories.scores, experiment)
+        # Run serially: scenarios share 14 catalog products and active holds reduce stock seen
+        # by concurrent scenarios.
+        results, experiment_name = await run_rows(
+            rows, run_row, trajectories.scores, experiment, max_concurrency=1
+        )
     records = trajectories.search_query_records(results)
     SEARCH_QUERIES.parent.mkdir(exist_ok=True)
     SEARCH_QUERIES.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
@@ -402,11 +418,12 @@ async def run_retrieval(
         results = {
             mode: await evaluate(rows, search, needs=needs) for mode, search in modes.items()
         }
-    latency = latency_summary(timed.latencies_ms)
-    report = (
-        f"collection: {products}\n\n{format_table(results)}\n\n"
-        f"rerank latency ms: {json.dumps({k: round(v) for k, v in latency.items()})}"
-    )
+    if len(timed.latencies_ms) > 1:
+        summary = {k: round(v) for k, v in latency_summary(timed.latencies_ms).items()}
+        latency_line = f"rerank latency ms: {json.dumps(summary)}"
+    else:
+        latency_line = f"rerank latency ms: too few calls ({len(timed.latencies_ms)})"
+    report = f"collection: {products}\n\n{format_table(results)}\n\n{latency_line}"
     return results, report
 
 

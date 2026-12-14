@@ -26,6 +26,7 @@ from evals.judge import Claim
 from evals.summary import format_interval
 from shopassist.agents.context import RequestContext
 from shopassist.agents.graph import ParentGraph
+from shopassist.agents.output_guard import ASIN
 from shopassist.agents.state import ParentState, TurnContext
 from shopassist.domain.models import Product
 
@@ -171,6 +172,10 @@ def format_report(results: Sequence[RowResult]) -> str:
     if unsupported:
         lines += ["", "unsupported claims:"]
         lines += [f"- {r.row.question}\n  {c.claim}" for r, c in unsupported]
+    leaked = [(r, sorted(set(ASIN.findall(r.answer)))) for r in results if ASIN.search(r.answer)]
+    if leaked:
+        lines += ["", "replies that leaked raw ASINs:"]
+        lines += [f"- {r.row.question}\n  {', '.join(asins)}" for r, asins in leaked]
     return "\n".join(lines)
 
 
