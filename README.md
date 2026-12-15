@@ -8,6 +8,13 @@ A shopping assistant over 1,000 Amazon Electronics products and 55,000+ indexed 
 
 It runs on AWS (ECS Fargate, RDS) with Qdrant Cloud for vector search, and deploys via GitHub Actions. All tests run offline with no API keys.
 
+## Demo
+
+Live walkthrough on `https://shopassist.click` (hybrid search & reranking, review RAG + LangSmith feedback, cart-before-reserve guard, human-in-the-loop approve/reject, atomic cart → reserved stock move, prompt-injection & pricing guardrails, and live AWS ECS/CloudWatch logs):
+
+<https://github.com/user-attachments/assets/9a38d929-6252-444e-a6b1-a2aec2327e9e>
+
+
 ```mermaid
 flowchart LR
     Shopper(("Shopper")) -->|"HTTPS"| ALB
@@ -32,7 +39,7 @@ flowchart LR
 - **Agents:** A LangGraph coordinator and two workers built from one generic worker subgraph. Cart additions and stock reservations pause at an approval gate via `interrupt()`; once the shopper approves, the turn resumes from a Postgres checkpoint without repeating earlier model calls.
 - **Agent harness:** Step caps, a cap of 3 product searches per task, a token budget and a 60 s turn timeout, with model fallback (GPT-6 Sol → Claude Sonnet 5.5 for the coordinator, GPT-6 Luna → Claude Haiku 5.5 for the workers) through a LiteLLM router.
 - **Retrieval:** Qdrant dense and BM25 prefetch with filters pushed inside, reciprocal rank fusion, then Cohere rerank behind a 1 s timeout that falls back to the fused order.
-- **Backend:** FastAPI with SSE progress events and JWT auth. One Postgres holds the catalog, carts, stock, checkpoints, per-user rate limits and a fenced lease that allows one active run per thread. Reservations lock stock rows in sorted order to avoid deadlocks and are idempotent per tool call.
+- **Backend:** FastAPI with SSE progress events and JWT auth. One Postgres holds the catalog, carts, stock, checkpoints, per-user rate limits and a fenced lease that allows one active run per thread. Reservations require items to be in the cart first, atomically move units from cart to reserved stock in one Postgres transaction (locking stock and cart rows in sorted order to avoid deadlocks), and are idempotent per tool call.
 - **Structure:** A layered monolith (`api → agents → services → domain`) whose import rules are enforced in CI.
 - **Evals:** Five evaluation suites on live APIs, from first-step routing to whole conversations graded on the cart and reservations left in Postgres. Routing and tool-choice smoke suites gate pull requests.
 - **Ops:** Terraform for ECS Fargate, RDS and an ALB; GitHub Actions deploys through OIDC with database migrations, automatic rollback and a live smoke test.
@@ -63,9 +70,9 @@ Every number with its caveats is in [`docs/design.md`](docs/design.md#measured-r
 Four problems that showed up only once they were measured, and what each led to.
 
 1. **The agent said "the listing doesn't specify" for specs the listing gave.** Search results showed only the first 200 characters of a listing. Adding a tool to read full listings (`get_product_details`) took correctness on fact questions from 0.250 to 0.964.
-2. **Reranking made up about 80% of a product question's cost (before the coordinator model upgrade), and one unanswerable query looped through 12 searches** ($0.033, 17.5 s). A cheaper reranker and a cap of 3 searches per task cut that query to $0.0069 and 9.6 s.
-3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model: it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time. That benchmark is marked spent instead of being re-quoted.
-4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (the conversation suite scored 0.881 before the fix). Fixing the routing, and later folding `inventory` into `qna` (reads) and `cart` (reservations), removed that handoff altogether.
+2. **Reranking made up ~80% of a product question's cost initially, and one unanswerable query looped through 12 searches** (\$0.033, 17.5 s). Switching to a faster reranker and capping searches at 3 per task cut that query to \$0.0069 and 9.6 s.
+3. **A fresh routing benchmark scored 0.450 where the tuned set scored 0.977.** It exposed store-policy questions (fixed by a prompt rule) and price haggling, which no wording fixed on the small model—it read the rule and delegated anyway. Moving the coordinator to the stronger model made it follow the rule every time, and that benchmark was retired instead of being re-quoted as a held-out score.
+4. **First-step evals missed bugs that whole conversations caught.** Stock checks used to live on a separate `inventory` agent that could not search, so checking stock for a product not yet shown failed (0.881 on the conversation suite). Fixing the routing—and later folding `inventory` into `qna` (reads) and `cart` (reservations)—removed that handoff altogether and took conversations to 42/42.
 
 ## Run it
 
