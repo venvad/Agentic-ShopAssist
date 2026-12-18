@@ -33,6 +33,7 @@ flowchart LR
     API -->|"1 s timeout"| Cohere["Cohere Rerank"]
     API -.-> LS["LangSmith (optional)<br/>traces · feedback"]
 ```
+<img width="794" height="408" alt="Screenshot 2026-12-18 at 10 55 03 AM" src="https://github.com/user-attachments/assets/2c7ab74b-c551-4a5e-8946-4c1376fbdb74" />
 
 ## What's in it
 
