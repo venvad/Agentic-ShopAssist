@@ -159,13 +159,13 @@ class AgentRunner:
 
     async def pending_approval(self, ctx: RequestContext) -> PendingApproval | None:
         """The approval the thread's turn is paused on, if any."""
-        return _pending_approval(await self._graph.aget_state(ctx.to_config()))
+        return _pending_approval(await self._graph.aget_state(ctx.to_config(), subgraphs=True))
 
     async def thread_state(
         self, ctx: RequestContext
     ) -> tuple[list[ChatMessage], PendingApproval | None]:
         """The conversation so far and the approval its turn is paused on, from one state read."""
-        state = await self._graph.aget_state(ctx.to_config())
+        state = await self._graph.aget_state(ctx.to_config(), subgraphs=True)
         # The parent graph stores only the shopper's messages and final answers (state.py).
         messages = [
             ChatMessage(role="user" if isinstance(m, HumanMessage) else "assistant", text=m.text)
@@ -186,6 +186,9 @@ class AgentRunner:
         outcome: TurnOutcome = "cancelled"  # unless the stream reaches one of the endings below
         progress: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
         deadline = asyncio.timeout(self._turn_timeout_s)
+        # A resumed turn may fail after making the approved change; a blind retry would repeat it.
+        resumed = isinstance(graph_input, Command)
+        advice = "Check your cart before trying again." if resumed else "Please try again."
 
         run = asyncio.create_task(self._execute(graph_input, config, events, progress, deadline))
         run.add_done_callback(lambda _: progress.put_nowait(None))
@@ -206,13 +209,13 @@ class AgentRunner:
             yield final
         except LLMUnavailableError:
             outcome = "llm_unavailable"
-            message = "The assistant's models are unavailable. Please try again."
+            message = f"The assistant's models are unavailable. {advice}"
             yield events.error(outcome, message, retryable=True)
         except Exception as exc:
             # A dependency can raise TimeoutError before the stream's own deadline.
             if isinstance(exc, TimeoutError) and deadline.expired():
                 outcome = "turn_timeout"
-                yield events.error(outcome, "That took too long. Please try again.", retryable=True)
+                yield events.error(outcome, f"That took too long. {advice}", retryable=True)
             else:
                 log.exception("turn.failed")
                 outcome = "internal"
@@ -301,9 +304,20 @@ class AgentRunner:
 
 
 def _pending_approval(state: StateSnapshot) -> PendingApproval | None:
-    if not state.interrupts:
+    """The approval the paused worker is still waiting on.
+
+    Read from the worker, not the parent: the parent keeps an answered interrupt until the worker
+    finishes, so a turn that failed after its approval was used would ask for it again.
+    """
+    interrupts = [
+        interrupt
+        for task in state.tasks
+        if isinstance(task.state, StateSnapshot)
+        for interrupt in task.state.interrupts
+    ]
+    if not interrupts:
         return None
-    interrupt = state.interrupts[0]
+    interrupt = interrupts[0]
     turn: TurnContext = state.values["turn"]
     request = ApprovalRequest.model_validate(interrupt.value)
     return PendingApproval(interrupt_id=interrupt.id, turn_id=turn.turn_id, actions=request.actions)

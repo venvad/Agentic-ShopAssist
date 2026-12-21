@@ -476,12 +476,17 @@ class _SlowEarbudsCart(FakeCartStore):
     """Adding the earbuds takes longer than adding anything else, as one write may."""
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        *,
+        idempotency_key: str | None = None,
     ) -> None:
         if items[0].asin == EARBUDS.asin:
             for _ in range(3):
                 await asyncio.sleep(0)
-        await super().add(user_id, items, unit_prices)
+        await super().add(user_id, items, unit_prices, idempotency_key=idempotency_key)
 
 
 async def test_cart_changes_in_one_step_run_in_order_so_each_result_shows_the_earlier_ones() -> (
@@ -512,7 +517,12 @@ class _CancelledCart(FakeCartStore):
     """The first add is cancelled, as when the shopper disconnects or the turn times out."""
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        *,
+        idempotency_key: str | None = None,
     ) -> None:
         raise asyncio.CancelledError
 

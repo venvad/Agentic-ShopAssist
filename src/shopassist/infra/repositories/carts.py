@@ -23,6 +23,13 @@ INSERT INTO commerce.carts (user_id) VALUES (%s)
 ON CONFLICT (user_id) WHERE status = 'active' DO NOTHING
 """
 
+# No row is inserted when the cart already holds this addition.
+_RECORD_ADDITION = """
+INSERT INTO commerce.cart_additions (cart_id, idempotency_key)
+SELECT id, %s FROM commerce.carts WHERE user_id = %s AND status = 'active'
+ON CONFLICT DO NOTHING
+"""
+
 _ADD_ITEM = """
 INSERT INTO commerce.cart_items (cart_id, asin, quantity, unit_price)
 SELECT id, %s, %s, %s FROM commerce.carts WHERE user_id = %s AND status = 'active'
@@ -59,13 +66,22 @@ class CartRepository:
         )
 
     async def add(
-        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
+        self,
+        user_id: str,
+        items: Sequence[LineItem],
+        unit_prices: Mapping[str, Decimal],
+        *,
+        idempotency_key: str | None = None,
     ) -> None:
         # Sorted by ASIN to match InventoryRepository._LOCK_CART_ITEMS and avoid AB-BA deadlocks.
         ordered = sorted(items, key=lambda item: item.asin)
         try:
             async with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
                 await cur.execute(_CREATE_CART, (user_id,))
+                if idempotency_key is not None:
+                    await cur.execute(_RECORD_ADDITION, (idempotency_key, user_id))
+                    if cur.rowcount == 0:
+                        return
                 await cur.executemany(
                     _ADD_ITEM,
                     [

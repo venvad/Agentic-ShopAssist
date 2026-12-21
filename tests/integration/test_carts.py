@@ -1,5 +1,6 @@
 """The cart repository and cart tools against real Postgres."""
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -196,3 +197,43 @@ async def test_adding_more_units_updates_the_line_to_the_current_price(pool: Poo
     await carts.add("user:alice", line, {EARBUDS.asin: Decimal("79.99")})
     [item] = (await carts.get("user:alice")).items
     assert (item.quantity, item.unit_price) == (2, Decimal("79.99"))
+
+
+async def test_a_replayed_add_changes_nothing_but_a_new_call_adds_again(pool: Pool) -> None:
+    await _seed(pool)
+    config = _context(pool).to_config()
+    items = [{"asin": EARBUDS.asin, "quantity": 2}]
+
+    first = await run_tool(CART_TOOLS, tool_call("add_to_cart", "a1", items=items), config)
+    replayed = await run_tool(CART_TOOLS, tool_call("add_to_cart", "a1", items=items), config)
+    assert replayed.content == first.content
+
+    await run_tool(CART_TOOLS, tool_call("add_to_cart", "a2", items=items), config)
+    [line] = (await CartRepository(pool).get("user:alice")).items
+    assert line.quantity == 4
+
+
+async def test_concurrent_adds_with_one_key_add_once(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    line = [LineItem(EARBUDS.asin, 1)]
+
+    await asyncio.gather(
+        *(carts.add("user:alice", line, PRICES, idempotency_key="t:a1") for _ in range(5))
+    )
+
+    assert [i.quantity for i in (await carts.get("user:alice")).items] == [1]
+
+
+async def test_a_refused_add_can_be_retried_with_the_same_key(pool: Pool) -> None:
+    await _seed(pool)
+    carts = CartRepository(pool)
+    await carts.add("user:alice", [LineItem(EARBUDS.asin, 20)], PRICES)
+    line = [LineItem(EARBUDS.asin, 1)]
+    with pytest.raises(Conflict):
+        await carts.add("user:alice", line, PRICES, idempotency_key="t:a1")
+    await carts.remove("user:alice", EARBUDS.asin, 5)
+
+    await carts.add("user:alice", line, PRICES, idempotency_key="t:a1")
+
+    assert [i.quantity for i in (await carts.get("user:alice")).items] == [16]

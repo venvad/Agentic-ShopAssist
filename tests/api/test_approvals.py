@@ -5,6 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import openai
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -112,6 +113,28 @@ async def test_a_second_approval_is_409_stale_and_holds_no_lease(make_api: MakeA
     assert response.status_code == 409
     assert response.json()["code"] == "approval_stale"
     assert await api.lease_owner(thread_id) is None
+
+
+async def test_answering_again_after_the_turn_failed_is_409_and_adds_once(
+    make_api: MakeApi,
+) -> None:
+    outage = openai.APIConnectionError(request=httpx.Request("POST", "https://llm.invalid"))
+    api = await make_api(
+        coordinator=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}")],
+        workers=[ADD_EARBUDS, outage],
+    )
+    thread_id = await api.new_thread()
+    request = events(await api.send(thread_id, "Add the Voltix Buds Pro"))[-1]
+    failed = events(await api.decide(thread_id, request["interrupt_id"], APPROVE))
+    assert failed[-1]["code"] == "llm_unavailable"
+
+    thread = await api.client.get(f"/v1/threads/{thread_id}", headers=api.headers())
+    again = await api.decide(thread_id, request["interrupt_id"], APPROVE)
+
+    assert thread.json()["pending_approval"] is None
+    assert (again.status_code, again.json()["code"]) == (409, "approval_stale")
+    cart = (await api.client.get("/v1/cart", headers=api.headers())).json()
+    assert [(i["asin"], i["quantity"]) for i in cart["items"]] == [(EARBUDS.asin, 1)]
 
 
 async def test_an_approval_for_another_interrupt_is_409_stale(make_api: MakeApi) -> None:

@@ -18,8 +18,12 @@ class CartService:
     async def get(self, user_id: str) -> Cart:
         return await self._carts.get(user_id)
 
-    async def add(self, user_id: str, items: Sequence[LineItem]) -> Cart:
+    async def add(
+        self, user_id: str, items: Sequence[LineItem], *, idempotency_key: str | None = None
+    ) -> Cart:
         """Add products at their catalog price; a product already in the cart adds to its quantity.
+
+        A repeated `idempotency_key` adds nothing and returns the cart as it is.
 
         Raises:
             NotFound: an ASIN isn't in the catalog.
@@ -53,7 +57,7 @@ class CartService:
             asin: product.price for asin, product in products.items() if product.price is not None
         }
         lines = [LineItem(asin, quantity) for asin, quantity in requested.items()]
-        await self._carts.add(user_id, lines, prices)
+        await self._carts.add(user_id, lines, prices, idempotency_key=idempotency_key)
         return await self._carts.get(user_id)
 
     async def remove(self, user_id: str, asin: str, quantity: int | None = None) -> Cart:
