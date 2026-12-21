@@ -53,17 +53,9 @@ class CartStore(Protocol):
         ...
 
     async def add(
-        self,
-        user_id: str,
-        items: Sequence[LineItem],
-        unit_prices: Mapping[str, Decimal],
-        *,
-        idempotency_key: str | None = None,
+        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
     ) -> None:
-        """Add items to the active cart (creating it), increasing the quantity of existing lines.
-
-        A repeated `idempotency_key` adds nothing.
-        """
+        """Add items to the active cart (creating it), increasing the quantity of existing lines."""
         ...
 
     async def remove(self, user_id: str, asin: str, quantity: int | None) -> bool:

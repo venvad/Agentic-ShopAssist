@@ -1,19 +1,12 @@
 """Cart tools. Docstrings and field descriptions are prompts."""
 
-from typing import Annotated
-
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import InjectedToolCallId, tool
+from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from shopassist.agents.context import RequestContext
 from shopassist.agents.tools.registry import ItemArgs, ItemsArgs, ToolArtifact
 from shopassist.domain.models import Cart, LineItem
-
-
-class AddToCartArgs(ItemsArgs):
-    # Filled in by LangChain from the model's tool call; the model never sees it.
-    tool_call_id: Annotated[str, InjectedToolCallId]
 
 
 class RemoveFromCartArgs(BaseModel):
@@ -36,10 +29,8 @@ async def get_cart(config: RunnableConfig) -> tuple[str, ToolArtifact]:
     return _format_cart(await context.carts.get(context.user_id))
 
 
-@tool(args_schema=AddToCartArgs, response_format="content_and_artifact")
-async def add_to_cart(
-    items: list[ItemArgs], tool_call_id: str, config: RunnableConfig
-) -> tuple[str, ToolArtifact]:
+@tool(args_schema=ItemsArgs, response_format="content_and_artifact")
+async def add_to_cart(items: list[ItemArgs], config: RunnableConfig) -> tuple[str, ToolArtifact]:
     """Add products to the shopper's cart. The shopper is asked to approve this first.
 
     Adding a product that is already in the cart increases its quantity. It fails with
@@ -48,10 +39,8 @@ async def add_to_cart(
     Example: add_to_cart(items=[{"asin": "B0EXAMPLE1", "quantity": 2}])
     """
     context = RequestContext.from_config(config)
-    # The same tool call always maps to the same key, so a replayed call adds nothing twice.
-    key = f"{context.thread_id}:{tool_call_id}"
     lines = [LineItem(item.asin, item.quantity) for item in items]
-    return _format_cart(await context.carts.add(context.user_id, lines, idempotency_key=key))
+    return _format_cart(await context.carts.add(context.user_id, lines))
 
 
 @tool(args_schema=RemoveFromCartArgs, response_format="content_and_artifact")

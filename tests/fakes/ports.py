@@ -65,25 +65,15 @@ class FakeCartStore:
         self.titles = {p.asin: p.title for p in products}
         self.lines: dict[str, dict[str, tuple[int, Decimal]]] = {}  # user -> asin -> (qty, price)
         self.add_calls = 0
-        self.additions: set[tuple[str, str]] = set()  # (user, idempotency key)
 
     async def get(self, user_id: str) -> Cart:
         lines = self.lines.get(user_id, {})
         return Cart(tuple(CartItem(a, self.titles[a], q, p) for a, (q, p) in lines.items()))
 
     async def add(
-        self,
-        user_id: str,
-        items: Sequence[LineItem],
-        unit_prices: Mapping[str, Decimal],
-        *,
-        idempotency_key: str | None = None,
+        self, user_id: str, items: Sequence[LineItem], unit_prices: Mapping[str, Decimal]
     ) -> None:
         self.add_calls += 1
-        if idempotency_key is not None:
-            if (user_id, idempotency_key) in self.additions:
-                return
-            self.additions.add((user_id, idempotency_key))
         lines = self.lines.setdefault(user_id, {})
         for item in items:
             quantity = lines.get(item.asin, (0, Decimal(0)))[0] + item.quantity
