@@ -32,6 +32,8 @@ from shopassist.agents.runner import AgentRunner
 from shopassist.config import AgentSettings
 from shopassist.domain.models import Cart
 from shopassist.observability.logging import configure_logging
+from shopassist.services.cart_service import CartService
+from shopassist.services.catalog_service import CatalogService
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -164,6 +166,79 @@ async def test_an_approval_pauses_the_turn_and_resuming_finishes_it() -> None:
     assert isinstance(answer, AnswerCompleted)
     assert [line.asin for line in answer.cart.items] == [EARBUDS.asin]
     assert await runner.pending_approval(context) is None
+
+
+def _add_then(*after: AIMessage | Exception) -> list[AIMessage | Exception]:
+    items = [{"asin": EARBUDS.asin, "quantity": 1}]
+    return [tool_call_reply(tool_call("add_to_cart", "a1", items=items)), *after]
+
+
+async def test_an_approval_used_before_the_turn_failed_is_not_offered_again() -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("It's in there.")]
+    )
+    outage = openai.APIConnectionError(request=httpx.Request("POST", "https://llm.invalid"))
+    runner, context = _runner(coordinator, _add_then(outage))
+    await _collect(runner.run_turn(context, "Add the buds"))
+    pending = await runner.pending_approval(context)
+    assert pending is not None
+
+    events = await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
+
+    error = events[-1]
+    assert isinstance(error, ErrorEvent)
+    assert error.message.endswith("Check your cart before trying again.")
+    assert [i.quantity for i in (await context.carts.get(context.user_id)).items] == [1]
+    assert await runner.pending_approval(context) is None
+    assert (await runner.thread_state(context))[1] is None
+    # The thread isn't stuck: the next message starts a turn of its own.
+    answered = await _collect(runner.run_turn(context, "Did that work?"))
+    assert _kinds(answered) == ["turn.started", "answer.completed"]
+
+
+async def test_an_approval_is_not_offered_again_when_the_add_itself_timed_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = ScriptedChatModel(replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}")])
+    runner, context = _runner(coordinator, _add_then(), timeout_s=0.5)
+    await _collect(runner.run_turn(context, "Add the buds"))
+    pending = await runner.pending_approval(context)
+    assert pending is not None
+    add = context.carts.add
+
+    async def add_then_hang(*args: Any, **kwargs: Any) -> Cart:
+        await add(*args, **kwargs)
+        await asyncio.sleep(5)
+        return Cart(())
+
+    monkeypatch.setattr(CartService, "add", staticmethod(add_then_hang))
+    events = await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
+
+    assert isinstance(events[-1], ErrorEvent)
+    assert events[-1].code == "turn_timeout"
+    assert [i.quantity for i in (await context.carts.get(context.user_id)).items] == [1]
+    assert await runner.pending_approval(context) is None
+
+
+async def test_an_approval_the_worker_never_received_can_be_answered_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Not added.")]
+    )
+    runner, context = _runner(coordinator, _add_then(report_reply("failed", "Rejected.", [])))
+    await _collect(runner.run_turn(context, "Add the buds"))
+    pending = await runner.pending_approval(context)
+    assert pending is not None
+    with monkeypatch.context() as patch:
+        patch.setattr(CatalogService, "get_many", AsyncMock(side_effect=OSError("database down")))
+        await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
+
+    assert await runner.pending_approval(context) == pending
+    events = await _collect(runner.resume(context, pending, {"a1": Decision(approved=False)}))
+
+    assert events[-1].type == "answer.completed"  # the new decision counts, not the lost one
+    assert (await context.carts.get(context.user_id)).items == ()
 
 
 async def test_every_model_failing_ends_with_a_retryable_error_event() -> None:

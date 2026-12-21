@@ -4,8 +4,6 @@ START → coordinator ─(Delegate)→ {qna,cart}_worker → coordinator …
                     └─(answer)→ output_guard → END
 """
 
-from functools import partial
-
 from langchain_core.messages import AnyMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -50,11 +48,7 @@ def build_graph(
         Coordinator(models["router-fast"], settings.history_tokens, settings.turn_token_budget),
     )
     for spec in SPECS.values():
-        node = _worker_node(spec.name)
-        graph.add_node(
-            node, partial(_run_worker, spec.name, build_worker(spec, models["agent-default"]))
-        )
-        graph.add_edge(node, "coordinator")
+        _add_worker(graph, spec.name, build_worker(spec, models["agent-default"]))
     graph.add_node("output_guard", output_guard)
     graph.add_edge(START, "coordinator")
     graph.add_conditional_edges(
@@ -79,6 +73,20 @@ def prompt_versions() -> dict[str, str]:
 
 def _worker_node(agent: AgentName) -> str:
     return f"{agent}_worker"
+
+
+def _add_worker(
+    graph: StateGraph[ParentState, None, ParentState, ParentState],
+    agent: AgentName,
+    worker: WorkerGraph,
+) -> None:
+    # A closure, not a `partial`: LangGraph finds a node's subgraph through its closure, and
+    # `_pending_approval` (runner.py) reads the paused worker's own state.
+    async def run(state: ParentState, config: RunnableConfig) -> dict[str, object]:
+        return await _run_worker(agent, worker, state, config)
+
+    graph.add_node(_worker_node(agent), run)
+    graph.add_edge(_worker_node(agent), "coordinator")
 
 
 def _next_step(state: ParentState) -> str:
