@@ -219,7 +219,8 @@ class AgentRunner:
             else:
                 log.exception("turn.failed")
                 outcome = "internal"
-                yield events.error(outcome, "Something went wrong.", retryable=False)
+                message = f"Something went wrong. {advice}" if resumed else "Something went wrong."
+                yield events.error(outcome, message, retryable=False)
         finally:
             # Stop the graph before the caller releases the lease, so a checkpoint still being
             # written can't land in the next turn. Shielded, because after a client disconnect
@@ -257,9 +258,18 @@ class AgentRunner:
         progress: asyncio.Queue[StreamEvent | None],
         deadline: asyncio.Timeout,
     ) -> AnswerCompleted | ApprovalRequired:
+        # Persist each step's checkpoint before the next step starts on a resumed turn, so the
+        # approval is durably cleared before an approved cart write can run.
+        durability: Literal["sync", "async"] = (
+            "sync" if isinstance(graph_input, Command) else "async"
+        )
         async with deadline:
             async for chunk in self._graph.astream(
-                graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
+                graph_input,
+                config,
+                stream_mode=["updates", "custom"],
+                subgraphs=True,
+                durability=durability,
             ):
                 for event in events.translate(cast("Chunk", chunk)):
                     progress.put_nowait(event)

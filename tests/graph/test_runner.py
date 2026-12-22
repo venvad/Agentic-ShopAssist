@@ -32,8 +32,6 @@ from shopassist.agents.runner import AgentRunner
 from shopassist.config import AgentSettings
 from shopassist.domain.models import Cart
 from shopassist.observability.logging import configure_logging
-from shopassist.services.cart_service import CartService
-from shopassist.services.catalog_service import CatalogService
 from tests.fakes.context import fake_context
 from tests.fakes.llm import (
     ScriptedChatModel,
@@ -200,7 +198,7 @@ async def test_an_approval_is_not_offered_again_when_the_add_itself_timed_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     coordinator = ScriptedChatModel(replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}")])
-    runner, context = _runner(coordinator, _add_then(), timeout_s=0.5)
+    runner, context = _runner(coordinator, _add_then(), timeout_s=0.1)
     await _collect(runner.run_turn(context, "Add the buds"))
     pending = await runner.pending_approval(context)
     assert pending is not None
@@ -211,13 +209,80 @@ async def test_an_approval_is_not_offered_again_when_the_add_itself_timed_out(
         await asyncio.sleep(5)
         return Cart(())
 
-    monkeypatch.setattr(CartService, "add", staticmethod(add_then_hang))
+    monkeypatch.setattr(context.carts, "add", add_then_hang)
     events = await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
 
-    assert isinstance(events[-1], ErrorEvent)
-    assert events[-1].code == "turn_timeout"
+    error = events[-1]
+    assert isinstance(error, ErrorEvent)
+    assert error.code == "turn_timeout"
+    assert error.message.endswith("Check your cart before trying again.")
     assert [i.quantity for i in (await context.carts.get(context.user_id)).items] == [1]
     assert await runner.pending_approval(context) is None
+
+
+async def test_a_resumed_approval_persists_its_checkpoint_before_writing_the_cart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Added.")]
+    )
+    runner, context = _runner(
+        coordinator, _add_then(report_reply("done", "Added.", [EARBUDS.asin]))
+    )
+    await _collect(runner.run_turn(context, "Add the buds"))
+    pending = await runner.pending_approval(context)
+    assert pending is not None
+    saver = runner._graph.checkpointer
+    assert isinstance(saver, InMemorySaver)
+    order: list[str] = []
+    real_aput = saver.aput
+    real_add = context.carts.add
+
+    async def slow_aput(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(0.02)
+        result = await real_aput(*args, **kwargs)
+        order.append("checkpoint")
+        return result
+
+    async def traced_add(*args: Any, **kwargs: Any) -> Cart:
+        order.append("cart_add")
+        return await real_add(*args, **kwargs)
+
+    monkeypatch.setattr(saver, "aput", slow_aput)
+    monkeypatch.setattr(context.carts, "add", traced_add)
+    events = await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
+
+    assert events[-1].type == "answer.completed"
+    assert order[0] == "checkpoint"
+    assert order.index("checkpoint") < order.index("cart_add")
+
+
+async def test_a_checkpoint_failure_on_resume_leaves_the_cart_untouched_and_approval_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = ScriptedChatModel(
+        replies=[delegate_reply("cart", f"Add 1 of {EARBUDS.asin}"), AIMessage("Added.")]
+    )
+    runner, context = _runner(
+        coordinator, _add_then(report_reply("done", "Added.", [EARBUDS.asin]))
+    )
+    await _collect(runner.run_turn(context, "Add the buds"))
+    pending = await runner.pending_approval(context)
+    assert pending is not None
+    saver = runner._graph.checkpointer
+    assert isinstance(saver, InMemorySaver)
+    with monkeypatch.context() as patch:
+        failure = OSError("checkpoint write failed")
+        patch.setattr(saver, "aput", AsyncMock(side_effect=failure))
+        patch.setattr(saver, "aput_writes", AsyncMock(side_effect=failure))
+        failed = await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
+
+    error = failed[-1]
+    assert isinstance(error, ErrorEvent)
+    assert error.code == "internal"
+    assert error.message.endswith("Check your cart before trying again.")
+    assert (await context.carts.get(context.user_id)).items == ()
+    assert await runner.pending_approval(context) == pending
 
 
 async def test_an_approval_the_worker_never_received_can_be_answered_again(
@@ -231,7 +296,7 @@ async def test_an_approval_the_worker_never_received_can_be_answered_again(
     pending = await runner.pending_approval(context)
     assert pending is not None
     with monkeypatch.context() as patch:
-        patch.setattr(CatalogService, "get_many", AsyncMock(side_effect=OSError("database down")))
+        patch.setattr(context.catalog, "get_many", AsyncMock(side_effect=OSError("database down")))
         await _collect(runner.resume(context, pending, {"a1": Decision(approved=True)}))
 
     assert await runner.pending_approval(context) == pending
